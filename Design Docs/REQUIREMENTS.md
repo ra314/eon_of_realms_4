@@ -1,8 +1,6 @@
---- START OF FILE REQUIREMENTS.md ---
-
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.5
+**Version:** 0.6
 **Status:** Draft — pending final author review
 
 ---
@@ -126,6 +124,11 @@ Sight uses the unit's `sight` stat and the tile's `sight_cost`. Sight is recompu
 
 Both Blackmap and Fog of War are independently togglable per scenario (scenario setup option).
 
+### 4.5 Map Pickups
+Goats and Coin Piles are map pickups. Any unit moving onto their tile captures them
+instantly, identical in mechanic to Ruins. Goats yield **+100 Food**; Coin Piles yield
+**+100 Gold**.
+
 ---
 
 ## 5. Units
@@ -158,7 +161,7 @@ Both Blackmap and Fog of War are independently togglable per scenario (scenario 
 Defense stat, HP, and sight are determined separately and are not part of the unit data proto (exact values TBD from original data).
 
 ### 5.3 Newly Trained Unit Rule
-All units (including heroes retrained at a Church) enter the map at **50 HP** and are
+All units including heroes retrained at a Church enter the map at **50 HP** and are
 **inactive for the remainder of the turn they are trained**. They may not move, attack,
 or use any ability until the start of the next turn. Being attacked during the inactive
 period does not grant activation — the unit remains inactive until the next day
@@ -168,7 +171,7 @@ This is not a condition on HP. A unit at 50 HP that was trained this turn is ina
 A unit at 50 HP that was trained on a prior turn and has since taken damage is fully
 active.
 
-### 5.4 (formerly 5.3) Special Abilities
+### 5.4 Special Abilities
 
 Abilities are a closed enum. Combat logic queries the set; it never branches on unit type. New abilities require only a new variant and a resolver function.
 
@@ -301,6 +304,23 @@ This is a pure function and must be unit-testable in isolation.
 - A unit may **not** pass through tiles occupied by enemy units or enemy buildings
 - Two units can never occupy the same tile simultaneously
 
+### 5.9 Hero Combat Stats
+Heroes have ATK and DEF stats that scale automatically with the player's current age,
+identical in timing to the auto-upgrade rule for regular units (§10.3). The canonical
+values are:
+
+| Hero | Dark ATK/DEF | Feudal ATK/DEF | Castle ATK/DEF | Imperial ATK/DEF |
+|---|---|---|---|---|
+| Joan of Arc | 200 / 350 | 250 / 400 | 300 / 450 | 350 / 500 |
+| Minamoto Yoshitsune | 160 / 315 | 200 / 360 | 240 / 405 | 280 / 450 |
+| Genghis Khan | 140 / 245 | 175 / 280 | 245 / 350 | 245 / 350 |
+| Saladin | 180 / 280 | 225 / 320 | 270 / 360 | 315 / 400 |
+| Richard the Lionheart | 200 / 280 | 250 / 320 | 300 / 360 | 350 / 400 |
+
+Note: Genghis Khan's stats do not increase between Castle and Imperial Age.
+
+Heroes follow the same 50 HP / inactive-on-train rule as all other units (§5.3).
+
 ---
 
 ## 6. Hero Powers
@@ -368,6 +388,34 @@ The effect system must be able to express without case-specific code:
 - The hero returns at full HP on the **next turn**
 - Available in single scenarios and multiplayer; **not** in campaign missions
 
+### 6.4 Unit Categories
+Several mechanics target specific categories of units. The canonical membership of each
+category is defined in code and reproduced here for reference.
+
+#### Mercenary Units
+Mercenaries are trained exclusively at the Market (including their elite variants).
+They cost the standard unit price plus a 50g premium.
+
+| Standard | Elite |
+|---|---|
+| Viking Berserkers | Elite Viking Berserkers |
+| Chinese Chu Ko Nu | Elite Chinese Chu Ko Nu |
+| Persian War Elephants | Elite Persian War Elephants |
+| Turkish Janissaries | Elite Turkish Janissaries |
+| Celtic Woad Raiders | Elite Celtic Woad Raiders |
+| Knights Templar | Elite Knights Templar |
+
+#### Horse Units
+The following units are classified as horses for purposes of techs and abilities that
+specifically affect mounted units:
+Scout Cavalry, Light Cavalry, Knights, Knights Templar, Cavaliers, Paladins,
+Elite Knights Templar, Richard the Lionheart.
+
+#### Ranged Siege Units
+The following units are classified as ranged siege for purposes of techs and abilities
+that specifically affect ranged siege:
+Scorpions, Onagers, Trebuchet, Bombard Cannons, Heavy Scorpions.
+
 ---
 
 ## 7. Combat
@@ -432,6 +480,47 @@ Applied as a percentage of the defender's HP. Clamped to [0, current_hp].
 - Siege units are the primary anti-building tool; tech can improve ATK vs. buildings for other categories
 - Damaged buildings reduce their income proportionally to remaining HP percentage
 
+### 7.6 Attack Advantages
+When a unit of type A attacks a unit of type B, an advantage modifier is applied to
+the attacker's effective ATK. Missing entries are 0 (no modifier). The modifier is
+expressed as a multiplier delta applied additively to the base ATK:
+
+$$\text{effective\_atk} = \text{atk} \times (1 + \text{modifier})$$
+
+| Attacker Type | Target Type | Modifier |
+|---|---|---|
+| RANGED | BUILDING | −0.50 |
+| CAVALRY | INFANTRY | +0.33 |
+| CAVALRY | RANGED | +0.33 |
+| CAVALRY | BUILDING | −0.50 |
+| INFANTRY | SIEGE | +0.33 |
+| INFANTRY | BUILDING | +0.33 |
+| SIEGE | BUILDING | +0.50 |
+
+All other attacker/target type combinations have a modifier of 0. NAVAL units have no
+entries in this table and receive no type-based bonus or penalty against any target.
+
+#### Tech and Ability Overrides
+Some techs **replace** (not stack with) the base modifier for a specific matchup:
+
+| Tech / Ability | Affected Units | Matchup Changed | New Modifier |
+|---|---|---|---|
+| FLAMING_ARROWS | All ranged units | RANGED vs BUILDING | 0 (penalty removed) |
+| SAPPERS | All infantry | INFANTRY vs BUILDING | +0.50 (replaces +0.33) |
+| BOMBARDMENT | Battleships | BATTLESHIP vs BUILDING | +0.50 (replaces base) |
+
+BALLISTICS gives ranged siege units a flat +25% ATK bonus. This is additive with the
+type-advantage modifier in the same ATK calculation.
+
+### 7.7 Counterattack Rules — add note on BUILDINGS_ONLY
+
+#### BUILDINGS_ONLY and Counterattacks
+Units with the `BUILDINGS_ONLY` ability (e.g. Battering Ram, Siege Ram) can only
+initiate attacks against BUILDING-type targets. When such a unit is attacked, the
+counterattack eligibility check evaluates whether the `BUILDINGS_ONLY` unit *could
+normally attack* the attacker. Since the attacker is not a building, the counterattack
+is suppressed. No additional `NO_COUNTERATTACK` flag is required — `BUILDINGS_ONLY`
+alone implicitly prevents counterattacks against all non-building attackers.
 ---
 
 ## 8. Buildings
@@ -502,6 +591,23 @@ The unit cap therefore grows naturally as a player's economy expands.
 
 The Port cap mirrors the Castle cap because both are bounded by Town Center count.
 This is flagged as potentially subject to revision as the Naval experimental mode matures.
+
+### 8.7 Income Scaling — new subsection
+
+### Income Scaling with Building HP
+All income-producing buildings (including Fishing Boats) produce income proportional
+to their current HP:
+
+$$\text{income} = \text{base\_income} \times \frac{\text{current\_hp}}{100}$$
+
+Since max HP is always 100, `current_hp` is also the percentage of full income
+produced. This applies to all income buildings without exception, including the Wonder.
+
+### 8.8 Tower placement clarification — new subsection
+
+### Tower placement
+Towers may only be placed on the four diagonal tiles adjacent to
+the player's Town Center. This is a hard placement restriction, not a convention.
 
 ---
 
@@ -591,6 +697,12 @@ Where `TRADE_RATE_BASE = 250` and `TRADE_REDUCTION_PER_LEVEL = 25`.
 - Existing units on the field **auto-upgrade** to their age-equivalent variant
 - Starting in a later age grants all prior age technologies automatically
 
+### 10.3 Auto-Upgrade on Age Advance
+
+This applies to all units including special units (e.g. Samurai → Elite Samurai on
+reaching Imperial Age) and heroes (whose ATK/DEF stats update to the new age values
+per §5.X).
+
 ---
 
 ## 11. Technology Research
@@ -649,8 +761,8 @@ Research is **turn-delayed**: cost paid this turn, effect active from the start 
 | MECH_GUILD     | Siege Workshop | 150 / 450   | Siege cost −15 food / −15 gold                 |
 | BANKING        | Market         | 200 / 600   | Gold income +5%; improves trade rate            |
 | MERCHANTS      | Market         | 150 / 450   | All mercenaries −25 gold                       |
-| REDEMPTION     | Church         | 150 / 450   | Monk/Elite Monk HEAL improved                   |
-| FERVOR         | Church         | 150 / 450   | Monk/Elite Monk CONVERT improved               |
+| REDEMPTION     | Church         | 150 / 450   | Monks/Elite Monks +5% heal amount                    |
+| FERVOR         | Church         | 150 / 450   | Monks/Elite Monks +5% conversion chance              |
 | SANCITY        | Church         | 150 / 450   | Monks/Elite Monks +25% DEF                      |
 | MURDER_HOLES   | University     | 95 / 280    | Tower +25% DEF                                  |
 | MASONRY        | University     | 150 / 450   | All buildings +5% DEF                          |
@@ -673,7 +785,7 @@ Research is **turn-delayed**: cost paid this turn, effect active from the start 
 | HOARDINGS      | Castle         | 250 / 750   | Castle +35% DEF                                      |
 | SPIES          | Castle         | 300 / 900   | All enemy Town complexes permanently sighted         |
 | GUILDS         | Market         | 300 / 900   | Gold income +5%; improves trade rate                 |
-| ATONEMENT      | Church         | 250 / 750   | Monks/Elite Monks +5% heal amount                    |
+| ATONEMENT      | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
 | PRINTING       | Church         | 250 / 750   | Monks/Elite Monks +5% conversion chance              |
 | ILLUMINATION   | Church         | 250 / 750   | Relic gold income +50%                               |
 | FAITH          | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
@@ -781,13 +893,12 @@ Total score rewards a balanced empire; it is not a simple sum.
 ### 15.2 Mission Configuration
 Each mission defines: starting age and state, win/bonus objectives, fog/blackmap flags, AI config, and whether hero respawn is available.
 
-### 15.3 Victory Conditions
+### 15.X Victory — Wonder Condition
 
-| Condition | Requirement                                                              |
-|-----------|--------------------------------------------------------------------------|
-| Conquest  | Destroy all enemy units and buildings                                    |
-| Wonder    | Reach Imperial Age, build a Wonder, keep it standing for 15 turns        |
-| Timed     | Highest total score after 20, 40, or 60 turns                            |
+### Victory — Wonder Condition
+The turn counter for the Wonder victory condition only **resets** when the Wonder
+building is destroyed. Damage to the Wonder without destruction does not pause or
+reset the counter.
 
 ---
 
@@ -961,24 +1072,15 @@ All stat mutations (terrain, abilities, techs, hero powers, veteran bonuses) rou
 
 ---
 
-## 24. Open Questions
+## 24. Experimental Mode: Naval Units
 
-| ID | Question                                                     | Status     |
-|----|--------------------------------------------------------------|------------|
-| 1  | HP is always 100 (percentage points); `defense_stat` from proto is canonical DEF. Units train at 50 HP, inactive until next turn. | **Resolved** |
-| 2  | ATONEMENT: +5% heal. PRINTING: +5% conversion. Both additive with base and FERVOR/REDEMPTION. | **Resolved** |
-
----
-
-## 25. Experimental Mode: Naval Units
-
-### 25.1 Overview
+### 24.1 Overview
 Naval units are **not part of the base game**. Their inclusion is controlled by an
 **experiment flag** selected at game setup. When the Naval flag is disabled, Ports,
 naval units, naval technologies, and Fish tiles are completely absent from the game.
 All base-game behaviour is unaffected by whether the flag is on or off.
 
-### 25.2 Experiment Flag System
+### 24.2 Experiment Flag System
 Experiment flags are boolean options presented at game setup (single scenario and
 multiplayer lobby). Each flag independently enables or disables a self-contained
 feature bundle. The set of available flags is data-driven; adding a new experimental
@@ -988,7 +1090,7 @@ feature requires only a new flag entry and the associated data records.
 |------------|-------------------------------------------------------------------|
 | NAVAL      | Ports, naval units, naval technologies, Fish resource tiles       |
 
-### 25.3 Naval Units
+### 24.3 Naval Units
 
 | Unit           | Speed | Range | ATK | DEF | Abilities       | Promotes To  |
 |----------------|-------|-------|-----|-----|-----------------|--------------|
@@ -1000,23 +1102,32 @@ feature requires only a new flag entry and the associated data records.
 Naval units may only traverse Ocean and River tiles. They may only be trained at a
 Port. Naval units may only be targeted by ranged units or other naval units.
 
-### 25.4 Fish Resource
+### 24.4 Fish Resource
 - Fish tiles are static map objects placed at map-generation time
 - A Fishing Boat earns **150 food per turn** while parked on a Fish tile
 - Only one Fishing Boat may occupy a Fish tile at a time
 - Fish income is included in the end-of-day resource total used to compute the unit cap
 
-### 25.5 Port Building
+### 24.5 Port Building
 - Available from the **Dark Age**
 - Does **not** require adjacency to a Town Center (standalone building)
 - Port cap = Castle cap = number of player Town Centers (maximum 4); subject to revision
-- The Port building has a `defense_boost` of 20%, which applies to any unit occupying the
-  Port tile — identical in mechanic to all other buildings' `defense_boost` field. Since
-  only naval units may occupy a Port tile, this boost is in practice naval-unit-only.
-- Naval units resting at a Port restore **20% HP per turn** (50% with IMPROVED_REPAIR).
-  This is a special Port-specific rule, not derived from the `defense_boost` field.
+- **Placement:** The Port is a standalone building (no Town Center adjacency required).
+  It must be placed on a land tile that is cardinally adjacent to a water tile (Ocean or
+  River). It does not need to be within town bounds.
+- **Naval unit spawning:** When a naval unit is trained at a Port, it spawns on the land
+  tile of the Port itself. While on the land tile it is **completely immobile** — it
+  cannot move to any adjacent tile. It cannot attack any unit while on the land tile.
+  It can be attacked by land units while on the land tile. It becomes mobile and follows
+  normal naval movement rules as soon as it moves onto an adjacent water tile (which
+  counts as its move action for that turn).
+- **Defense boost:** The Port's `defense_boost` of +20% applies to any unit occupying
+  the Port tile using the standard building defense boost mechanic. Since only naval
+  units occupy the Port tile in practice, this is effectively a naval-unit buff.
+- **Repair income:** Naval units resting at a Port restore **20% HP per turn**
+  (50% with IMPROVED_REPAIR tech).
 
-### 25.6 Naval Technologies
+### 24.6 Naval Technologies
 All naval technologies require a Port and are experimental (only researchable when the
 NAVAL flag is enabled). They appear in the standard technology catalogue (§11.3) with an
 **[Experimental]** marker.
@@ -1028,5 +1139,11 @@ NAVAL flag is enabled). They appear in the standard technology catalogue (§11.3
 | OPEN_PORTS      | Feudal  | 95 / 280   | Improves trade rate (−25 to give-amount; see §9.3)  |
 | BOMBARDMENT     | Castle  | 150 / 450  | Battleships +50% ATK vs. buildings                  |
 | GOOD_HUNTING    | Castle  | 150 / 450  | Naval unit training cost −15 food / −15 gold        |
+
+### 24.X SPIES tech clarification
+
+**SPIES:** Permanently reveals all enemy Town Centers, all buildings cardinally
+adjacent to those Town Centers, and all Towers belonging to the enemy. Does not
+reveal units or non-town buildings outside the town complex.
 
 ---

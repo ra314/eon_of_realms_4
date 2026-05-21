@@ -1,6 +1,8 @@
+--- START OF FILE REQUIREMENTS.md ---
+
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.4
+**Version:** 0.5
 **Status:** Draft — pending final author review
 
 ---
@@ -155,7 +157,18 @@ Both Blackmap and Fog of War are independently togglable per scenario (scenario 
 
 Defense stat, HP, and sight are determined separately and are not part of the unit data proto (exact values TBD from original data).
 
-### 5.3 Special Abilities
+### 5.3 Newly Trained Unit Rule
+All units (including heroes retrained at a Church) enter the map at **50 HP** and are
+**inactive for the remainder of the turn they are trained**. They may not move, attack,
+or use any ability until the start of the next turn. Being attacked during the inactive
+period does not grant activation — the unit remains inactive until the next day
+regardless. The unit simply survives in a damaged state if it is attacked.
+
+This is not a condition on HP. A unit at 50 HP that was trained this turn is inactive.
+A unit at 50 HP that was trained on a prior turn and has since taken damage is fully
+active.
+
+### 5.4 (formerly 5.3) Special Abilities
 
 Abilities are a closed enum. Combat logic queries the set; it never branches on unit type. New abilities require only a new variant and a resolver function.
 
@@ -183,14 +196,14 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 | SCOUT            | Mountains, Forest, Hills, Swamps, and Fords cost only 2 move points                |
 | SEASONED_VETERAN | Earns veteran ribbons at 2/4/6 battles instead of 3/6/9                            |
 | SKIRMISH         | Gains FIRST_STRIKE against all melee (range = 1) attackers                         |
-| TRANSPORT        | Can carry up to 2 land units per boat across water tiles. Loading requires the unit to be on an adjacent tile. Units may not disembark if the Transport Boat has already moved that turn. |
+| TRANSPORT        | Can carry up to 2 units (any type) per boat across water tiles. Loading requires the boarding unit to be on a cardinally adjacent tile. Units may not disembark if the Transport Boat has already moved that turn. Carried units have no tile position — they are removed from the map and stored inside the boat. Carried units cannot move, attack, or use any ability while embarked. If the boat is destroyed, all carried units are destroyed with it (no survival mechanic exists currently; if future techs or abilities grant survival, they would apply here). The boat itself is the only valid attack target; carried units cannot be targeted individually. The boat exerts Zone of Control and occupies its tile as a normal unit; carried units contribute nothing to ZoC or passability. |
 | UNITS_ONLY       | May only attack units, not buildings (canonical name for "ANTI_PERSONNEL")          |
 | VOLLEY           | +33% ATK when own HP > 100 (relevant for FRENZY interactions)                      |
 | WOODSMAN         | +33% ATK and DEF when fighting in Forest terrain                                   |
 | ZEAL             | Heals +20 HP after any battle against a unit (not buildings)                        |
 | RELIC_CAPTURE    | May pick up relics and carry them to a Church                                       |
 
-### 5.4 Unit Data Table
+### 5.5 Unit Data Table
 
 All units, their base stats, abilities, and promotion chains:
 
@@ -265,14 +278,14 @@ All units, their base stats, abilities, and promotion chains:
 
 *Hero ATK stats are not listed as they are not used for normal combat; heroes use their powers in place of or in addition to combat.*
 
-### 5.5 Attack Power Decay
+### 5.6 Attack Power Decay
 A unit's effective ATK scales linearly with remaining HP:
 ```
 effective_atk = base_atk × (current_hp / max_hp)
 ```
 This is a pure function and must be unit-testable in isolation.
 
-### 5.6 Veteran Status
+### 5.7 Veteran Status
 - Up to 3 ribbons; default rate = 1 ribbon per 3 battles (SEASONED_VETERAN = 1 per 2 battles)
 - Each ribbon grants **+15% ATK and +15% DEF**
 - Bonuses are additive before the final multiplication:
@@ -282,7 +295,7 @@ This is a pure function and must be unit-testable in isolation.
   Example: +25% tech bonus and −10% debuff = `base × 1.15`
 - Ribbon bonuses are additive with all other percentage bonuses (terrain, ability, tech, hero power). No bonus source uses multiplicative stacking; all percentage modifiers add together into a single sum before the final multiplication.
 
-### 5.7 Unit Passability & Zone of Control
+### 5.8 Unit Passability & Zone of Control
 - A unit may not end its move on a tile occupied by another unit or building
 - A unit may pass through tiles occupied by friendly or allied units/buildings
 - A unit may **not** pass through tiles occupied by enemy units or enemy buildings
@@ -360,10 +373,15 @@ The effect system must be able to express without case-specific code:
 ## 7. Combat
 
 ### 7.1 Attack Eligibility
-- A unit may attack if it has not used its action this turn
+- A unit may attack if it has not used its action this turn and is not in its inactive
+training period (see §5.3)
 - A unit may move then attack (unless NO_MOVE_AND_ATTACK)
 - Melee (range = 1): cardinal adjacent targets only (no diagonal)
 - Ranged: any target within effective range (base + terrain range bonus)
+
+**Naval targeting restriction:** Naval units may only be targeted by ranged units
+(attack_range ≥ 2) or other naval units. Land melee units may never initiate attacks
+against naval units regardless of adjacency.
 
 ### 7.2 Pre-Battle Preview
 The player sees:
@@ -655,8 +673,8 @@ Research is **turn-delayed**: cost paid this turn, effect active from the start 
 | HOARDINGS      | Castle         | 250 / 750   | Castle +35% DEF                                      |
 | SPIES          | Castle         | 300 / 900   | All enemy Town complexes permanently sighted         |
 | GUILDS         | Market         | 300 / 900   | Gold income +5%; improves trade rate                 |
-| ATONEMENT      | Church         | 250 / 750   | Monk HEAL improved                                   |
-| PRINTING       | Church         | 250 / 750   | Monk HEAL improved                                   |
+| ATONEMENT      | Church         | 250 / 750   | Monks/Elite Monks +5% heal amount                    |
+| PRINTING       | Church         | 250 / 750   | Monks/Elite Monks +5% conversion chance              |
 | ILLUMINATION   | Church         | 250 / 750   | Relic gold income +50%                               |
 | FAITH          | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
 | TREAD_CRANE    | University     | 250 / 750   | Building cost −10%                                   |
@@ -664,7 +682,6 @@ Research is **turn-delayed**: cost paid this turn, effect active from the start 
 | ARCHITECTURE   | University     | 250 / 750   | All buildings +5% DEF                               |
 | CHEMISTRY      | University     | 250 / 750   | Unlocks Hand Cannoneers and Bombard Cannons          |
 | BALLISTICS     | University     | 300 / 900   | Siege units with range > 1 gain +25% ATK             |
-| WIDE_SAILS     | Port (Dark)    | 50 / 150    | Already listed above                                 |
 
 ---
 
@@ -709,6 +726,14 @@ When any unit moves onto a Ruin tile, a random effect is drawn with equal probab
 - Abilities: CONVERT, HEAL, RELIC_CAPTURE
 - Elite Monks: IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE
 
+**Healing amounts (additive):**
+- HEAL: 20% HP base; +5% with REDEMPTION; +5% with ATONEMENT → max 30%
+- IMPROVED_HEAL: 30% HP base; +5% with REDEMPTION; +5% with ATONEMENT → max 40%
+
+**Conversion chance (additive):**
+- CONVERT: 20% base; +5% with FERVOR; +5% with PRINTING → max 30%
+- IMPROVED_CONVERT: 30% base; +5% with FERVOR; +5% with PRINTING → max 40%
+
 ### 13.2 Relics
 - Static map objects; picked up by a Monk moving onto the tile
 - Carried by the Monk; drops on the tile if the Monk is killed
@@ -718,13 +743,22 @@ When any unit moves onto a Ruin tile, a random effect is drawn with equal probab
 ### 13.3 Conversion
 - **Monks (CONVERT):** 20% base conversion chance
 - **Elite Monks (IMPROVED_CONVERT):** 30% base conversion chance
-- **FERVOR tech:** +5% chance
-- **ATONEMENT / PRINTING techs:** also improve conversion (+5% each — exact stacking TBD)
+- **FERVOR tech:** +5% conversion chance
+- **PRINTING tech:** +5% conversion chance
+- All conversion bonuses stack additively:
+  - Monks (CONVERT): 20% base; +5% FERVOR; +5% PRINTING → max 30%
+  - Elite Monks (IMPROVED_CONVERT): 30% base; +5% FERVOR; +5% PRINTING → max 40%
 - A successfully converted unit joins the player at full HP
 
 ---
 
 ## 14. Scoring
+
+### 14.1 Empire Points
+- Earned from campaign mission and scenario completion
+- Bonus Goals award additional EP
+- Profile tracks **current EP** (spendable) and **lifetime EP** (determines Emperor Rank: Peasant → Emperor)
+- Spent in the Bonus Items Shop on bonus units or additional maps
 
 | Category    | Factors                                                                        |
 |-------------|--------------------------------------------------------------------------------|
@@ -734,12 +768,6 @@ When any unit moves onto a Ruin tile, a random effect is drawn with equal probab
 | Exploration | Map tiles revealed, ruins explored                                             |
 
 Total score rewards a balanced empire; it is not a simple sum.
-
-### 14.1 Empire Points
-- Earned from campaign mission and scenario completion
-- Bonus Goals award additional EP
-- Profile tracks **current EP** (spendable) and **lifetime EP** (determines Emperor Rank: Peasant → Emperor)
-- Spent in the Bonus Items Shop on bonus units or additional maps
 
 ---
 
@@ -931,7 +959,18 @@ All stat mutations (terrain, abilities, techs, hero powers, veteran bonuses) rou
 - Frontend subscribes; no assets required for initial implementation
 - Hook surfaces: unit attack, unit death, building destroyed, age advance, research complete, hero power use
 
-### 25. Experimental Mode: Naval Units
+---
+
+## 24. Open Questions
+
+| ID | Question                                                     | Status     |
+|----|--------------------------------------------------------------|------------|
+| 1  | HP is always 100 (percentage points); `defense_stat` from proto is canonical DEF. Units train at 50 HP, inactive until next turn. | **Resolved** |
+| 2  | ATONEMENT: +5% heal. PRINTING: +5% conversion. Both additive with base and FERVOR/REDEMPTION. | **Resolved** |
+
+---
+
+## 25. Experimental Mode: Naval Units
 
 ### 25.1 Overview
 Naval units are **not part of the base game**. Their inclusion is controlled by an
@@ -971,8 +1010,11 @@ Port. Naval units may only be targeted by ranged units or other naval units.
 - Available from the **Dark Age**
 - Does **not** require adjacency to a Town Center (standalone building)
 - Port cap = Castle cap = number of player Town Centers (maximum 4); subject to revision
-- Provides a **+20% DEF boost** to naval units resting in port (base; see IMPROVED_REPAIR)
-- Naval units resting at a Port restore **20% HP per turn** (50% with IMPROVED_REPAIR)
+- The Port building has a `defense_boost` of 20%, which applies to any unit occupying the
+  Port tile — identical in mechanic to all other buildings' `defense_boost` field. Since
+  only naval units may occupy a Port tile, this boost is in practice naval-unit-only.
+- Naval units resting at a Port restore **20% HP per turn** (50% with IMPROVED_REPAIR).
+  This is a special Port-specific rule, not derived from the `defense_boost` field.
 
 ### 25.6 Naval Technologies
 All naval technologies require a Port and are experimental (only researchable when the

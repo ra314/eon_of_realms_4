@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.3
+**Version:** 0.4
 **Status:** Draft — pending final author review
 
 ---
@@ -183,7 +183,7 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 | SCOUT            | Mountains, Forest, Hills, Swamps, and Fords cost only 2 move points                |
 | SEASONED_VETERAN | Earns veteran ribbons at 2/4/6 battles instead of 3/6/9                            |
 | SKIRMISH         | Gains FIRST_STRIKE against all melee (range = 1) attackers                         |
-| TRANSPORT        | Can carry land units across water tiles                                             |
+| TRANSPORT        | Can carry up to 2 land units per boat across water tiles. Loading requires the unit to be on an adjacent tile. Units may not disembark if the Transport Boat has already moved that turn. |
 | UNITS_ONLY       | May only attack units, not buildings (canonical name for "ANTI_PERSONNEL")          |
 | VOLLEY           | +33% ATK when own HP > 100 (relevant for FRENZY interactions)                      |
 | WOODSMAN         | +33% ATK and DEF when fighting in Forest terrain                                   |
@@ -280,6 +280,7 @@ This is a pure function and must be unit-testable in isolation.
   effective_stat = base_stat × (1 + sum_of_all_percentage_bonuses)
   ```
   Example: +25% tech bonus and −10% debuff = `base × 1.15`
+- Ribbon bonuses are additive with all other percentage bonuses (terrain, ability, tech, hero power). No bonus source uses multiplicative stacking; all percentage modifiers add together into a single sum before the final multiplication.
 
 ### 5.7 Unit Passability & Zone of Control
 - A unit may not end its move on a tile occupied by another unit or building
@@ -425,13 +426,12 @@ Applied as a percentage of the defender's HP. Clamped to [0, current_hp].
 - Purpose description
 
 ### 8.2 Full Building List
-
 | Building        | Age     | Town? | Income (F/G) | DEF% | Key Functions                                          |
 |-----------------|---------|-------|--------------|------|--------------------------------------------------------|
 | TOWN_CENTER     | Dark    | No    | 25 / 25      | 20   | Age advancement, research, trains Villagers, trading   |
 | BARRACKS        | Dark    | Yes   | 0 / 0        | 20   | Trains infantry                                        |
 | STABLE          | Dark    | Yes   | 0 / 0        | 20   | Trains cavalry                                         |
-| PORT            | Dark    | No    | 0 / 0        | 20   | Trains naval units; naval tech                         |
+| PORT            | Dark    | No    | 0 / 0        | 20   | Trains naval units; naval tech. **Experimental** — only available when Naval mode is enabled (see §25). |
 | MILL            | Dark    | No    | 50 / 0       | 20   | Food income; enables Farms; placed on wheat            |
 | FARM            | Dark    | No    | 50 / 0       | 10   | Food income; must be adjacent to Mill                  |
 | MINE            | Dark    | No    | 0 / 150      | 20   | Gold income; placed on gold deposit                    |
@@ -466,6 +466,25 @@ Applied as a percentage of the defender's HP. Clamped to [0, current_hp].
 - Towers occupy the four diagonal positions adjacent to the Town Center
 - Multiple Town Centers may be built; each is an independent hub
 
+### 8.6 Building & Unit Caps
+
+The following hard caps are enforced per player at all times:
+
+| Cap         | Formula / Value                                                        | Notes                                          |
+|-------------|------------------------------------------------------------------------|------------------------------------------------|
+| Town Center | 4                                                                      | Always fixed at 4 maximum                     |
+| Castle      | Equal to the number of the player's Town Centers                       | Dynamic; scales as TCs are built               |
+| Port        | Equal to the Castle cap (i.e. equal to the number of Town Centers)    | Experimental; subject to change                |
+| Unit        | `max(7, floor(total_eod_resources / 100))`                            | See below                                      |
+
+**Unit cap detail:**
+`total_eod_resources` is the total food **and** gold produced per day (end-of-day
+income, summed across all producing buildings, relics, and active modifiers).
+The unit cap therefore grows naturally as a player's economy expands.
+
+The Port cap mirrors the Castle cap because both are bounded by Town Center count.
+This is flagged as potentially subject to revision as the Naval experimental mode matures.
+
 ---
 
 ## 9. Resources & Economy
@@ -482,6 +501,11 @@ Applied as a percentage of the defender's HP. Clamped to [0, current_hp].
 | Ruin     | Explored by any unit                    | Triggers a random effect (see §12)             |
 | Fish     | Gathered by Fishing Boats               | Contributes to food income                     |
 
+Fish tiles are static map objects. A Fishing Boat earns **150 food per turn** while
+parked on a Fish tile. Only one Fishing Boat may occupy a Fish tile at a time.
+Fish is an **experimental resource** and is only present when the Naval experimental
+mode is enabled (see §25).
+
 ### 9.2 Income Model
 - Income is collected at the **start of each player's turn**
 - Income = sum of all buildings' per-turn income + relic bonuses + tech modifiers
@@ -489,18 +513,45 @@ Applied as a percentage of the defender's HP. Clamped to [0, current_hp].
 - A message log entry is emitted showing total food and gold income gained each turn
 
 ### 9.3 Resource Trading
-- Town Centers support food ↔ gold trading
-- Markets improve the trade rate via TRADING / BANKING / GUILDS technologies
+- Town Centers support food ↔ gold trading.
+- Markets improve the trade rate via TRADING / BANKING / GUILDS technologies.
+
+**Trade Rate Formula**
+
+The base trade rate is **250 of the resource given up for 100 of the resource received**.
+Each trade-rate improvement (from TRADING, OPEN_PORTS, BANKING, GUILDS) reduces the
+give-up amount by 25, additively:
+
+```
+give_amount = TRADE_RATE_BASE − (TRADE_REDUCTION_PER_LEVEL × num_trade_improvements)
+receive_amount = 100
+```
+
+Where `TRADE_RATE_BASE = 250` and `TRADE_REDUCTION_PER_LEVEL = 25`.
+
+| Improvements | Give | Receive |
+|--------------|------|---------|
+| 0            | 250  | 100     |
+| 1            | 225  | 100     |
+| 2            | 200  | 100     |
+| 3            | 175  | 100     |
+| 4            | 150  | 100     |
 
 ### 9.4 Cost Modifiers
-Costs are computed as:
+
+ Costs are computed as:
 ```
-final_cost = base_cost
-           × civilization_multiplier
-           − tech_flat_reduction
-           − hero_power_flat_reduction (turn-scoped)
-```
-All modifier sources use the same cost-reduction system; no special casing per source.
+ final_cost = base_cost
+            × civilization_multiplier
+            − tech_flat_reduction
+            − hero_power_flat_reduction (turn-scoped)
+ ```
+ All modifier sources use the same cost-reduction system; no special casing per source.
+
+ **Market Unit Purchases**
+ Units purchased through the Market cost an additional **+50 gold** over the unit's normal
+ training cost. This surcharge does not apply to mercenary units, whose cost already
+ incorporates this premium.
 
 ---
 
@@ -880,19 +931,60 @@ All stat mutations (terrain, abilities, techs, hero powers, veteran bonuses) rou
 - Frontend subscribes; no assets required for initial implementation
 - Hook surfaces: unit attack, unit death, building destroyed, age advance, research complete, hero power use
 
+### 25. Experimental Mode: Naval Units
+
+### 25.1 Overview
+Naval units are **not part of the base game**. Their inclusion is controlled by an
+**experiment flag** selected at game setup. When the Naval flag is disabled, Ports,
+naval units, naval technologies, and Fish tiles are completely absent from the game.
+All base-game behaviour is unaffected by whether the flag is on or off.
+
+### 25.2 Experiment Flag System
+Experiment flags are boolean options presented at game setup (single scenario and
+multiplayer lobby). Each flag independently enables or disables a self-contained
+feature bundle. The set of available flags is data-driven; adding a new experimental
+feature requires only a new flag entry and the associated data records.
+
+| Flag       | Feature bundle enabled                                            |
+|------------|-------------------------------------------------------------------|
+| NAVAL      | Ports, naval units, naval technologies, Fish resource tiles       |
+
+### 25.3 Naval Units
+
+| Unit           | Speed | Range | ATK | DEF | Abilities       | Promotes To  |
+|----------------|-------|-------|-----|-----|-----------------|--------------|
+| TRANSPORT_BOAT | 4     | 1     | 0   | 100 | TRANSPORT       | —            |
+| FISHING_BOAT   | 3     | 1     | 50  | 50  | FISHING_NET     | —            |
+| SAILING_SHIP   | 4     | 1     | 100 | 100 | —               | BATTLE_SHIP  |
+| BATTLE_SHIP    | 3     | 2     | 150 | 150 | —               | —            |
+
+Naval units may only traverse Ocean and River tiles. They may only be trained at a
+Port. Naval units may only be targeted by ranged units or other naval units.
+
+### 25.4 Fish Resource
+- Fish tiles are static map objects placed at map-generation time
+- A Fishing Boat earns **150 food per turn** while parked on a Fish tile
+- Only one Fishing Boat may occupy a Fish tile at a time
+- Fish income is included in the end-of-day resource total used to compute the unit cap
+
+### 25.5 Port Building
+- Available from the **Dark Age**
+- Does **not** require adjacency to a Town Center (standalone building)
+- Port cap = Castle cap = number of player Town Centers (maximum 4); subject to revision
+- Provides a **+20% DEF boost** to naval units resting in port (base; see IMPROVED_REPAIR)
+- Naval units resting at a Port restore **20% HP per turn** (50% with IMPROVED_REPAIR)
+
+### 25.6 Naval Technologies
+All naval technologies require a Port and are experimental (only researchable when the
+NAVAL flag is enabled). They appear in the standard technology catalogue (§11.3) with an
+**[Experimental]** marker.
+
+| Technology      | Age     | Cost (F/G) | Effect                                              |
+|-----------------|---------|------------|-----------------------------------------------------|
+| WIDE_SAILS      | Dark    | 50 / 150   | Fishing Boats and Transport Boats +2 move           |
+| IMPROVED_REPAIR | Feudal  | 95 / 280   | Naval units restore 50% HP (vs. 20%) at Port        |
+| OPEN_PORTS      | Feudal  | 95 / 280   | Improves trade rate (−25 to give-amount; see §9.3)  |
+| BOMBARDMENT     | Castle  | 150 / 450  | Battleships +50% ATK vs. buildings                  |
+| GOOD_HUNTING    | Castle  | 150 / 450  | Naval unit training cost −15 food / −15 gold        |
+
 ---
-
-## 24. Open Questions
-
-| # | Question                                                                 | Status |
-|---|--------------------------------------------------------------------------|--------|
-| 1 | Defense stat and HP values per unit (not present in unit proto data)     | Open   |
-| 2 | Exact conversion improvement from ATONEMENT / PRINTING (vs. FERVOR)     | Open   |
-| 3 | Veteran ribbon ATK/DEF bonus — confirmed 15%; exact stacking with abilities? | Open |
-| 4 | Naval unit passability — can they be boarded/targeted by land units?    | Open   |
-| 5 | Transport Boat capacity (how many units can be carried simultaneously?)  | Open   |
-| 6 | Trade rate values and formula (base rate and per-tech improvement)       | Open   |
-
----
-
-*Increment version number on each significant revision.*

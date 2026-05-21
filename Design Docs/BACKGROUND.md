@@ -95,22 +95,7 @@ This precompute pattern should be preserved in the new architecture. The power c
 
 ---
 
-## 7. Open Questions Requiring Resolution Before Architecture
-
-The following items from `REQUIREMENTS.md §24` are significant enough to affect the architecture document:
-
-| # | Question | Why It Matters |
-|---|----------|----------------|
-| 1 | Defense stat and HP values per unit | Needed to finalise the unit data schema |
-| 4 | Naval passability vs. land units | Affects movement and targeting system design |
-| 5 | Transport Boat capacity | Affects unit-on-tile cardinality rules |
-| 6 | Trade rate formula | Affects the resource/economy module interface |
-
-Items 2 and 3 (conversion stacking, veteran stacking confirmation) are modifier-system details that can be resolved during implementation without blocking the architecture.
-
----
-
-## 8. Extensibility Requirements (beyond original DS parity)
+## 7. Extensibility Requirements (beyond original DS parity)
 
 The following extensions beyond the original game are explicitly planned and must be architecturally supported from day one:
 
@@ -124,7 +109,7 @@ The following extensions beyond the original game are explicitly planned and mus
 
 ---
 
-## 9. Features Deferred to Later (not in initial scope)
+## 8. Features Deferred to Later (not in initial scope)
 
 - Audio assets (hooks provided but unused)
 - Modding tooling exposed to end users
@@ -133,7 +118,7 @@ The following extensions beyond the original game are explicitly planned and mus
 
 ---
 
-## 10. Naming & Terminology
+## 9. Naming & Terminology
 
 | Term | Meaning |
 |------|---------|

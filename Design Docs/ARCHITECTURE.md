@@ -957,7 +957,7 @@ This is a pure function. The AI uses a seeded view of the PRNG (read-only, no st
 
 ### 14.2 Personalities
 
-Three profiles as specified in §13.3: `Attali` (aggressive), `Turtle` (defensive), `Balanced`. Each personality is a priority-weighted decision tree evaluated over the current game state. Difficulty (`Easy`, `Medium`, `Hard`) scales the quality of the evaluation function (search depth and heuristic accuracy) rather than changing the rules.
+Three profiles as specified in §13.3: `Attila` (aggressive), `Turtle` (defensive), `Balanced`. Each personality is a priority-weighted decision tree evaluated over the current game state. Difficulty (`Easy`, `Medium`, `Hard`) scales the quality of the evaluation function (search depth and heuristic accuracy) rather than changing the rules.
 
 AI command generation must complete within the 16ms turn resolution budget. On maximum map sizes, this budget is shared with all other per-turn computation.
 

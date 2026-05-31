@@ -24,8 +24,16 @@
 14. [AI Module](#14-ai-module)
 15. [PRNG](#15-prng)
 16. [Performance Contracts](#16-performance-contracts)
-17. [Open Questions](#17-open-questions)
+17. [Open Questions](#17-open-questions) DELETED
 18. [Out of Scope](#18-out-of-scope)
+19. [Remaining Type Definitions](#19-remaining-type-definitions)
+20. [Building Construction & Capture](#20-building-construction--capture)
+21. [Wonder Victory Condition](#21-wonder-victory-condition)
+22. [Scoring & Empire Points](#22-scoring--empire-points)
+23. [Campaign System](#23-campaign-system)
+24. [Map Loading](#24-map-loading)
+25. [Data File Format](#25-data-file-format)
+26. [Testing Strategy](#26-testing-strategy)
 
 ---
 
@@ -994,22 +1002,6 @@ All measurements are on a single-threaded workload. No async I/O or threading is
 
 ---
 
-## 17. Open Questions
-
-These correspond to the items in `REQUIREMENTS.md §24` that remain unresolved and have implications for the architecture. The architecture is designed to accommodate their resolution without structural changes.
-
-**Q1: Unit HP, defense stat, and sight values.** The current `UnitRecord` definition includes `defense_stat`, `hp_max`, and `sight` fields with placeholder values. Once the canonical values are sourced, they are populated in the data records. No engine code changes are required.
-
-**Q4: Naval passability for land units.** The requirements (§9.1) specify that land melee units cannot initiate attacks against naval units regardless of adjacency; only ranged land units and other naval units may target them. This is implemented via a targeting eligibility check in `validate_command`. The remaining open sub-question — whether land units can physically enter water tiles in any scenario — is resolved: they cannot (`NAVAL_ONLY` terrain flag blocks all non-naval units in the movement system).
-
-**Q5: Transport boat capacity.** Resolved by §15.1: capacity is 2 units. `UnitInstance.transport_passengers: Vec<UnitId>` is capped at 2 in validation.
-
-**Q6: Trade rate formula.** Fully specified in §6.3 and implemented in `effective_cost`. The formula is a data-driven lookup over `PlayerState.trade_improvements`.
-
-**Modifier stacking for conversion and veteran status.** These are purely additive over values declared in `TechRecord` and `UnitRecord`. No architecture change needed; they are implementation details within `systems/conversion.rs` and `mutation/apply.rs`.
-
----
-
 ## 18. Out of Scope
 
 The following are noted here to prevent scope creep in the architecture:
@@ -1019,3 +1011,674 @@ The following are noted here to prevent scope creep in the architecture:
 - **In-engine campaign editor.** Campaigns are loaded from data files. The editor that produces those files is out of scope.
 - **Player authentication.** Players join online matches by lobby ID. No account system, authentication, or matchmaking service is part of this scope.
 - **UI/UX design.** Scene layout, animation curves, art assets, and HUD design are frontend concerns outside this document.
+
+---
+
+## 19. Remaining Type Definitions
+
+This section fills in the concrete types that are referenced throughout the document but not yet fully defined.
+
+### 19.1 MatchConfig
+
+```rust
+pub struct MatchConfig {
+    pub match_id:          u64,
+    pub mode:              MatchMode,
+    pub map_id:            Option<MapId>,          // None = procedurally generated from map_seed
+    pub map_seed:          u64,
+    pub player_configs:    Vec<PlayerConfig>,      // length 1–4
+    pub starting_age:      Age,
+    pub victory_condition: VictoryCondition,
+    pub blackmap:          bool,
+    pub fog_of_war:        bool,
+    pub heroes_enabled:    bool,
+    pub civ_specials:      bool,
+    pub random_events:     bool,
+    pub experiments:       ExperimentFlags,
+}
+
+pub enum MatchMode {
+    SinglePlayerScenario,
+    Campaign { civ: CivId, mission_index: u8 },
+    Hotseat,
+    Online   { lobby_id: String },
+}
+
+pub struct PlayerConfig {
+    pub player_id: PlayerId,
+    pub civ:       CivId,
+    pub is_ai:     bool,
+    pub personality: Option<AiPersonality>,  // required when is_ai = true
+    pub difficulty:  Option<Difficulty>,
+    pub team:        u8,                     // 0 = FFA; shared value = allied
+}
+
+pub enum VictoryCondition {
+    Elimination,                          // last player (or team) with a Town Center standing
+    Wonder { turns_required: u32 },
+}
+
+bitflags! {
+    pub struct ExperimentFlags: u8 {
+        const NAVAL = 0b00000001;
+    }
+}
+```
+
+### 19.2 CivRecord
+
+`CivRecord` is the complete declaration of a civilization. Adding a new civilization means adding a new `CivRecord` data file; no engine code changes are needed.
+
+```rust
+pub struct CivRecord {
+    pub id:                 CivId,
+    pub hero_unit:          UnitKind,
+    pub special_unit:       UnitKind,
+    pub special_unit_elite: UnitKind,
+    pub hero_age_stats:     [HeroAgeStat; 4],       // indexed by Age (0 = Dark)
+    pub cost_modifiers:     Vec<CostModifierEntry>, // per-unit/building discounts and premiums
+    pub resource_bonus:     ResourceBonus,
+}
+
+pub struct HeroAgeStat {
+    pub atk: u32,
+    pub def: u32,
+}
+
+/// A multiplicative cost modifier applied to a specific training or construction target.
+/// pct < 0 = discount (e.g. −20 = costs 80%); pct > 0 = premium.
+pub struct CostModifierEntry {
+    pub target:   CostModifierTarget,
+    pub food_pct: i32,
+    pub gold_pct: i32,
+}
+
+pub enum CostModifierTarget {
+    Unit     (UnitKind),
+    Building (BuildingKind),
+    Tech     (TechId),
+    Category (UnitCategory),
+}
+
+/// Persistent economy bonus applied to a player's income or research costs.
+pub enum ResourceBonus {
+    MineIncomePct    { pct: u32 },         // Britons, Saracens
+    FarmIncomePct    { pct: u32 },         // Franks, Japanese
+    ResearchCostPct  { pct: i32 },         // Mongols (negative = discount)
+}
+```
+
+The exact bonus magnitudes per civilization are declared in the `CivRecord` data files, not here.
+
+### 19.3 VisibilityMap
+
+```rust
+pub struct VisibilityMap {
+    /// Flat row-major array: index = y * map_width + x.
+    /// Dimensions match MapState (width × height).
+    pub tiles: Vec<VisibilityState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VisibilityState {
+    Blackmap,   // never seen; terrain and units both hidden
+    FogOfWar,   // previously seen; terrain visible, units/buildings hidden
+    Visible,    // currently within sight range of at least one friendly source
+}
+```
+
+`VisibilityMap` is part of `PlayerState` and is fully serialized in `GameState`. The `SPIES` technology effect is stored as a `HashSet<TilePos>` on `PlayerState` (field `spies_revealed_tiles`); the vision recompute always forces those tiles to `Visible` regardless of sight range.
+
+### 19.4 BattleBreakdown
+
+The `BattleBreakdown` struct powers the pre-battle preview UI (§9.2). Because `preview_battle` and `resolve_battle` share the same logic path, the preview and the resolution are guaranteed to agree.
+
+```rust
+pub struct BattleBreakdown {
+    pub attacker:     SideBreakdown,
+    pub defender:     SideBreakdown,
+    pub is_favorable: Favorability,
+}
+
+pub struct SideBreakdown {
+    pub current_hp:    u32,
+    pub predicted_hp:  u32,    // HP after combat; 0 = killed
+    pub effective_atk: u32,
+    pub effective_def: u32,
+    pub modifiers:     Vec<ModifierLine>,
+    pub strikes_first: bool,
+}
+
+pub struct ModifierLine {
+    pub label:   ModifierLabel,   // human-readable tag for the UI
+    pub atk_pct: i32,             // 0 if not affecting ATK
+    pub def_pct: i32,             // 0 if not affecting DEF
+}
+
+/// Coarse favorability signal for the combat advisor (§9.2).
+pub enum Favorability {
+    Favorable,     // attacker kills defender and survives
+    Unfavorable,   // attacker dies or takes disproportionate damage
+    Even,
+}
+
+pub enum ModifierLabel {
+    Terrain,
+    Ability    (Ability),
+    TypeAdvantage,
+    Technology (TechId),
+    HeroPower,
+    Veteran    { ribbons: u8 },
+}
+```
+
+### 19.5 PendingResearch and PendingRespawn
+
+```rust
+pub struct PendingResearch {
+    pub player_id:  PlayerId,
+    pub tech_id:    TechId,
+    pub ready_turn: u32,     // turn on which the effect becomes active (submitted_turn + 1)
+}
+
+pub struct PendingRespawn {
+    pub player_id:          PlayerId,
+    pub hero_kind:          UnitKind,
+    pub ready_turn:         u32,     // turn on which the hero is ready to spawn
+    pub church_building_id: BuildingId,  // Church at which the hero will appear
+}
+```
+
+### 19.6 ResourceCost
+
+```rust
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct ResourceCost {
+    pub food: u32,
+    pub gold: u32,
+}
+
+impl ResourceCost {
+    pub fn is_zero(self) -> bool { self.food == 0 && self.gold == 0 }
+}
+```
+
+`ResourceCost` is used for training costs, research costs, building costs, and age-advance costs throughout the engine. It is never stored as a float.
+
+### 19.7 BuildingInstance
+
+```rust
+pub struct BuildingInstance {
+    pub id:           BuildingId,
+    pub kind:         BuildingKind,
+    pub owner:        PlayerId,
+    pub hp:           u32,          // 0..=100; 0 = destroyed
+    pub pos:          TilePos,      // top-left tile for 2×2 buildings
+    pub held_relics:  u8,           // count of relics currently stored here (Church only)
+}
+```
+
+For 2×2 buildings (Castle, Wonder), `pos` is the top-left corner. All four tiles of the footprint are registered in `MapState.buildings` pointing to the same `BuildingId`. Queries on any of the four tiles resolve to the same `BuildingInstance`. The occupancy check in `placement_valid` must test all four tiles of the footprint.
+
+### 19.8 WonderTimer
+
+```rust
+pub struct WonderTimer {
+    pub owner:           PlayerId,
+    pub building_id:     BuildingId,
+    pub turns_required:  u32,
+    pub turns_elapsed:   u32,   // incremented at start of owner's turn when Wonder is intact
+}
+```
+
+There can be at most one `WonderTimer` per player in `GameState.wonder_timers`. The timer is only created when the owner has the Wonder victory condition selected. See §21 for the full resolution logic.
+
+---
+
+## 20. Building Construction & Capture
+
+### 20.1 Placement Validation
+
+`placement_valid(state, data, player_id, kind, pos) -> Result<(), PlacementError>` enforces the full constraint set from §5.4 and §5.5:
+
+1. Each tile in the footprint (1×1 or 2×2) must have `buildings_allowed` flags that include the building's category. The category is looked up from `BuildingRecord`.
+2. The building's `min_age` must be ≤ the player's current age.
+3. For `is_town_building = true` buildings, at least one tile in the footprint must be cardinally adjacent to an existing friendly Town Center tile.
+4. Towers may only be placed on the four diagonal tiles of the player's Town Center (§5.5). The validation checks both the diagonal constraint and that the tile is unoccupied.
+5. Mills must be placed on a tile whose pickup type is `Wheat`. Mines must be on a `GoldDeposit` tile. Farms must be cardinally adjacent to a friendly Mill.
+6. Ports must be placed on a land tile cardinally adjacent to at least one `NAVAL_ONLY` tile. Enabled only when `ExperimentFlags::NAVAL` is set.
+7. All footprint tiles must be free of existing units and buildings.
+8. The player must have sufficient resources (via `effective_cost`).
+9. Building caps (Town Center cap = 4, Castle cap = TC count, Port cap = TC count) must not be exceeded.
+
+`placement_valid` is a pure function over `&GameState` and `&GameData`. It is called both by `validate_command` (pre-mutation check) and by `query_build_positions` (to enumerate all valid positions for the UI).
+
+### 20.2 Town Capture
+
+When a Town Center is destroyed, the `apply_command` handler for unit attacks runs `capture_connected_buildings` after recording the destruction:
+
+```rust
+fn capture_connected_buildings(
+    state:     &mut GameState,
+    data:      &GameData,
+    destroyed_tc_id: BuildingId,
+    new_owner: Option<PlayerId>,  // None = neutral/abandoned
+)
+```
+
+The algorithm:
+
+1. Identify the set of `is_town_building = true` buildings that were owned by the destroyed Town Center's player and are cardinally adjacent to the TC's tile.
+2. BFS outward: for each such building, collect any additional `is_town_building = true` buildings adjacent to it that share the same original owner. Repeat until no new buildings are added. This constructs the connected town complex.
+3. If a new Town Center of a different player is subsequently built on or adjacent to any tile in that complex (handled in the `BuildBuilding` apply path), ownership of all buildings in the connected set transfers to the new Town Center's owner.
+
+Mill-to-Farm ownership follows the same logic: when a Mill is destroyed, surrounding Farms become neutral. When a new Mill is built on the same wheat tile, adjacent Farms transfer to the new Mill's owner.
+
+Building ownership transfer does not emit a combat event; it emits a `MessageLogEntry` of kind `BuildingCaptured` so the affected player sees the notification.
+
+### 20.3 Villager Repair
+
+The `RepairBuilding` command is only valid for units with the `BUILD` ability. Each use of the ability restores a fixed amount of HP (defined in `GameData` as a global constant, initially 20 HP per action). Repair consumes the unit's action for the turn. A building cannot be repaired above its maximum HP (100). Repaired buildings immediately update their income contribution.
+
+---
+
+## 21. Wonder Victory Condition
+
+A Wonder victory is active when `MatchConfig.victory_condition == VictoryCondition::Wonder { turns_required }`.
+
+**Timer creation:** When `apply_command` processes `BuildBuilding` for a Wonder, if the Wonder victory condition is active, a `WonderTimer` entry is created in `GameState.wonder_timers` for the building's owner.
+
+**Timer advance:** At the start of the Wonder owner's turn (inside `StartOfTurn`), if the Wonder is intact (hp > 0), `turns_elapsed` is incremented. If `turns_elapsed == turns_required`, the match ends with that player as the winner and a `MatchOver` event is emitted.
+
+**Timer reset:** When a Wonder is damaged but not destroyed, the timer is **not** reset (§13.5). When a Wonder is destroyed (HP reaches 0), the `WonderTimer` for that player is removed entirely. If the player subsequently builds a new Wonder, a fresh timer is created.
+
+**Multiple players:** Each player may have at most one Wonder and one `WonderTimer`. The first player to tick their timer to completion wins. In the case of simultaneous completion (two players reach `turns_required` on the same turn), the player with the lower `PlayerId` is the tiebreaker. This is deterministic and requires no PRNG roll.
+
+---
+
+## 22. Scoring & Empire Points
+
+### 22.1 Score Categories
+
+`calculate_empire_points(state, data, player_id) -> EmpirePoints` is a pure function called at match end (and optionally at turn boundaries for display). It aggregates across four categories from §13.4:
+
+```rust
+pub struct EmpirePoints {
+    pub military:    u32,
+    pub economy:     u32,
+    pub research:    u32,
+    pub exploration: u32,
+    pub total:       u32,
+    pub breakdown:   ScoreBreakdown,  // for the post-match screen
+}
+```
+
+**Military** (`military`): units trained (weighted by unit ATK), buildings constructed, technologies researched that are military in scope (Blacksmith, Barracks, Stable, Archery Range, Siege Workshop), and total damage dealt (tracked in a `damage_dealt: u32` accumulator on `PlayerState`, incremented in `apply_command` after each combat resolution).
+
+**Economy** (`economy`): Villager count at match end, economic buildings owned (Mill, Mine, Farm, Market), economic technologies researched, total income per turn (food + gold), and current treasury (food + gold).
+
+**Research** (`research`): Count of technologies researched, weighted by their cost tier. Age advancement itself contributes a fixed bonus per age reached above Dark.
+
+**Exploration** (`exploration`): Count of tiles transitioned out of Blackmap status (tracked as `tiles_revealed: u32` on `PlayerState`), ruins explored (tracked as `ruins_explored: u8`).
+
+The weights and multipliers within each category are declared as constants in `systems/scoring.rs`. Changing the scoring formula requires only changing those constants.
+
+### 22.2 Empire Points & Player Profile
+
+At the conclusion of a match, `EmpirePoints.total` is added to `PlayerProfile.current_ep` and `PlayerProfile.lifetime_ep`. Lifetime EP is never spent and determines the player's Emperor Rank. Current EP is spent in the bonus shop (maps, starting units) and decrements when spent.
+
+The `PlayerProfile` is stored in a separate save slot from `SaveFile` and is never part of `GameState`. It is serialized independently using the same `bincode` path.
+
+---
+
+## 23. Campaign System
+
+### 23.1 MissionConfig
+
+Campaign missions are loaded from RON files at startup, not embedded in the binary (except for test fixtures). Each file is a `MissionConfig`:
+
+```rust
+pub struct MissionConfig {
+    pub id:                 MissionId,
+    pub campaign_civ:       CivId,
+    pub mission_index:      u8,            // 0-based; campaign display order
+    pub title:              String,
+    pub map_id:             MapId,
+    pub starting_age:       Age,
+    pub initial_resources:  ResourceCost,
+    pub starting_units:     Vec<StartingUnit>,  // overrides default scenario starting state
+    pub blackmap:           bool,
+    pub fog_of_war:         bool,
+    pub hero_respawn:       bool,          // §8.4: disabled during campaign missions
+    pub player_civ:         CivId,
+    pub ai_configs:         Vec<AiConfig>,
+    pub objectives:         Vec<Objective>,
+    pub bonus_objectives:   Vec<Objective>,
+    pub dialog:             Vec<DialogEntry>,
+}
+
+pub struct AiConfig {
+    pub player_id:   PlayerId,
+    pub civ:         CivId,
+    pub personality: AiPersonality,
+    pub difficulty:  Difficulty,
+    pub team:        u8,
+}
+
+pub struct StartingUnit {
+    pub player_id: PlayerId,
+    pub kind:      UnitKind,
+    pub pos:       TilePos,
+    pub hp:        u32,   // default 50 per §7.6 unless overridden
+}
+```
+
+### 23.2 Objectives
+
+```rust
+pub struct Objective {
+    pub id:       ObjectiveId,
+    pub kind:     ObjectiveKind,
+    pub is_bonus: bool,
+}
+
+pub enum ObjectiveKind {
+    DestroyBuilding   { owner: PlayerRole, kind: BuildingKind },
+    DestroyAllUnits   { owner: PlayerRole },
+    EliminatePlayer   { player_role: PlayerRole },
+    BuildBuilding     { kind: BuildingKind },
+    BuildWonder,
+    SurviveNTurns     { turns: u32 },
+    ControlTownCenter { target_owner: PlayerRole },
+    ReachAge          { age: Age },
+    TrainUnit         { kind: UnitKind, count: u32 },
+    DeliverRelic      { relic_tile: TilePos },
+    /// Escape hatch for unique mission events; condition_id is matched by
+    /// a lookup in an optional mission-specific condition hook table.
+    Custom { condition_id: String },
+}
+
+pub enum PlayerRole {
+    Self_,
+    AllEnemies,
+    SpecificPlayer(PlayerId),
+}
+```
+
+Objective progress is evaluated in `apply_command` after every state mutation. When all primary objectives are satisfied, `apply_command` emits `MatchOver`. Bonus objectives are independently checked; satisfying them adds to `EmpirePoints` but does not end the match.
+
+Objectives are evaluated as pure predicates over `&GameState`. No objective carries internal progress state (except `SurviveNTurns`, which compares `state.turn_number` against a threshold written into `GameState` at match start). If an objective check requires scanning the unit list, it does so at query time against the current state.
+
+### 23.3 Dialog
+
+```rust
+pub struct DialogEntry {
+    pub trigger:  DialogTrigger,
+    pub speaker:  String,
+    pub text:     String,
+    pub portrait: String,   // asset key; loaded by Godot
+}
+
+pub enum DialogTrigger {
+    MatchStart,
+    TurnStart { turn: u32 },
+    ObjectiveCompleted { objective_id: ObjectiveId },
+    UnitKilled { unit_kind: UnitKind, owner: PlayerRole },
+    AgeReached { age: Age },
+    Custom     { condition_id: String },
+}
+```
+
+Dialog is frontend-only: when `apply_command` emits `TurnStarted` or `ObjectiveStateChanged` events, the Godot layer checks the `MissionConfig.dialog` table for matching triggers and presents the dialog. The engine never pauses for dialog; that is a UI concern. `MissionConfig` is loaded by `aok-gdext` and never passed into `aok-engine`.
+
+### 23.4 Campaign Progression
+
+`PlayerProfile.campaign_progress: HashMap<CivId, u8>` stores the highest unlocked mission index per campaign. On mission completion, the `aok-gdext` layer increments the profile entry and persists the profile. The engine itself has no awareness of campaign progression; it only resolves individual matches.
+
+---
+
+## 24. Map Loading
+
+### 24.1 MapFile Format
+
+Maps are stored as RON files. A `MapFile` is loaded at match start and translated into `MapState`.
+
+```rust
+pub struct MapFile {
+    pub id:                MapId,
+    pub width:             u16,
+    pub height:            u16,
+    pub tiles:             Vec<TerrainType>,           // flat row-major; length = width × height
+    pub starting_positions: Vec<(PlayerId, TilePos)>, // suggested Town Center tile per player
+    pub relics:            Vec<TilePos>,
+    pub ruins:             Vec<TilePos>,
+    pub pickups:           Vec<(TilePos, PickupKind)>, // Goat, Coin, Wheat, GoldDeposit
+    pub fish:              Vec<TilePos>,               // experimental; populated only when NAVAL
+}
+```
+
+`MapFile` is validated at load time: all tile positions must be within bounds, no two non-empty special tiles may overlap, starting positions must be on `buildings_allowed` terrain, and `fish` tiles must be on `NAVAL_ONLY` terrain.
+
+### 24.2 MapState Initialization
+
+`MapState::from_file(file: &MapFile) -> MapState` is a pure constructor:
+
+1. Copy `tiles` directly.
+2. Initialize `units` and `buildings` as empty `HashMap`s.
+3. Populate `relics`, `ruins`, `pickups`, and `fish` from the file.
+4. The `starting_positions` field is consumed by the match-start logic (part of `apply_command` for `MatchInit`) to place each player's initial Town Center and starting units; it is not stored in `MapState`.
+
+### 24.3 Procedural Maps
+
+When `MatchConfig.map_id` is `None`, a map is generated from `map_seed` using a deterministic procedural algorithm (seeded separately from the game PRNG). The generator produces a `MapFile`-equivalent struct in memory and follows the same validation path. The procedural generator is in `data/map_gen.rs` and has no state of its own.
+
+---
+
+## 25. Data File Format
+
+All static game data is stored as RON files in `aok-engine/data/`. They are loaded by `GameData::load(path: &Path)` at startup. Development builds can reload data at runtime without restarting; production builds embed the data via `include_str!` for distribution.
+
+Below are representative examples of the RON schema for each record type. These are the authoritative serialized forms; the Rust structs derive `serde::Deserialize` to accept them directly.
+
+### 25.1 Terrain Record
+
+```ron
+// data/terrain/plains.ron
+(
+    type: PLAINS,
+    speed_cost: 2,
+    sight_cost: 2,
+    defense_boost: 0,
+    range_boost: 0,
+    sight_boost: 0,
+    terrain_id: 3,
+    buildings_allowed: "ALL",
+    special: ["PLAINS_CHARGE_BONUS"],
+)
+```
+
+### 25.2 Unit Record
+
+```ron
+// data/units/knights.ron
+(
+    kind: KNIGHTS,
+    speed: 10,
+    attack_range: 1,
+    attack_stat: 200,
+    defense_stat: 0,         // TBD (open question §17 / Q1)
+    hp_max: 0,               // TBD
+    sight: 0,                // TBD
+    is_horse: true,
+    abilities: ["PLAINS_CHARGE"],
+    promoted_unit: Some(CAVALIERS),
+    required_tech: None,
+    category: Cavalry,
+    is_mercenary: false,
+    is_hero: false,
+    civ_exclusive: None,
+)
+```
+
+### 25.3 Technology Record
+
+```ron
+// data/techs/iron_casting.ron
+(
+    id: IRON_CASTING,
+    building: BLACKSMITH,
+    cost_food: 250,
+    cost_gold: 750,
+    min_age: Castle,
+    effects: [
+        UnitStatPct(
+            target: AgeCategoryTarget(age: 3, category: Infantry),
+            stat: Atk,
+            pct: 25,
+        ),
+        UnitStatPct(
+            target: AgeCategoryTarget(age: 3, category: Cavalry),
+            stat: Atk,
+            pct: 25,
+        ),
+    ],
+)
+```
+
+### 25.4 Hero Power Record
+
+```ron
+// data/hero_powers/joan_of_arc.ron
+[
+    (   // power 0: Inspiration
+        condition: Always,
+        effects: [HpDelta(amount: 20)],
+        scope: SelfAndCardinalAdjFriendly,
+        duration: CurrentTurnOnly,
+    ),
+    (   // power 1: Divine Purpose
+        condition: Always,
+        effects: [HpDelta(amount: 5)],
+        scope: AllFriendly,
+        duration: CurrentTurnOnly,
+    ),
+    (   // power 2: Blinding Faith
+        condition: HasVisibleEnemies,
+        effects: [DefPct(pct: -25)],
+        scope: VisibleEnemy,
+        duration: CurrentTurnOnly,
+    ),
+    (   // power 3: Weakened Resolve
+        condition: HasAdjOrDiagEnemies,
+        effects: [HpDelta(amount: -25)],
+        scope: AdjOrDiagEnemy,
+        duration: CurrentTurnOnly,
+    ),
+]
+```
+
+### 25.5 Civilization Record
+
+```ron
+// data/civs/franks.ron
+(
+    id: FRANKS,
+    hero_unit: JOAN_OF_ARC,
+    special_unit: THROWING_AXEMEN,
+    special_unit_elite: ELITE_THROWING_AXEMEN,
+    hero_age_stats: [
+        (atk: 200, def: 350),   // Dark
+        (atk: 250, def: 400),   // Feudal
+        (atk: 300, def: 450),   // Castle
+        (atk: 350, def: 500),   // Imperial
+    ],
+    cost_modifiers: [
+        // example entries; full table TBD in data file
+        (target: Unit(THROWING_AXEMEN),      food_pct: -20, gold_pct: -20),
+        (target: Unit(ELITE_THROWING_AXEMEN), food_pct: -20, gold_pct: -20),
+    ],
+    resource_bonus: FarmIncomePct(pct: 15),   // magnitude TBD
+)
+```
+
+---
+
+## 26. Testing Strategy
+
+### 26.1 Philosophy
+
+Because all game logic lives in pure functions in `aok-engine`, all tests can be run with `cargo test` — no Godot instance, no graphics context, no network. This is a first-class requirement, not an afterthought.
+
+### 26.2 Test Categories
+
+**Unit tests** (`#[test]` in each module) cover individual pure functions in isolation:
+
+- `modifier::stack`: given a known set of `ModifierSource` values, assert the correct `effective_stat` result.
+- `systems::combat`: assert `resolve_battle` output for specific attacker/defender stat combinations, including edge cases (FIRST_STRIKE ordering, RAPID_FIRE second hit, FRENZY HP override, ZEAL healing, NO_COUNTERATTACK suppression, BUILDINGS_ONLY counterattack suppression).
+- `systems::movement`: assert that pathfinding respects terrain costs, impassable tiles, enemy unit blocking, and ability-based cost overrides (SCOUT). Assert that `path_movement_cost` for a known path equals the expected sum.
+- `systems::vision`: assert that sight BFS correctly accounts for `sight_cost` terrain, `sight_boost` on elevated terrain, and the SPIES revealed-tile set.
+- `systems::income`: assert income calculation for buildings at various HP percentages, relic income with and without ILLUMINATION, and trade rate at each improvement level.
+- `data::registry`: assert that `GameData::load` validates cross-references and rejects invalid records.
+
+**Command integration tests** construct a minimal `GameState`, submit a sequence of `Command` values through `validate_command` + `apply_command`, and assert the resulting state. These test end-to-end flows:
+
+- Full combat round including ribbon accumulation.
+- Age advancement: prerequisite check, auto-upgrade of all units, hero stat update, tech grant for prior ages.
+- Research: cost deduction, pending queue, effect application on the following turn.
+- Building capture: destroying a TC and placing a new one transfers connected town buildings.
+- Transport embark/disembark cycle including destruction of transport with passengers.
+- Hero power activation: precompute context, condition evaluation, effect application, hero_power_activations entry for subsequent combat queries.
+- Turn income at start of turn including damage-scaled building income.
+
+**Replay determinism tests** are the highest-confidence correctness check:
+
+```rust
+#[test]
+fn replay_is_deterministic() {
+    let (initial_state, commands) = load_test_fixture("fixtures/scenario_a.ron");
+    let data = GameData::load_test();
+
+    // Play through via apply_command
+    let mut state = initial_state.clone();
+    let mut log = ActionLog::new(initial_state.clone());
+    for cmd in &commands {
+        let (new_state, _events) = apply_command(state, &data, cmd).unwrap();
+        log.record(cmd.clone(), &new_state.prng);
+        state = new_state;
+    }
+    let final_state_a = state;
+
+    // Replay from the log
+    let final_state_b = replay_to_turn(&log, &data, u32::MAX);
+
+    assert_eq!(
+        bincode::serialize(&final_state_a).unwrap(),
+        bincode::serialize(&final_state_b).unwrap(),
+    );
+}
+```
+
+Several fixtures covering different game paths (naval units, conversion chains, wonder timer, hero respawn) should be maintained.
+
+**Snapshot tests** use `insta` (or a similar golden-file crate) to serialize `BattleResult` and `TurnIncome` outputs for specific scenarios and compare against committed golden files. These catch unintended behavior changes during refactors.
+
+### 26.3 Test Fixtures
+
+Test fixtures live in `aok-engine/tests/fixtures/` as RON files:
+
+- `minimal_state.ron` — bare-minimum `GameState` for unit tests that need a valid state.
+- `scenario_*.ron` — a starting `GameState` plus a `Vec<Command>` sequence, used for integration and replay tests.
+- Golden output files for snapshot tests (`*.snap`).
+
+`GameData::load_test()` loads from `aok-engine/data/` (the canonical data files), not from a separate test-only data set. Tests run against production data. This ensures the data validation path is exercised in every test run.
+
+### 26.4 Benchmarks
+
+Performance benchmarks live in `aok-engine/benches/`:
+
+- `pathfinding.rs` — `find_path` and `reachable_tiles` on a 200×200 map with various unit positions; must remain under 5 ms.
+- `turn_resolution.rs` — a full `EndTurn` apply cycle with a realistic unit count; must remain under 16 ms.
+- `vision_recompute.rs` — `recompute_visibility` for all players on a populated 200×200 map.
+- `serialize.rs` — round-trip `bincode` encode/decode of a realistic `GameState`.
+
+Benchmarks are run with `cargo bench` and results are committed to CI artifacts to detect regressions.

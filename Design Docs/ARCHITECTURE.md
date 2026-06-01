@@ -1,7 +1,7 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.0  
-**Status:** Draft  
+**Version:** 1.1  
+**Status:** Draft — Updated: ActionEntry/OutcomeDelta log model, command-based networking with desync detection, iterative AI, unit merging, TC placement rules, building movement cost override, SPIES dynamic, VOLLEY fix, divergences section  
 **Companion documents:** `REQUIREMENTS.md` v0.61, `BACKGROUND.md`
 
 ---
@@ -34,6 +34,7 @@
 24. [Map Loading](#24-map-loading)
 25. [Data File Format](#25-data-file-format)
 26. [Testing Strategy](#26-testing-strategy)
+27. [Divergences from the Original Game](#27-divergences-from-the-original-game)
 
 ---
 
@@ -105,6 +106,7 @@ aok-engine/src/
 │   ├── age.rs            # age_advance_eligible(), auto_upgrade_units()
 │   ├── hero.rs           # precompute_hero_context(), evaluate_power_condition()
 │   ├── conversion.rs     # resolve_conversion(), conversion_chance()
+│   ├── merge.rs          # merge_eligible(), merge_result()
 │   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age()
 │   ├── building.rs       # placement_valid(), capture_connected_buildings()
 │   ├── scoring.rs        # calculate_empire_points()
@@ -124,7 +126,7 @@ aok-engine/src/
 │   ├── audio.rs          # AudioEvent enum
 │   └── message.rs        # MessageLogEntry, MessageKind
 ├── replay/
-│   ├── log.rs            # ActionLogEntry, ActionLog
+│   ├── log.rs            # ActionEntry, ActionLog, OutcomeDelta
 │   └── playback.rs       # replay_to_turn()
 ├── net/
 │   ├── protocol.rs       # ClientMessage, ServerMessage
@@ -195,9 +197,9 @@ pub struct UnitRecord {
     pub speed:              u8,
     pub attack_range:       u8,
     pub attack_stat:        u32,   // 0 for heroes (stat is age-dependent; see CivRecord)
-    pub defense_stat:       u32,   // TBD: see §17 open questions
-    pub hp_max:             u32,   // TBD: see §17 open questions
-    pub sight:              u8,    // TBD: see §17 open questions
+    pub defense_stat:       u32,
+    pub hp_max:             u32,
+    pub sight:              u8,
     pub is_horse:           bool,
     pub abilities:          AbilityFlags,
     pub promoted_unit:      Option<UnitKind>,
@@ -230,12 +232,11 @@ pub enum TechEffect {
     TradeRateImprovement,
     SightBonus   { target: SightTargetPredicate, delta: u8 },
     UnlockUnit   { unit: UnitKind },
-    SpiesEffect,          // special case: handled by vision system
-    MatchupOverride { attacker_cat: UnitCategory, target_cat: AttackTargetKind, new_pct: i32 },
+    SpiesEffect,          // special case: handled by vision system (see §19.3)
 }
 ```
 
-No system code ever matches on `TechId`. The engine reads `TechEffect` variants and routes them to the appropriate subsystem. Adding a technology that fits an existing `TechEffect` variant requires zero engine changes.
+No system code ever matches on `TechId`. The engine reads `TechEffect` variants and routes them to the appropriate subsystem. Adding a technology that fits an existing `TechEffect` variant requires zero engine changes. Techs that modify type-advantage matchups (FLAMING_ARROWS, SAPPERS, BOMBARDMENT) are expressed as `UnitStatPct` entries with the appropriate delta; see §7.3.
 
 **HeroPowerRecord:**
 
@@ -347,35 +348,37 @@ pub struct PlayerState {
 
 ```rust
 pub struct UnitInstance {
-    pub id:           UnitId,
-    pub kind:         UnitKind,
-    pub owner:        PlayerId,
-    pub hp:           u32,             // 0..=100
-    pub pos:          Option<TilePos>, // None when embarked
-    pub ribbons:      u8,              // 0..=3
-    pub battles:      u8,              // battle count toward next ribbon
-    pub has_moved:    bool,
-    pub has_acted:    bool,
-    pub is_newly_trained: bool,        // inactive on the turn it was trained (§7.6)
-    pub carried_relic: bool,
-    pub transport_passengers: Vec<UnitId>,  // non-empty only on TRANSPORT units
-    pub embarked_in:  Option<UnitId>,  // set when inside a transport
+    pub id:                   UnitId,
+    pub kind:                 UnitKind,
+    pub owner:                PlayerId,
+    pub hp:                   u32,              // 0..=100
+    pub pos:                  Option<TilePos>,  // None when embarked
+    pub battles_entered:      u8,               // ribbon count is derived: battles_entered / threshold
+    pub has_moved:            bool,
+    pub has_acted:            bool,
+    pub is_newly_trained:     bool,             // inactive on the turn it was trained (§7.6)
+    pub carried_relic:        bool,
+    pub transport_passengers: Vec<UnitId>,      // non-empty only on TRANSPORT units
+    pub embarked_in:          Option<UnitId>,   // set when inside a transport
 }
 ```
+
+Ribbon count is always derived from `battles_entered`: `ribbons = min(battles_entered / threshold, 3)`, where `threshold` is 3 normally and 2 for units with `SEASONED_VETERAN`. Ribbons are never stored directly.
 
 ### 5.4 MapState
 
 ```rust
 pub struct MapState {
-    pub width:    u16,
-    pub height:   u16,
-    pub tiles:    Vec<TerrainType>,                         // flat [y * width + x]
-    pub units:    HashMap<TilePos, UnitId>,                 // spatial index
-    pub buildings: HashMap<TilePos, BuildingId>,
-    pub relics:   HashSet<TilePos>,
-    pub ruins:    HashSet<TilePos>,
-    pub pickups:  HashMap<TilePos, PickupKind>,             // Goat, Coin
-    pub fish:     HashSet<TilePos>,                         // experimental
+    pub width:            u16,
+    pub height:           u16,
+    pub tiles:            Vec<TerrainType>,                    // flat [y * width + x]
+    pub units:            HashMap<TilePos, UnitId>,            // spatial index
+    pub buildings:        HashMap<TilePos, BuildingId>,
+    pub relics:           HashSet<TilePos>,
+    pub ruins:            HashSet<TilePos>,
+    pub pickups:          HashMap<TilePos, PickupKind>,        // Goat, Coin
+    pub fish:             HashSet<TilePos>,                    // experimental
+    pub white_flag_tiles: HashMap<TilePos, PlayerId>,          // former TC tile → original owner
 }
 ```
 
@@ -391,20 +394,21 @@ All legal player actions are variants of a single enum. This is the complete inp
 
 ```rust
 pub enum Command {
-    MoveUnit         { unit_id: UnitId, path: Vec<TilePos> },
-    Attack           { attacker_id: UnitId, target: AttackTarget },
-    UseAbility       { unit_id: UnitId, ability: Ability, target: AbilityTarget },
+    MoveUnit          { unit_id: UnitId, path: Vec<TilePos> },
+    Attack            { attacker_id: UnitId, target: AttackTarget },
+    UseAbility        { unit_id: UnitId, ability: Ability, target: AbilityTarget },
     ActivateHeroPower { hero_id: UnitId, power_index: u8 },
-    BuildBuilding    { builder_id: UnitId, kind: BuildingKind, pos: TilePos },
-    RepairBuilding   { builder_id: UnitId, target_id: BuildingId },
-    TrainUnit        { building_id: BuildingId, kind: UnitKind },
-    StartResearch    { building_id: BuildingId, tech_id: TechId },
-    TradeResources   { player_id: PlayerId, give: ResourceKind, receive: ResourceKind },
-    EmbarkUnit       { unit_id: UnitId, transport_id: UnitId },
-    DisembarkUnit    { unit_id: UnitId, target_pos: TilePos },
-    BeginAgeAdvance  { player_id: PlayerId },
-    BuyFromMarket    { player_id: PlayerId, kind: UnitKind, target_building_id: BuildingId },
-    EndTurn          { player_id: PlayerId },
+    BuildBuilding     { builder_id: UnitId, kind: BuildingKind, pos: TilePos },
+    RepairBuilding    { builder_id: UnitId, target_id: BuildingId },
+    TrainUnit         { building_id: BuildingId, kind: UnitKind },
+    StartResearch     { building_id: BuildingId, tech_id: TechId },
+    TradeResources    { player_id: PlayerId, give: ResourceKind, receive: ResourceKind },
+    EmbarkUnit        { unit_id: UnitId, transport_id: UnitId },
+    DisembarkUnit     { unit_id: UnitId, target_pos: TilePos },
+    BeginAgeAdvance   { player_id: PlayerId },
+    BuyFromMarket     { player_id: PlayerId, kind: UnitKind },
+    MergeUnit         { initiator_id: UnitId, target_id: UnitId },
+    EndTurn           { player_id: PlayerId },
 }
 
 pub enum AttackTarget { Unit(UnitId), Building(BuildingId) }
@@ -473,7 +477,7 @@ pub enum ModifierSource {
     HeroPowerBonus   { pct: i32 },            // from a HeroPowerEffect active this turn
     VeteranBonus     { ribbons: u8 },         // each ribbon contributes +15%
     FrenzyOverride,                           // FRENZY: substitute hp=100 for effective_atk calc
-    VolleyBonus      { pct: i32 },            // VOLLEY: +33% if own hp > 100
+    VolleyBonus      { pct: i32 },            // VOLLEY: +33% if own hp > 50
 }
 ```
 
@@ -510,7 +514,7 @@ The `collect_modifiers` function is a pure query over `GameState` and `GameData`
 
 ### 7.3 Type-Advantage Matchup
 
-The matchup table from §9.5 is declared as a data record (loaded from the same data files), not hardcoded in `collect_modifiers`. The `MatchupOverride` tech effect in `TechRecord` replaces a specific row in this table for the player who has researched the technology.
+The matchup table from §9.5 is declared as a data record (loaded from the same data files), not hardcoded in `collect_modifiers`. Tech effects that modify matchup modifiers (e.g. FLAMING_ARROWS, SAPPERS) are expressed as `TechEffect::UnitStatPct` entries with the appropriate delta value that achieves the target modifier when summed with the base. For example, FLAMING_ARROWS sets RANGED vs BUILDING from −50% to 0% by contributing a +50% `UnitStatPct` entry scoped to that matchup pairing. No special "replace" logic is needed in `collect_modifiers`; the sum naturally produces the correct result.
 
 ### 7.4 Cost Calculation
 
@@ -549,7 +553,13 @@ pub fn zone_of_control_tiles(
 ) -> HashSet<TilePos>
 ```
 
-**Algorithm:** A* with an integer priority queue (no floating point). Edge weights are `TerrainRecord.speed_cost` read from `GameData`. The `SCOUT` ability overrides specific terrain costs (Mountain, Forest, Hills, Swamp, Ford → cost 2). Tiles occupied by enemy units or enemy buildings are impassable. A unit may pass through friendly-occupied tiles but not end its move there.
+**Algorithm:** A* with an integer priority queue (no floating point). Edge weights are determined by the following priority order for a given tile:
+
+1. If the tile contains any building (friendly, enemy, or neutral), movement cost is **1**, regardless of terrain.
+2. Otherwise, if the unit has the `SCOUT` ability and the terrain is Mountain, Forest, Hills, Swamp, or Ford, movement cost is **2**.
+3. Otherwise, cost is `TerrainRecord.speed_cost` from `GameData`.
+
+Tiles occupied by enemy units or enemy buildings are impassable. A unit may pass through friendly-occupied tiles but not end its move there.
 
 For `reachable_tiles`, the result is memoized within a single turn on `UnitId` (stored in a local cache passed by the caller, not in `GameState`). This avoids repeated A* on pathfinding queries triggered by UI hover.
 
@@ -715,6 +725,46 @@ pub fn auto_upgrade_list(
 
 Age advancement applies `auto_upgrade_list` by replacing each existing unit's `kind` with its promoted variant, updating ATK/DEF/stats from the new `UnitRecord`, and retaining HP, ribbon, and position. Hero stats are updated to the new age's values from `CivRecord.hero_age_stats`.
 
+### 8.8 Unit Merge System (`systems/merge.rs`)
+
+Unit merging allows two units of the same `UnitKind`, both owned by the same player and both below 100 HP, to combine into one. This is a divergence from the original game; see §27 (Divergences).
+
+```rust
+pub fn merge_eligible(
+    state:        &GameState,
+    initiator_id: UnitId,
+    target_id:    UnitId,
+) -> bool
+
+pub fn merge_result(
+    initiator: &UnitInstance,
+    target:    &UnitInstance,
+) -> MergeResult
+
+pub struct MergeResult {
+    pub surviving_id:       UnitId,           // always the target
+    pub new_hp:             u32,              // min(initiator.hp + target.hp, 100)
+    pub new_battles:        u8,               // weighted average (see formula below)
+}
+```
+
+**Eligibility:** Both units must have the same `UnitKind`, be owned by the same player (not just the same team), both have `hp < 100`, the initiator must have a remaining move action, and the initiator must be cardinally adjacent to the target after moving.
+
+**Merge mechanic:** The player selects the initiator unit, moves it to be cardinally adjacent to the target, then selects the Merge action (displayed alongside Attack, Build, etc.). The initiator is removed from the map. The target gains HP up to a maximum of 100.
+
+**`battles_entered` formula:** The surviving unit's battle count is the health-weighted average of both units:
+
+```
+new_battles = floor(
+    (initiator.battles_entered * initiator.hp + target.battles_entered * target.hp)
+    / (initiator.hp + target.hp)
+)
+```
+
+This differs from the original game, where the target retains its own `battles_entered` unchanged.
+
+**Post-merge state:** The target unit's `has_acted` is set to `true` (it may not act further this turn). The initiator's `UnitId` is removed from the game. Ribbons are re-derived from `battles_entered` after the merge.
+
 ---
 
 ## 9. Event System
@@ -810,36 +860,115 @@ pub struct PlayerProfile {
 
 ## 11. Replay System
 
+### 11.1 ActionLog Structure
+
+Each entry in the action log is a pair of the command that was submitted and the complete list of state changes it produced. This makes every entry self-contained: forward replay can re-apply the outcomes directly without re-executing logic, and backward scrub can undo them in reverse order without replaying from the seed state.
+
 ```rust
-pub struct ActionLogEntry {
-    pub sequence:      u32,       // monotonically increasing across the whole match
+pub struct ActionEntry {
+    pub sequence:      u32,         // monotonically increasing across the whole match
     pub turn:          u32,
     pub player:        PlayerId,
     pub command:       Command,
-    pub prng_snapshot: PrngState, // PRNG state immediately before any random resolution in this command
+    pub prng_snapshot: PrngState,   // PRNG state immediately before any random resolution in this command
+    pub outcomes:      Vec<OutcomeDelta>,
 }
 
 pub struct ActionLog {
-    pub seed_state:  GameState,       // state at match start (turn 0)
-    pub entries:     Vec<ActionLogEntry>,
+    pub seed_state: GameState,      // state at match start (turn 0)
+    pub entries:    Vec<ActionEntry>,
 }
 ```
 
-**Forward replay:**
+### 11.2 OutcomeDelta
+
+`OutcomeDelta` is the atomic unit of state change. Every mutation that `apply_command` performs is expressed as one or more deltas appended to the current entry's `outcomes` vec. Derived state (visibility maps, unit cap, ribbon count) is recomputed from the base state after undo/redo rather than stored in deltas.
+
+```rust
+pub enum OutcomeDelta {
+    // Mutations — store before and after
+    HpChanged            { unit_id: UnitId, before: u32, after: u32 },
+    HpChangedBuilding    { building_id: BuildingId, before: u32, after: u32 },
+    UnitMoved            { unit_id: UnitId, from: TilePos, to: TilePos },
+    OwnerChanged         { unit_id: UnitId, before: PlayerId, after: PlayerId },  // conversion
+    ResourceDelta        { player_id: PlayerId, food: i32, gold: i32 },           // undo = negate and apply
+    BuildingOwnerChanged { building_id: BuildingId, before: Option<PlayerId>, after: Option<PlayerId> },
+
+    // Increment-only counters — store delta, not before/after
+    BattlesIncremented   { unit_id: UnitId, amount: u8 },  // undo = subtract
+    AgeAdvanced          { player_id: PlayerId },           // undo = decrement Age enum
+    TechResearched       { player_id: PlayerId, tech_id: TechId }, // undo = remove from researched set
+
+    // Relic transitions
+    RelicPickedUp        { unit_id: UnitId, from: TilePos },           // undo = drop back to tile
+    RelicDelivered       { unit_id: UnitId, building_id: BuildingId }, // undo = remove from building, restore to unit
+    RelicDropped         { unit_id: UnitId, to: TilePos },             // undo = restore to unit, clear tile
+
+    // Consumable tiles (one-time map features)
+    ConsumableUsed       { pos: TilePos, kind: ConsumableKind },       // undo = restore tile
+
+    // Destructions — full snapshot needed to reconstruct on undo
+    UnitDestroyed        { snapshot: UnitInstance },
+    BuildingDestroyed    { snapshot: BuildingInstance },
+
+    // Creations — id only; full state is derivable from the Command
+    UnitCreated          { unit_id: UnitId },
+    BuildingCreated      { building_id: BuildingId },
+}
+
+pub enum ConsumableKind {
+    Ruin,
+    Coin,
+    Goat,
+}
+```
+
+Ribbon count is always derived from `battles_entered` and is never stored as a delta. `RelicDropped` covers both monk death and church demolition with a relic inside (the `BuildingDestroyed` snapshot records `held_relics`, followed by a `RelicDropped` for the tile it lands on).
+
+### 11.3 Forward and Backward Scrubbing
+
+**Forward:** Re-apply `OutcomeDelta`s in order from entry N. Derived state is recomputed after each entry.
+
+**Backward:** Undo `OutcomeDelta`s in reverse order from the current entry back to the target. Each delta type has an unambiguous inverse:
+- `HpChanged` / `HpChangedBuilding` — restore `before` value.
+- `UnitMoved` — swap `from` and `to`.
+- `OwnerChanged` / `BuildingOwnerChanged` — restore `before` value.
+- `ResourceDelta` — negate `food` and `gold` and apply.
+- `BattlesIncremented` — subtract `amount`.
+- `AgeAdvanced` — decrement `Age`.
+- `TechResearched` — remove `tech_id` from `researched_techs`.
+- `RelicPickedUp` — remove from unit, restore tile.
+- `RelicDelivered` — remove from building, restore to unit.
+- `RelicDropped` — remove from tile, restore to unit.
+- `ConsumableUsed` — restore tile to `kind`.
+- `UnitDestroyed` — reinsert `snapshot` into state.
+- `BuildingDestroyed` — reinsert `snapshot` into state.
+- `UnitCreated` — remove `unit_id` from state.
+- `BuildingCreated` — remove `building_id` from state.
+
+### 11.4 Branching Replay
+
+The replay viewer supports branching: at any point during replay scrubbing, the player may branch into a live "what-if" session. Branching works as follows:
+
+1. Scrub forward or backward to the desired branch point (entry index N, state S).
+2. Truncate `ActionLog.entries` to the first N entries.
+3. The current `GameState` becomes S. The player takes control and new `ActionEntry` records are appended from N onward as normal.
+
+A branch is fully represented as `(original_seed_state, Vec<ActionEntry>)` — identical in structure to a normal match log. No additional snapshot format is needed. Branched sessions can be saved, resumed, and themselves branched from.
+
+The `OutcomeDelta` log is used for backward scrubbing only. Forward replay (including branch creation) re-executes `apply_command` from the seed state to derive the live `GameState` at the branch point, ensuring correctness. This means `replay_to_turn` remains the canonical way to reconstruct state at any point:
 
 ```rust
 pub fn replay_to_turn(
-    log:    &ActionLog,
-    data:   &GameData,
+    log:         &ActionLog,
+    data:        &GameData,
     target_turn: u32,
 ) -> GameState
 ```
 
-Re-executes all `ActionLogEntry.command` values sequentially against the seed state, restoring `PrngState` from the snapshot before each entry that uses randomness. Returns the `GameState` at the start of `target_turn`.
+### 11.5 Replay Viewer Fog Bypass
 
-**Backward scrub:** There is no reverse execution path. Scrubbing backward re-replays from the seed state to `(target_turn − 1)`. For large matches, the replay viewer may cache `GameState` snapshots every N turns (N = 10) to bound the re-replay cost.
-
-**Replay viewer fog bypass:** The replay viewer calls `full_visibility_map()` instead of reading `PlayerState.visibility`. The `VisibilityMap` passed to Godot for rendering is always fully revealed when in replay mode. The underlying `GameState` remains unmodified.
+The replay viewer calls `full_visibility_map()` instead of reading `PlayerState.visibility`. The `VisibilityMap` passed to Godot for rendering is always fully revealed when in replay mode. The underlying `GameState` remains unmodified.
 
 ---
 
@@ -847,43 +976,45 @@ Re-executes all `ActionLogEntry.command` values sequentially against the seed st
 
 ### 12.1 Model
 
-One player acts as host. The host's machine runs a `MatchServer` instance alongside the `aok-engine`. Other players run `aok-engine` in a read-only display role, advancing their local state only upon receiving authoritative updates from the host.
+One player acts as host. The host's machine runs a `MatchServer` instance alongside `aok-engine`. All players — including the host — maintain a full authoritative `GameState` and call `apply_command` locally. The host is the sole validator: it receives commands from clients, validates them, applies them, and broadcasts the command to all other clients who then apply it independently. Because the engine is fully deterministic, all machines converge to identical state without transmitting the state itself.
 
 ```
 Client                         Host
   |                              |
-  |--- SubmitTurnCommands -----→ |   (client sends complete turn command list at EndTurn)
-  |                              |   apply_commands() in sequence
-  |←-- TurnResolved ----------- |   broadcast new state + events
-  |                              |
+  |--- SubmitCommand ----------→ |   validate + apply locally
+  |                              |   broadcast Command to all other clients
+  |←-- CommandBroadcast -------- |
+  |    apply locally             |
 ```
 
-Clients do not speculatively apply commands. The UI may show pending animations, but state is not advanced until the `TurnResolved` broadcast is received. This keeps the host as the sole authority with no conflict resolution needed.
+This means clients can run the battle preview UI and all read-only queries locally without any round-trip to the host. The host's `apply_command` result is authoritative; if a client's local application were to diverge, the hash check (§12.3) will detect it.
 
 ### 12.2 Protocol Messages
 
 ```rust
 pub enum ClientMessage {
-    JoinLobby     { lobby_id: String, player_name: String },
-    SubmitCommand { turn: u32, command: Command },
-    RequestState,                      // on reconnect
+    JoinLobby      { lobby_id: String, player_name: String },
+    SubmitCommand  { turn: u32, command: Command },
+    RequestResync,                       // on reconnect or detected desync
 }
 
 pub enum ServerMessage {
-    LobbyJoined   { player_id: PlayerId, state: Vec<u8> },
-    CommandAck    { sequence: u32 },
-    TurnResolved  { new_state: Vec<u8>, events: Vec<GameEvent> },
-    StateSnapshot { state: Vec<u8> },  // response to RequestState on reconnect
-    PlayerEliminated { player_id: PlayerId },
-    MatchOver     { winner: Option<PlayerId> },
+    LobbyJoined       { player_id: PlayerId, state: Vec<u8> },  // full state on join only
+    CommandBroadcast  { sequence: u32, command: Command },       // apply this command locally
+    StateHash         { turn: u32, hash: u64 },                  // periodic integrity check
+    StateSnapshot     { state: Vec<u8> },                        // response to RequestResync
+    PlayerEliminated  { player_id: PlayerId },
+    MatchOver         { winner: Option<PlayerId> },
 }
 ```
 
-State in network messages is always the full bincode-serialized `GameState`. No delta encoding in the initial version; the state is small enough for full transmission on every turn boundary.
+Full `GameState` is only transmitted on initial join and on resync. All other messages transmit only `Command` values.
 
-### 12.3 Determinism & Verification
+### 12.3 Determinism & Desync Detection
 
-Because all arithmetic is integer and the PRNG seed is in `GameState`, the host and clients will always agree on state given the same command sequence. The host is the only machine that calls `apply_command`; clients reconstruct their display state from the broadcast `GameState`. No floating-point divergence can occur.
+Because all arithmetic is integer and the PRNG seed is part of `GameState`, the same command sequence applied to the same initial state will always produce identical results on every machine.
+
+To detect silent divergence (caused by bugs, not network issues), the host broadcasts a `StateHash` message at the end of every turn. The hash is a fast non-cryptographic hash (e.g. `xxHash`) of the bincode-serialized `GameState`. Each client independently hashes its local state at the same point and compares. On mismatch, the client sends `RequestResync` and the host responds with a full `StateSnapshot`. Resync is a recovery path, not a normal operation; its occurrence should be logged for debugging.
 
 ---
 
@@ -941,25 +1072,31 @@ The Godot frontend is solely responsible for: rendering tiles, units, and buildi
 
 ### 14.1 Structure
 
-The AI lives entirely in `systems/ai/`. It is a system like any other: it queries state and data, produces a sequence of `Command` values, and returns them. The caller (turn loop) submits these commands through the same `apply_command` path as a human player's commands.
+The AI lives entirely in `systems/ai/`. It operates like a human player: it makes decisions one command at a time, observing the state after each command before deciding the next. This is necessary because later decisions (e.g. which unit to attack with) depend on the results of earlier ones (e.g. where units ended up after moving).
+
+The AI driver loop in `apply_command`'s caller calls `next_ai_command` repeatedly until it returns `None` (meaning the AI has chosen to end its turn):
 
 ```rust
-pub fn generate_ai_turn(
+/// Returns the next command the AI wants to submit, given the current state.
+/// Returns None when the AI is done for this turn (equivalent to EndTurn).
+pub fn next_ai_command(
     state:       &GameState,
     data:        &GameData,
     player_id:   PlayerId,
     personality: AiPersonality,
     difficulty:  Difficulty,
-) -> Vec<Command>
+) -> Option<Command>
 ```
 
-This is a pure function. The AI uses a seeded view of the PRNG (read-only, no state mutation) for any stochastic decision-making. The generated commands are deterministic given the same state and PRNG seed.
+Each call to `next_ai_command` is a pure function over the current `GameState`. It evaluates the position, selects one action, and returns it. The caller submits it via `apply_command`, receives the new `GameState`, and calls `next_ai_command` again with the updated state. This loop continues until `None` is returned or `EndTurn` is submitted.
+
+The AI uses a clone of the PRNG from `GameState` for any stochastic tie-breaking. This clone is local to the call and does not mutate `GameState.prng`. The AI's PRNG calls therefore do not appear in the main PRNG sequence and are not snapshotted in the `ActionLog` — the AI's decisions are deterministic from the perspective of replay.
 
 ### 14.2 Personalities
 
 Three profiles as specified in §13.3: `Attila` (aggressive), `Turtle` (defensive), `Ave`. Each personality is a priority-weighted decision tree evaluated over the current game state. Difficulty (`Easy`, `Medium`, `Hard`) scales the quality of the evaluation function (search depth and heuristic accuracy) rather than changing the rules.
 
-AI command generation must complete within the 16ms turn resolution budget. On maximum map sizes, this budget is shared with all other per-turn computation.
+Each call to `next_ai_command` must complete within a time budget compatible with the 16ms full turn resolution target. On maximum map sizes this budget is shared with all other per-turn computation.
 
 ---
 
@@ -980,7 +1117,7 @@ impl PrngState {
 
 Algorithm: xorshift64 — period 2^64−1, no floating point, trivially serializable.
 
-The PRNG state is part of `GameState` and is serialized with it. Every command that uses the PRNG records a `PrngState` snapshot in its `ActionLogEntry` before consumption. Replay uses these snapshots to restore the PRNG state before re-executing random-resolution commands, ensuring identical outcomes.
+The PRNG state is part of `GameState` and is serialized with it. Every command that uses the PRNG records a `PrngState` snapshot in its `ActionEntry.prng_snapshot` before consumption. Replay uses these snapshots to restore the PRNG state before re-executing random-resolution commands, ensuring identical outcomes.
 
 PRNG is used only for: ruin outcome selection, conversion success rolls, and random event selection. No other game logic uses randomness.
 
@@ -998,7 +1135,7 @@ These are hard requirements from §16.2:
 | State serialization (full) | < 5 ms | `bincode` on `GameState`; pre-allocated buffer |
 | AI turn generation | < 16 ms shared with turn resolution | Depth-limited search; configurable by difficulty |
 
-All measurements are on a single-threaded workload. No async I/O or threading is used in the engine core. The `aok-gdext` layer may offload `generate_ai_turn` to a thread pool, but the engine itself is single-threaded and the state is `!Send` within a turn.
+All measurements are on a single-threaded workload. No async I/O or threading is used in the engine core. The `aok-gdext` layer may offload AI turn generation (`next_ai_command` loop) to a thread pool, but the engine itself is single-threaded and the state is `!Send` within a turn.
 
 ---
 
@@ -1127,7 +1264,7 @@ pub enum VisibilityState {
 }
 ```
 
-`VisibilityMap` is part of `PlayerState` and is fully serialized in `GameState`. The `SPIES` technology effect is stored as a `HashSet<TilePos>` on `PlayerState` (field `spies_revealed_tiles`); the vision recompute always forces those tiles to `Visible` regardless of sight range.
+`VisibilityMap` is part of `PlayerState` and is fully serialized in `GameState`. The `SPIES` technology, once researched, causes `recompute_visibility` to dynamically include all enemy Town Center complex tiles (the TC tile itself, all cardinally adjacent town buildings, and all enemy-owned Towers) as permanently `Visible`, regardless of sight range. This is computed fresh each time `recompute_visibility` runs, so Town Center complexes built after SPIES was researched are also revealed. No static `HashSet<TilePos>` is stored; SPIES visibility is always derived from the current map state. This is a divergence from the original game; see §27.
 
 ### 19.4 BattleBreakdown
 
@@ -1241,15 +1378,21 @@ There can be at most one `WonderTimer` per player in `GameState.wonder_timers`. 
 
 `placement_valid(state, data, player_id, kind, pos) -> Result<(), PlacementError>` enforces the full constraint set from §5.4 and §5.5:
 
-1. Each tile in the footprint (1×1 or 2×2) must have `buildings_allowed` flags that include the building's category. The category is looked up from `BuildingRecord`.
-2. The building's `min_age` must be ≤ the player's current age.
-3. For `is_town_building = true` buildings, at least one tile in the footprint must be cardinally adjacent to an existing friendly Town Center tile.
-4. Towers may only be placed on the four diagonal tiles of the player's Town Center (§5.5). The validation checks both the diagonal constraint and that the tile is unoccupied.
-5. Mills must be placed on a tile whose pickup type is `Wheat`. Mines must be on a `GoldDeposit` tile. Farms must be cardinally adjacent to a friendly Mill.
-6. Ports must be placed on a land tile cardinally adjacent to at least one `NAVAL_ONLY` tile. Enabled only when `ExperimentFlags::NAVAL` is set.
-7. All footprint tiles must be free of existing units and buildings.
-8. The player must have sufficient resources (via `effective_cost`).
-9. Building caps (Town Center cap = 4, Castle cap = TC count, Port cap = TC count) must not be exceeded.
+1. **No Town Center, no buildings.** If the player currently has zero Town Centers (including the white-flag neutral state after TC destruction), they may not build any building except a Town Center.
+2. Each tile in the footprint (1×1 or 2×2) must have `buildings_allowed` flags that include the building's category. The category is looked up from `BuildingRecord`.
+3. The building's `min_age` must be ≤ the player's current age.
+4. For `is_town_building = true` buildings, at least one tile in the footprint must be cardinally adjacent to an existing friendly Town Center tile.
+5. Towers may only be placed on the four diagonal tiles of the player's Town Center (§5.5). The validation checks both the diagonal constraint and that the tile is unoccupied.
+6. Mills must be placed on a tile whose pickup type is `Wheat`. Mines must be on a `GoldDeposit` tile. Farms must be cardinally adjacent to a friendly Mill.
+7. Ports must be placed on a land tile cardinally adjacent to at least one `NAVAL_ONLY` tile. Enabled only when `ExperimentFlags::NAVAL` is set.
+8. All footprint tiles must be free of existing units and buildings.
+9. The player must have sufficient resources (via `effective_cost`).
+10. Building caps (Town Center cap = 4, Castle cap = TC count, Port cap = TC count) must not be exceeded.
+
+**Town Center additional constraints:**
+- A new Town Center must be at least 7 tiles from any existing Town Center or white-flag tile, measured by Manhattan distance (inclusive on both ends — the existing TC/flag tile and the proposed TC tile both count toward the 7).
+- A Town Center may not be placed on a resource tile (`Wheat`, `GoldDeposit`). It may be placed on Ruin, Coin, or Goat tiles; if it is, the consumable effect is resolved first (as if a unit stepped on the tile), then the building is placed.
+- A Town Center may not be placed on a Relic tile.
 
 `placement_valid` is a pure function over `&GameState` and `&GameData`. It is called both by `validate_command` (pre-mutation check) and by `query_build_positions` (to enumerate all valid positions for the UI).
 
@@ -1270,11 +1413,26 @@ The algorithm:
 
 1. Identify the set of `is_town_building = true` buildings that were owned by the destroyed Town Center's player and are cardinally adjacent to the TC's tile.
 2. BFS outward: for each such building, collect any additional `is_town_building = true` buildings adjacent to it that share the same original owner. Repeat until no new buildings are added. This constructs the connected town complex.
-3. If a new Town Center of a different player is subsequently built on or adjacent to any tile in that complex (handled in the `BuildBuilding` apply path), ownership of all buildings in the connected set transfers to the new Town Center's owner.
+3. All buildings in the connected set have their owner set to `None` (neutral).
+4. If a new Town Center of a different player is subsequently built on or adjacent to any tile in that complex (handled in the `BuildBuilding` apply path), ownership of all buildings in the connected set transfers to the new Town Center's owner.
+
+**White flag state:** When a Town Center is destroyed, its former tile is marked with a `WhiteFlag` special tile state in `MapState`. The white flag tile:
+- Counts as an existing Town Center for the purposes of the 7-tile TC placement distance rule (no new TC may be placed within 7 tiles of a white flag).
+- Produces no income and cannot be repaired or owned.
+- Disappears when all buildings in the connected town complex are destroyed. If the TC had no connected town buildings at the time of destruction, the white flag disappears immediately.
+- The white flag tile is stored in `MapState` as a `HashSet<TilePos>` (`white_flag_tiles`).
+
+**Neutral building rules (between TC destruction and new TC construction):**
+- Neutral town buildings produce no income for any player.
+- Any unit (including enemies) may attack and destroy neutral buildings.
+- No player may repair neutral buildings.
+- No player may build on a tile occupied by a neutral building.
+
+**Relic in a neutral Church:** If a Church holding a relic becomes neutral, the relic remains in place. It may be recovered by any Monk that destroys the Church (the Church collapses to a tile, dropping the relic there, from which any Monk may pick it up).
 
 Mill-to-Farm ownership follows the same logic: when a Mill is destroyed, surrounding Farms become neutral. When a new Mill is built on the same wheat tile, adjacent Farms transfer to the new Mill's owner.
 
-Building ownership transfer does not emit a combat event; it emits a `MessageLogEntry` of kind `BuildingCaptured` so the affected player sees the notification.
+Building ownership transfer emits a `MessageLogEntry` of kind `BuildingCaptured` so the affected player sees the notification.
 
 ### 20.3 Villager Repair
 
@@ -1506,9 +1664,9 @@ Below are representative examples of the RON schema for each record type. These 
     speed: 10,
     attack_range: 1,
     attack_stat: 200,
-    defense_stat: 0,         // TBD (open question §17 / Q1)
-    hp_max: 0,               // TBD
-    sight: 0,                // TBD
+    defense_stat: 0,
+    hp_max: 0,
+    sight: 0,
     is_horse: true,
     abilities: ["PLAINS_CHARGE"],
     promoted_unit: Some(CAVALIERS),
@@ -1615,9 +1773,10 @@ Because all game logic lives in pure functions in `aok-engine`, all tests can be
 
 - `modifier::stack`: given a known set of `ModifierSource` values, assert the correct `effective_stat` result.
 - `systems::combat`: assert `resolve_battle` output for specific attacker/defender stat combinations, including edge cases (FIRST_STRIKE ordering, RAPID_FIRE second hit, FRENZY HP override, ZEAL healing, NO_COUNTERATTACK suppression, BUILDINGS_ONLY counterattack suppression).
-- `systems::movement`: assert that pathfinding respects terrain costs, impassable tiles, enemy unit blocking, and ability-based cost overrides (SCOUT). Assert that `path_movement_cost` for a known path equals the expected sum.
-- `systems::vision`: assert that sight BFS correctly accounts for `sight_cost` terrain, `sight_boost` on elevated terrain, and the SPIES revealed-tile set.
+- `systems::movement`: assert that pathfinding respects terrain costs, building-on-tile cost override (cost 1 regardless of terrain), impassable tiles, enemy unit blocking, and ability-based cost overrides (SCOUT).
+- `systems::vision`: assert that sight BFS correctly accounts for `sight_cost` terrain, `sight_boost` on elevated terrain, and that SPIES dynamically reveals newly built enemy TC complexes.
 - `systems::income`: assert income calculation for buildings at various HP percentages, relic income with and without ILLUMINATION, and trade rate at each improvement level.
+- `systems::merge`: assert `merge_eligible` rejects mismatched kinds, full-HP units, and allied (non-owned) units; assert `merge_result` HP cap at 100; assert weighted `battles_entered` formula for several HP/battle combinations.
 - `data::registry`: assert that `GameData::load` validates cross-references and rejects invalid records.
 
 **Command integration tests** construct a minimal `GameState`, submit a sequence of `Command` values through `validate_command` + `apply_command`, and assert the resulting state. These test end-to-end flows:
@@ -1625,10 +1784,11 @@ Because all game logic lives in pure functions in `aok-engine`, all tests can be
 - Full combat round including ribbon accumulation.
 - Age advancement: prerequisite check, auto-upgrade of all units, hero stat update, tech grant for prior ages.
 - Research: cost deduction, pending queue, effect application on the following turn.
-- Building capture: destroying a TC and placing a new one transfers connected town buildings.
+- Building capture: destroying a TC and placing a new one transfers connected town buildings; white flag tile blocks new TC within 7 tiles.
 - Transport embark/disembark cycle including destruction of transport with passengers.
 - Hero power activation: precompute context, condition evaluation, effect application, hero_power_activations entry for subsequent combat queries.
 - Turn income at start of turn including damage-scaled building income.
+- Unit merge: initiator removed, target gains HP (capped at 100), `battles_entered` weighted average applied, surviving unit `has_acted = true`.
 
 **Replay determinism tests** are the highest-confidence correctness check:
 
@@ -1682,3 +1842,21 @@ Performance benchmarks live in `aok-engine/benches/`:
 - `serialize.rs` — round-trip `bincode` encode/decode of a realistic `GameState`.
 
 Benchmarks are run with `cargo bench` and results are committed to CI artifacts to detect regressions.
+---
+
+## 27. Divergences from the Original Game
+
+This section documents intentional mechanical divergences from the original *Age of Empires: The Age of Kings* (Nintendo DS, 2006). These are design decisions made for this implementation; they are not bugs or omissions.
+
+| # | Area | Original Behaviour | This Implementation |
+|---|------|--------------------|---------------------|
+| 1 | **Unit merging** | Not present in the original game. | Two same-kind units owned by the same player, both below 100 HP and cardinally adjacent, may merge. The initiator is removed; the target gains HP (capped at 100). |
+| 2 | **Merge `battles_entered` transfer** | N/A (no merge mechanic). | The surviving unit's `battles_entered` is the health-weighted average of both units: `floor((initiator.battles_entered × initiator.hp + target.battles_entered × target.hp) / (initiator.hp + target.hp))`. |
+| 3 | **SPIES visibility** | Reveals a static set of enemy TC complex tiles computed at the moment of research. | Visibility is recomputed dynamically each turn. TC complexes and Towers built after SPIES was researched are also revealed. |
+| 4 | **Monk conversion range** | Point-blank (range 1, cardinal adjacency only). | Manhattan distance ≤ 2. |
+| 5 | **Monk conversion chance** | Original percentages differ. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base. Each of FERVOR and PRINTING adds +5%. Maximum: 30% (Monk) / 40% (Elite Monk). |
+| 6 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag. |
+| 7 | **Converted unit veterancy** | Converted unit's ribbons and battle history may be reset. | Conversion retains the unit's full `battles_entered` and derived ribbons. |
+| 8 | **VOLLEY ability trigger** | Original trigger condition unspecified in available data. | Activates when the unit's current HP is greater than 50 (i.e. above half health). |
+| 9 | **Map size** | Original DS maps up to 50×50. | Supports maps up to 200×200. |
+| 10 | **Replay branching** | Not present in the original game. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session, which can itself be saved and resumed. |

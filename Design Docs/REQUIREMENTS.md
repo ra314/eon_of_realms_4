@@ -1,7 +1,7 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.61  
-**Status:** Draft — Restructured Layout
+**Version:** 0.70  
+**Status:** Draft — Updated with merging, TC placement rules, conversion range, SPIES dynamic visibility, divergences section
 
 ---
 
@@ -177,13 +177,24 @@ Special units are trained at the Castle:
 | Mamelukes / Elite Mamelukes         | Saracens  | Castle / Imperial |
 
 ### 5.4 Building Placement Constraints
-1. Target tile's `buildings_allowed` field must permit the building category.
-2. Building must be available in the player's current age.
-3. `is_town_building = true` buildings must be placed orthogonally adjacent to an existing Town Center.
-4. Standalone buildings (Castle, Wonder, Mill, Mine, Farm, Port) do not require adjacency to a Town Center.
-5. Castles and Wonders occupy a **2×2 footprint**; all four tiles must be clear and eligible.
-6. Mills must be placed on wheat resource tiles; Mines on gold deposit tiles.
-7. Farms may only be placed orthogonally adjacent to a Mill.
+1. **No Town Center, no buildings.** A player with zero Town Centers may only build a Town Center. No other building may be placed until at least one Town Center is standing.
+2. Target tile's `buildings_allowed` field must permit the building category.
+3. Building must be available in the player's current age.
+4. `is_town_building = true` buildings must be placed orthogonally adjacent to an existing Town Center.
+5. Standalone buildings (Castle, Wonder, Mill, Mine, Farm, Port) do not require adjacency to a Town Center.
+6. Castles and Wonders occupy a **2×2 footprint**; all four tiles must be clear and eligible.
+7. Mills must be placed on wheat resource tiles; Mines on gold deposit tiles.
+8. Farms may only be placed orthogonally adjacent to a Mill.
+
+### 5.4a Town Center Placement Constraints
+In addition to the general constraints above, Town Centers have the following additional rules:
+- A new Town Center must be placed at least **7 tiles** from any existing Town Center or white-flag tile, measured by Manhattan distance (inclusive on both ends — both the existing TC/flag tile and the proposed TC tile count toward the 7).
+- A Town Center may **not** be placed on a Wheat or Gold Deposit tile.
+- A Town Center may **not** be placed on a Relic tile.
+- A Town Center **may** be placed on a Ruin, Coin, or Goat tile. If it is, the consumable effect is resolved first (as if a unit had stepped on the tile), and then the building is placed.
+
+### 5.4b Building Movement Cost Override
+A tile that contains any building (regardless of terrain type) costs **1 movement point** to enter for any unit. This overrides the tile's terrain movement cost. For example, a Farm on a Forest tile costs 1 move to enter, not 3.
 
 ### 5.5 Tower Placement Rules
 Towers may only be placed on the four diagonal tiles adjacent to the player's Town Center. This is a hard placement restriction.
@@ -193,7 +204,9 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 - Town Buildings extend in the four cardinal directions from the Town Center.
 - Towers occupy the four diagonal positions adjacent to the Town Center.
 - Multiple Town Centers may be built; each is treated as an independent hub.
-- **Capture Rule:** Destroying an enemy Town Center and constructing your own grants ownership of all connected town buildings. Destroying an enemy Mill and constructing your own grants ownership of surrounding Farms. Villagers may repair damaged buildings.
+- **Capture Rule:** Destroying an enemy Town Center sets all connected town buildings to a neutral state and places a white flag on the former TC tile. Constructing a new Town Center adjacent to that complex grants ownership of all neutral connected town buildings. Destroying an enemy Mill and constructing your own grants ownership of surrounding Farms. Villagers may repair damaged buildings.
+- **White flag tile:** The white flag on a destroyed TC's former tile blocks new TC construction within 7 tiles (same rule as a standing TC). The white flag disappears when all buildings in the connected complex are destroyed, or immediately if the TC had no connected town buildings at the time of destruction.
+- **Neutral buildings:** Neutral (captured but unowned) town buildings produce no income, cannot be repaired, and can be attacked and destroyed by any player.
 
 ### 5.7 Building & Unit Caps
 The following hard caps are enforced per player at all times:
@@ -346,7 +359,7 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 | SKIRMISH         | Gains FIRST_STRIKE against all melee (range = 1) attackers                         |
 | TRANSPORT        | Can carry up to 2 land units across water tiles. (For complete mechanics, see §15.1)|
 | UNITS_ONLY       | May only attack units, not buildings (canonical name for "ANTI_PERSONNEL")          |
-| VOLLEY           | +33% ATK when own HP > 100 (relevant for FRENZY interactions)                      |
+| VOLLEY           | +33% ATK when own HP > 50                                                           |
 | WOODSMAN         | +33% ATK and DEF when fighting in Forest terrain                                   |
 | ZEAL             | Heals +20 HP after any battle against a unit (not buildings)                        |
 | RELIC_CAPTURE    | May pick up relics and carry them to a Church                                       |
@@ -424,12 +437,24 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 All units (including heroes retrained at a Church) enter the map at **50 HP** and are **inactive for the remainder of the turn they are trained**. They may not move, attack, or use any abilities until the start of the next turn. Being attacked during this inactive period does not activate the unit; it remains inactive until the next day. This is a property of the unit's newly trained state, not a condition of having 50 HP.
 
 ### 7.7 Veteran Status
-- Units can earn up to 3 ribbons.
-- Default progression rate: 1 ribbon per 3 battles. (With the `SEASONED_VETERAN` ability: 1 ribbon per 2 battles).
+- Units track a `battles_entered` counter. Ribbon count is always derived from this value and never stored directly.
+- Default ribbon threshold: 1 ribbon per 3 battles (i.e. `ribbons = min(battles_entered / 3, 3)`). With the `SEASONED_VETERAN` ability: 1 ribbon per 2 battles.
+- Maximum ribbons: 3.
 - Each ribbon grants **+15% ATK and +15% DEF**.
 - Ribbon bonuses are additive with all other percentage bonuses (terrain, ability, technology, hero power) before the final multiplication:
 
 $$\text{effective\_stat} = \text{base\_stat} \times (1 + \sum \text{percentage\_modifiers})$$
+
+### 7.9 Unit Merging
+Two units of the same type, both owned by the same player (not merely the same team), and both below 100 HP, may merge. This mechanic is not present in the original game; see §18.
+
+**Mechanic:** The player selects the initiator unit, moves it to be cardinally adjacent to the target unit, then selects the Merge action (shown alongside Attack, Build, etc.). The initiator is removed from the map. The target unit gains HP equal to the initiator's HP, capped at 100. The target unit's `has_acted` is set to true and it may not act further this turn.
+
+**`battles_entered` after merge:** The surviving unit's battle count is the health-weighted average of both units before the merge:
+
+$$\text{new\_battles} = \left\lfloor \frac{\text{initiator.battles\_entered} \times \text{initiator.hp} + \text{target.battles\_entered} \times \text{target.hp}}{\text{initiator.hp} + \text{target.hp}} \right\rfloor$$
+
+This differs from the original game (which has no merge mechanic); see §18 for a full list of divergences.
 
 ### 7.8 Unit Passability & Zone of Control
 - A unit may not end its move on a tile occupied by another unit or building.
@@ -615,6 +640,8 @@ The `BALLISTICS` technology gives ranged siege units a flat +25% ATK bonus. This
 - The `ILLUMINATION` technology increases relic income by 50% (to **300 gold/turn**).
 
 ### 10.3 Conversion Chance Calculations
+Conversion range is **Manhattan distance ≤ 2** (the Monk and the target unit may be up to 2 tiles apart).
+
 Conversion is resolved additively using the following base and tech modifiers:
 - `CONVERT` (Monks): 20% base conversion chance.
 - `IMPROVED_CONVERT` (Elite Monks): 30% base conversion chance.
@@ -625,7 +652,7 @@ Conversion is resolved additively using the following base and tech modifiers:
 - Monk (`CONVERT`): 20% base + 5% FERVOR + 5% PRINTING → max 30% chance.
 - Elite Monk (`IMPROVED_CONVERT`): 30% base + 5% FERVOR + 5% PRINTING → max 40% chance.
 
-A successfully converted unit instantly joins the player's faction at full HP.
+A successfully converted unit instantly joins the player's faction at full HP, retaining its full `battles_entered` count and all derived ribbons. Conversion does not reset veterancy.
 
 ---
 
@@ -827,10 +854,12 @@ The following rules govern the transport boat capacity and interactions:
 Units with the `BUILDINGS_ONLY` ability (such as Battering Rams and Siege Rams) are only permitted to initiate attacks against target tiles containing buildings. When a `BUILDINGS_ONLY` unit is attacked by a non-building unit (such as infantry or cavalry), the standard counterattack eligibility check evaluates whether the defender could normally attack the attacker. Because the attacker is not a building, the counterattack is suppressed. No additional `NO_COUNTERATTACK` flag is required; the `BUILDINGS_ONLY` property inherently prevents counterattacks against all non-building targets.
 
 ### 15.3 SPIES Technology Visibility Behavior
-The `SPIES` technology permanently reveals:
-- All enemy Town Center complexes.
+The `SPIES` technology permanently and dynamically reveals:
+- All enemy Town Center complexes (including those built after SPIES was researched).
 - All buildings cardinally adjacent to those Town Centers.
 - All enemy-owned Towers.
+
+This visibility is recomputed each turn from the current map state. Town Center complexes constructed after the technology was researched are revealed immediately on the following turn. This is a divergence from the original game; see §18.
 
 It does not provide visibility of enemy units, nor does it reveal standalone, non-town buildings located outside the immediate Town Center complex.
 
@@ -934,3 +963,18 @@ The following technologies are only available in the catalog when the `NAVAL` fl
 | OPEN_PORTS      | Feudal  | 95 / 280   | Improves trade rate (−25 to give-amount; see §6.3)  |
 | BOMBARDMENT     | Castle  | 150 / 450  | Battleships +50% ATK vs. buildings                  |
 | GOOD_HUNTING    | Castle  | 150 / 450  | Naval unit training cost −15 food / −15 gold        |
+---
+
+## 18. Divergences from the Original Game
+
+This section documents intentional mechanical divergences from the original *Age of Empires: The Age of Kings* (Nintendo DS, 2006). These are deliberate design decisions, not omissions or bugs. The architecture document (§27) contains the corresponding implementation notes.
+
+| # | Area | Original Behaviour | This Implementation |
+|---|------|--------------------|---------------------|
+| 1 | **Merge `battles_entered` transfer** | N/A. | Surviving unit's `battles_entered` is the health-weighted average of both units. See §7.9. |
+| 2 | **SPIES visibility** | Reveals a static set of enemy TC complex tiles at the moment of research. New buildings constructed afterward are not revealed. | Visibility is recomputed dynamically each turn. TC complexes and Towers built after research are revealed from the following turn onward. See §15.3. |
+| 3 | **Monk conversion chance** | Original percentages differ from those listed here. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base; FERVOR +5%; PRINTING +5%. See §10.3. |
+| 4 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag (`NAVAL`). See §17. |
+| 5 | **Converted unit veterancy** | Converted unit may lose ribbons and battle history. | Conversion fully retains `battles_entered` and derived ribbons. See §10.3. |
+| 6 | **Replay branching** | Not present. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session. Branches can be saved and resumed. |
+d

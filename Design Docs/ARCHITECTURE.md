@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.1  
-**Status:** Draft — Updated: ActionEntry/OutcomeDelta log model, command-based networking with desync detection, iterative AI, unit merging, TC placement rules, building movement cost override, SPIES dynamic, VOLLEY fix, divergences section  
-**Companion documents:** `REQUIREMENTS.md` v0.61, `BACKGROUND.md`
+**Version:** 1.2  
+**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed  
+**Companion documents:** `REQUIREMENTS.md` v0.71, `BACKGROUND.md`
 
 ---
 
@@ -98,7 +98,7 @@ aok-engine/src/
 │   ├── source.rs         # ModifierSource enum
 │   └── stack.rs          # collect_modifiers(), effective_stat(), effective_cost()
 ├── systems/
-│   ├── movement.rs       # find_path(), reachable_tiles(), zone_of_control()
+│   ├── movement.rs       # find_path(), reachable_tiles(), path_movement_cost()
 │   ├── vision.rs         # recompute_visibility(), sight_budget_bfs()
 │   ├── combat.rs         # resolve_battle(), preview_battle(), build_battle_breakdown()
 │   ├── income.rs         # calculate_turn_income()
@@ -126,7 +126,7 @@ aok-engine/src/
 │   ├── audio.rs          # AudioEvent enum
 │   └── message.rs        # MessageLogEntry, MessageKind
 ├── replay/
-│   ├── log.rs            # ActionEntry, ActionLog, OutcomeDelta
+│   ├── log.rs            # ActionEntry, ActionLog
 │   └── playback.rs       # replay_to_turn()
 ├── net/
 │   ├── protocol.rs       # ClientMessage, ServerMessage
@@ -198,17 +198,24 @@ pub struct UnitRecord {
     pub attack_range:       u8,
     pub attack_stat:        u32,   // 0 for heroes (stat is age-dependent; see CivRecord)
     pub defense_stat:       u32,
-    pub hp_max:             u32,
     pub sight:              u8,
     pub is_horse:           bool,
     pub abilities:          AbilityFlags,
     pub promoted_unit:      Option<UnitKind>,
-    pub required_tech:      Option<TechId>,
     pub category:           UnitCategory,   // Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk
     pub is_mercenary:       bool,
     pub is_hero:            bool,
     pub civ_exclusive:      Option<CivId>,  // Some(civ) for special units and heroes
 }
+```
+
+All units share a single fixed maximum HP defined as a global constant; there is no per-unit `hp_max`:
+
+```rust
+pub const MAX_HP: u32 = 100;
+```
+
+Unit unlocking is **not** stored on the unit. It is expressed solely via the unlocking technology's `TechEffect::UnlockUnit` effect (see §4.2 `TechEffect`); there is no `required_tech` field.
 ```
 
 **TechRecord** expresses its effect through a typed enum so the engine never needs to branch on tech names:
@@ -297,9 +304,8 @@ Features gated by experiment flags (currently only `NAVAL`) are excluded from `G
 
 ```rust
 pub struct GameState {
-    pub match_id:              u64,
     pub config:                MatchConfig,
-    pub prng:                  PrngState,
+    pub prng:                  PrngState,    // the GAME PRNG (ruin/conversion/random events only); see §15
     pub turn_number:           u32,
     pub active_player:         PlayerId,
     pub phase:                 TurnPhase,
@@ -312,8 +318,10 @@ pub struct GameState {
     pub wonder_timers:         HashMap<PlayerId, WonderTimer>,
     pub action_log:            ActionLog,
     pub message_log:           Vec<MessageLogEntry>,
-    pub hero_power_activations: HashMap<UnitId, Vec<u8>>, // hero_id → list of activated power indices this turn
 }
+```
+
+The match identifier is available via `config.match_id` and is not duplicated here. Transient hero-power effects are no longer tracked in a central activation registry; they are stored as TTL'd `StatMod`s on the affected `UnitInstance`s (see §5.3 and §8.4).
 
 pub enum TurnPhase {
     Income,          // start-of-turn income applied (not a player-visible phase; resolved immediately)
@@ -341,6 +349,9 @@ pub struct PlayerState {
     pub trade_improvements: u8,             // count of trade-rate-improving techs researched
     pub is_eliminated:   bool,
     pub is_ai:           bool,
+    pub damage_dealt:    u32,                // cumulative; Military score (incremented after each combat)
+    pub tiles_revealed:  u32,                // cumulative tiles taken out of Blackmap; Exploration score
+    pub ruins_explored:  u8,                 // Exploration score
 }
 ```
 
@@ -360,6 +371,25 @@ pub struct UnitInstance {
     pub carried_relic:        bool,
     pub transport_passengers: Vec<UnitId>,      // non-empty only on TRANSPORT units
     pub embarked_in:          Option<UnitId>,   // set when inside a transport
+    pub stat_mods:            Vec<StatMod>,      // active temporary modifiers (e.g. transient hero powers)
+}
+
+/// A temporary stat modifier attached to a unit (e.g. from a transient hero
+/// power). The affected-unit set is resolved once at activation and a StatMod is
+/// pushed onto each affected unit; it expires per `expires`. Because these live
+/// on the unit, they are part of serialized `GameState` and the determinism hash.
+pub struct StatMod {
+    pub atk_pct:     i32,
+    pub def_pct:     i32,
+    pub move_delta:  i32,
+    pub range_delta: i32,
+    pub source:      ModifierSource,   // for the BattleBreakdown label
+    pub expires:     ModExpiry,
+}
+
+pub enum ModExpiry {
+    EndOfCurrentTurn,   // single-turn powers
+    AfterTurns(u32),    // countdown; decremented in the end-of-turn lifecycle step
 }
 ```
 
@@ -376,10 +406,15 @@ pub struct MapState {
     pub buildings:        HashMap<TilePos, BuildingId>,
     pub relics:           HashSet<TilePos>,
     pub ruins:            HashSet<TilePos>,
-    pub pickups:          HashMap<TilePos, PickupKind>,        // Goat, Coin
+    pub pickups:          HashMap<TilePos, PickupKind>,        // Goat, Coin (one-time, consumed on use)
+    pub resource_tiles:   HashMap<TilePos, ResourceTileKind>,  // Wheat, GoldDeposit (permanent)
     pub fish:             HashSet<TilePos>,                    // experimental
-    pub white_flag_tiles: HashMap<TilePos, PlayerId>,          // former TC tile → original owner
+    pub white_flag_tiles: HashSet<TilePos>,                    // former TC tiles; original owner not retained
 }
+
+pub enum PickupKind { Goat, Coin }
+
+pub enum ResourceTileKind { Wheat, GoldDeposit }
 ```
 
 `MapState.tiles` is the only representation of terrain. All terrain queries go through `data.terrain[&map.tiles[pos]]`. There are no terrain-specific code paths.
@@ -390,7 +425,7 @@ pub struct MapState {
 
 ### 6.1 The Command Enum
 
-All legal player actions are variants of a single enum. This is the complete input surface of the backend.
+All legal player actions are variants of a single enum. This is the complete **player-submitted** input surface of the backend; engine-generated steps use the separate `InternalCommand` type defined below.
 
 ```rust
 pub enum Command {
@@ -413,13 +448,26 @@ pub enum Command {
 
 pub enum AttackTarget { Unit(UnitId), Building(BuildingId) }
 pub enum AbilityTarget { Unit(UnitId), Building(BuildingId), Tile(TilePos), None }
+
+// The `Command` enum above is the player-submitted input surface ONLY.
+// Engine-generated steps use a separate internal type:
+pub enum InternalCommand {
+    MatchInit,                            // builds the initial GameState from MatchConfig
+    StartOfTurn { player_id: PlayerId },
+}
+
+// apply_command accepts either a player command or an engine-internal one:
+pub enum EngineCommand {
+    Player(Command),
+    Internal(InternalCommand),
+}
 ```
 
 Commands are `Serialize + Deserialize`. They are the unit of the action log and the unit of network transmission.
 
 ### 6.2 Validation
 
-`validate_command(state, data, cmd) -> Result<(), CommandError>` is a pure function that checks all preconditions before any mutation occurs. It must be called before `apply_command`. Validation is exhaustive: it covers ownership, action availability, range checks, tech prerequisites, resource sufficiency, placement constraints, ZoC rules, and ability eligibility. Validation never mutates state.
+`validate_command(state, data, cmd) -> Result<(), CommandError>` is a pure function that checks all preconditions before any mutation occurs. It must be called before `apply_command`. Validation is exhaustive: it covers ownership, action availability, range checks, tech prerequisites, resource sufficiency, placement constraints, and ability eligibility. Validation never mutates state.
 
 The Godot frontend calls the validation path before showing any action as available in the UI, ensuring the UI cannot surface illegal actions.
 
@@ -429,17 +477,17 @@ The Godot frontend calls the validation path before showing any action as availa
 pub fn apply_command(
     state: GameState,
     data: &GameData,
-    cmd: &Command,
+    input: &EngineCommand,
 ) -> Result<(GameState, Vec<GameEvent>), CommandError>
 ```
 
 This is the **only function that produces a new `GameState`**. It:
 
-1. Re-validates the command (double-check; validation may also be called separately for UI queries)
+1. Re-validates the command (for `EngineCommand::Player`; double-check, as validation may also be called separately for UI queries). `EngineCommand::Internal` steps are engine-generated and are not subject to player-command validation.
 2. Applies all state mutations
 3. Produces a `Vec<GameEvent>` (audio cues, message log entries, visibility updates)
-4. Appends the command and PRNG snapshot to the action log
-5. Writes the auto-save (via a callback; the engine itself does not perform I/O)
+4. Appends the `EngineCommand` and its PRNG snapshot to the action log as an `ActionEntry`
+5. Appends that same `ActionEntry` to the save file via the registered I/O callback (append-only; the engine itself performs no I/O and never re-serializes full state per command — see §10.2)
 6. Returns the new `(GameState, Vec<GameEvent>)`
 
 `apply_command` takes `GameState` by value, which makes it explicit that the previous state is consumed. Callers hold the new state after each call. This pattern makes state history trivially composable and keeps the mutation path unambiguous.
@@ -451,12 +499,18 @@ No function outside `mutation/apply.rs` may return a modified `GameState`.
 On each player's turn the following sequence of `apply_command` calls occurs (some are internal, not player-initiated):
 
 ```
-1. apply_command(StartOfTurn { player_id })   ← internal; applies income, pending research, fog update
-2. [player submits N Commands of their choice, in any order]
-3. apply_command(EndTurn { player_id })        ← player-submitted; runs cleanup, advances active_player
+1. apply_command(EngineCommand::Internal(StartOfTurn { player_id }))
+       ← engine-generated; income, pending research, action-flag reset, fog update
+2. [player submits N EngineCommand::Player(Command::...) of their choice, in any order]
+3. apply_command(EngineCommand::Player(Command::EndTurn { player_id }))
+       ← player-submitted; runs cleanup, expires turn-scoped StatMods, advances active_player
 ```
 
-`StartOfTurn` is generated by the engine, not submitted by the player. It applies turn-start income, resolves `pending_research` whose delay has expired, applies random events (if enabled), recomputes visibility, and emits income message log entries.
+`MatchInit` and `StartOfTurn` are `EngineCommand::Internal` values generated by the engine. `EndTurn` and every other player action are `EngineCommand::Player(Command::...)`.
+
+`StartOfTurn` applies turn-start income, resolves `pending_research` whose delay has expired, applies random events (if enabled), recomputes visibility, emits income message log entries, and **resets per-turn unit action state for the active player's units**: `has_moved` and `has_acted` are cleared to `false`, and `is_newly_trained` is cleared so that units trained on the previous turn become active.
+
+`EndTurn` cleanup **expires StatMods**: every `StatMod` with `ModExpiry::EndOfCurrentTurn` is removed, and every `ModExpiry::AfterTurns(n)` is decremented (removed when it reaches 0). It then advances `active_player`, skipping eliminated players.
 
 ---
 
@@ -493,24 +547,30 @@ pub fn effective_atk(
     hp_override: Option<u32>,              // used for counterattack recalculation post-damage
 ) -> u32
 
-/// Returns the effective defense stat for a unit at its current tile.
+/// Returns the effective defense stat for a unit at its current tile, against a
+/// specific opponent. The opponent is required for matchup-based DEF modifiers
+/// (ANTI_CAVALRY +83% DEF vs Cavalry, SCARES_HORSES +33% DEF vs horses,
+/// CAUSES_FEAR -25% DEF imposed by the opponent).
 pub fn effective_def(
-    state:   &GameState,
-    data:    &GameData,
-    unit_id: UnitId,
+    state:    &GameState,
+    data:     &GameData,
+    unit_id:  UnitId,
+    opponent: Option<&AttackTarget>,
 ) -> u32
 ```
 
 Both functions call `collect_modifiers(...)` → `ModifierSource` list, then:
 
 ```
-effective_stat = base_stat × current_hp / max_hp    (HP decay for ATK only)
+effective_stat = base_stat × current_hp / MAX_HP    (HP decay for ATK only)
 effective_stat = effective_stat × (1 + Σ pct_modifiers / 100)
 ```
 
+The `base_stat` is `UnitRecord.attack_stat` / `UnitRecord.defense_stat` for ordinary units. For units with `is_hero = true`, both fields are 0 in `UnitRecord`; their base ATK and DEF are instead read from `CivRecord.hero_age_stats[current_age]` (see §19.2). This is the only place hero base stats enter the calculation.
+
 All arithmetic is integer. Percentage sums are accumulated as `i32`, and only the final multiplication and division are performed in a determined order to avoid intermediate overflow. Negative total modifiers are clamped so the result is never below 1.
 
-The `collect_modifiers` function is a pure query over `GameState` and `GameData`. It does not mutate anything and is the same function called by `resolve_battle` and by `preview_battle`. The preview and the resolution are therefore guaranteed to agree.
+The `collect_modifiers` function is a pure query over `GameState` and `GameData`. It does not mutate anything and is the same function called by `resolve_battle` and by `preview_battle`. The preview and the resolution are therefore guaranteed to agree. Among the sources it collects are each unit's stored `StatMod`s (§5.3), so transient hero-power effects are read off the unit rather than re-derived from `GameData` at query time.
 
 ### 7.3 Type-Advantage Matchup
 
@@ -519,8 +579,10 @@ The matchup table from §9.5 is declared as a data record (loaded from the same 
 ### 7.4 Cost Calculation
 
 ```
-final_cost = floor(base_cost × civ_multiplier) − tech_flat_reductions − hero_power_flat_reductions
+final_cost = max(0, floor(base_cost × civ_multiplier) − tech_flat_reductions − hero_power_flat_reductions)
 ```
+
+Subtraction is saturating: the per-resource result is clamped to a minimum of 0 so the `u32` fields of `ResourceCost` can never underflow.
 
 All sources of cost modification (civ discount/premium table, tech flat reductions, hero power flat reductions) run through a single `effective_cost(state, data, player_id, cost_kind, base: ResourceCost) -> ResourceCost` function. No cost computation occurs outside this path.
 
@@ -547,10 +609,6 @@ pub fn path_movement_cost(
     state: &GameState, data: &GameData,
     unit_id: UnitId, path: &[TilePos],
 ) -> u32
-
-pub fn zone_of_control_tiles(
-    state: &GameState, player_id: PlayerId,
-) -> HashSet<TilePos>
 ```
 
 **Algorithm:** A* with an integer priority queue (no floating point). Edge weights are determined by the following priority order for a given tile:
@@ -561,9 +619,17 @@ pub fn zone_of_control_tiles(
 
 Tiles occupied by enemy units or enemy buildings are impassable. A unit may pass through friendly-occupied tiles but not end its move there.
 
+In addition, a tile is impassable to a unit when the tile's `TerrainSpecialFlags` bar that unit's category:
+
+- `NAVAL_ONLY` tiles are impassable to non-naval units; naval units, conversely, cannot move off a `NAVAL_ONLY` tile onto a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS §17.3).
+- `SIEGE_BLOCKED` tiles are impassable to `Siege` units.
+- `CAVALRY_BLOCKED` tiles are impassable to `Cavalry` units.
+
+These category bars are applied in the A* neighbor check in addition to the enemy-occupied impassability rule above.
+
 For `reachable_tiles`, the result is memoized within a single turn on `UnitId` (stored in a local cache passed by the caller, not in `GameState`). This avoids repeated A* on pathfinding queries triggered by UI hover.
 
-**ZoC:** Zone of Control is not a movement blocker in this game (units may enter and exit enemy-adjacent tiles freely, per §7.8). ZoC is listed here for completeness; the only constraint is that a unit cannot end its move on an occupied tile.
+**Tile-effect timing:** Ruin, Goat, and Coin tile effects trigger **only when a unit ends its movement on (stops on) the tile**, never when a tile is merely passed through in transit along a multi-tile path.
 
 ### 8.2 Vision System (`systems/vision.rs`)
 
@@ -614,7 +680,7 @@ pub fn preview_battle(input: &BattleInput) -> BattleResult   // identical logic;
 The sequence in `resolve_battle` follows §9.4 exactly:
 
 1. Compute `attacker_effective_atk` and `defender_effective_def` via `modifier::stack`.
-2. Resolve FIRST_STRIKE ordering (attacker goes first unless defender has FIRST_STRIKE; ties = simultaneous).
+2. Resolve FIRST_STRIKE ordering. A unit strikes first if it has the `FIRST_STRIKE` ability, or conditionally: `ANTI_CAVALRY` grants FIRST_STRIKE when its opponent is in the `Cavalry` category, and `SKIRMISH` grants FIRST_STRIKE when its opponent is a melee unit (`attack_range == 1`). The attacker goes first unless the defender has (conditional or unconditional) first strike and the attacker does not; if both sides have it, the strikes are simultaneous.
 3. Attacker deals `damage = (attacker_effective_atk / (2 × defender_effective_def)) × 100` to defender, clamped to `[0, defender.hp]`.
 4. If defender survives and counterattack is not suppressed (`NO_COUNTERATTACK` absent and `BUILDINGS_ONLY` absent when attacker is not a building):
    a. Recompute `defender_effective_atk` using post-damage HP.
@@ -655,9 +721,12 @@ pub fn power_affected_units(
 
 `precompute_hero_context` runs once per hero per activation turn. All power condition checks (`power_condition_met`) are then O(1) predicate lookups over the precomputed struct. No map scanning occurs during condition evaluation.
 
-Hero power effects are applied by translating `PowerEffect` variants into delta values and submitting them through `apply_command`. The `ActivateHeroPower` command handler in `mutation/apply.rs` calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` → applies effects to the returned unit list.
+The `ActivateHeroPower` command handler in `mutation/apply.rs` calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` to resolve the affected-unit set **once, at activation**. It then applies the power's effects to that set:
 
-Hero power ATK/DEF modifiers active this turn are stored in `GameState.hero_power_activations` so that `collect_modifiers` can include them in subsequent combat queries during the same turn.
+- **Instantaneous effects** (`HpDelta`, `ResourceDelta`, and the flat cost-delta effects) are applied immediately and store nothing further.
+- **Transient stat effects** (`AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsBuildingsPct`) are applied by pushing a `StatMod` (§5.3) onto each affected unit, with `expires` set from the power's `PowerDuration` (`CurrentTurnOnly` → `ModExpiry::EndOfCurrentTurn`; `Persistent` → `ModExpiry::AfterTurns(n)`).
+
+Because the affected set is fixed at activation by attaching the `StatMod`s then, the effect does not change as units move during the turn (snapshot-at-activation semantics). `collect_modifiers` simply reads each unit's stored `stat_mods`; there is no central activation registry to consult, and no re-derivation of power effects from `GameData` at combat time. StatMods are expired by the end-of-turn lifecycle step (§6.4).
 
 ### 8.5 Income System (`systems/income.rs`)
 
@@ -783,6 +852,7 @@ pub enum GameEvent {
     ResearchCompleted { player_id: PlayerId, tech_id: TechId },
     TurnStarted      { player_id: PlayerId },
     TurnEnded        { player_id: PlayerId },
+    ObjectiveStateChanged { objective_id: ObjectiveId, satisfied: bool },
     MatchOver        { winner: Option<PlayerId> },
 }
 
@@ -807,6 +877,7 @@ pub enum MessageKind {
     RuinExplored   { outcome: RuinOutcome },
     RandomEvent    { event: RandomEventKind },
     HeroRespawnReady { civ: CivId },
+    BuildingCaptured { building_id: BuildingId, new_owner: Option<PlayerId> },
     UnitCapWarning,
 }
 ```
@@ -828,20 +899,19 @@ A version tag `format_version: u32` is prepended to every saved blob. A migratio
 
 ### 10.2 Auto-Save Model
 
-Auto-save is triggered by the I/O callback registered with the engine at startup (provided by the `aok-gdext` layer). The callback receives the serialized `GameState` bytes after every `apply_command` invocation. The engine itself performs no I/O.
+Auto-save is append-only. An I/O callback is registered with the engine at startup (provided by the `aok-gdext` layer). After every `apply_command` invocation, the engine hands the callback **only the single `ActionEntry` just produced** (the `EngineCommand` plus its PRNG snapshot), which the callback appends to the save file. The engine never re-serializes the full `GameState` per command and performs no I/O itself.
 
-The host in a multiplayer session stores the authoritative save. The save includes the full `ActionLog` alongside `GameState`, enabling replay from any save point.
+The full state is never stored in the live save; it is reconstructed by replaying the appended `ActionLog` from its seed state (§11.2). Because every applied command — including engine-internal `StartOfTurn`/`MatchInit` — is appended in order, loading mid-turn recovers partially completed turns exactly. The host in a multiplayer session owns the authoritative save (the append-only `ActionLog`), enabling replay from any point.
 
 ### 10.3 What Is Saved
 
-A save file is a `SaveFile` struct:
+A save file is a `SaveFile` struct. It stores no live `GameState`; state is reconstructed by replaying `action_log` from its seed state on load:
 
 ```rust
 pub struct SaveFile {
     pub format_version: u32,
     pub match_config:   MatchConfig,
-    pub state:          GameState,      // complete serialized state
-    pub action_log:     ActionLog,      // full command history with PRNG snapshots
+    pub action_log:     ActionLog,      // seed state + appended commands with PRNG snapshots
 }
 ```
 
@@ -862,16 +932,15 @@ pub struct PlayerProfile {
 
 ### 11.1 ActionLog Structure
 
-Each entry in the action log is a pair of the command that was submitted and the complete list of state changes it produced. This makes every entry self-contained: forward replay can re-apply the outcomes directly without re-executing logic, and backward scrub can undo them in reverse order without replaying from the seed state.
+Each entry in the action log records the `EngineCommand` that was applied and the PRNG snapshot taken immediately before any random resolution in that command. Entries are not self-contained state diffs; both forward and backward navigation reconstruct state by re-executing the log from the seed state (§11.2).
 
 ```rust
 pub struct ActionEntry {
     pub sequence:      u32,         // monotonically increasing across the whole match
     pub turn:          u32,
     pub player:        PlayerId,
-    pub command:       Command,
-    pub prng_snapshot: PrngState,   // PRNG state immediately before any random resolution in this command
-    pub outcomes:      Vec<OutcomeDelta>,
+    pub command:       EngineCommand, // player Command or engine InternalCommand
+    pub prng_snapshot: PrngState,   // game-PRNG state immediately before any random resolution
 }
 
 pub struct ActionLog {
@@ -880,83 +949,9 @@ pub struct ActionLog {
 }
 ```
 
-### 11.2 OutcomeDelta
+### 11.2 Forward and Backward Scrubbing
 
-`OutcomeDelta` is the atomic unit of state change. Every mutation that `apply_command` performs is expressed as one or more deltas appended to the current entry's `outcomes` vec. Derived state (visibility maps, unit cap, ribbon count) is recomputed from the base state after undo/redo rather than stored in deltas.
-
-```rust
-pub enum OutcomeDelta {
-    // Mutations — store before and after
-    HpChanged            { unit_id: UnitId, before: u32, after: u32 },
-    HpChangedBuilding    { building_id: BuildingId, before: u32, after: u32 },
-    UnitMoved            { unit_id: UnitId, from: TilePos, to: TilePos },
-    OwnerChanged         { unit_id: UnitId, before: PlayerId, after: PlayerId },  // conversion
-    ResourceDelta        { player_id: PlayerId, food: i32, gold: i32 },           // undo = negate and apply
-    BuildingOwnerChanged { building_id: BuildingId, before: Option<PlayerId>, after: Option<PlayerId> },
-
-    // Increment-only counters — store delta, not before/after
-    BattlesIncremented   { unit_id: UnitId, amount: u8 },  // undo = subtract
-    AgeAdvanced          { player_id: PlayerId },           // undo = decrement Age enum
-    TechResearched       { player_id: PlayerId, tech_id: TechId }, // undo = remove from researched set
-
-    // Relic transitions
-    RelicPickedUp        { unit_id: UnitId, from: TilePos },           // undo = drop back to tile
-    RelicDelivered       { unit_id: UnitId, building_id: BuildingId }, // undo = remove from building, restore to unit
-    RelicDropped         { unit_id: UnitId, to: TilePos },             // undo = restore to unit, clear tile
-
-    // Consumable tiles (one-time map features)
-    ConsumableUsed       { pos: TilePos, kind: ConsumableKind },       // undo = restore tile
-
-    // Destructions — full snapshot needed to reconstruct on undo
-    UnitDestroyed        { snapshot: UnitInstance },
-    BuildingDestroyed    { snapshot: BuildingInstance },
-
-    // Creations — id only; full state is derivable from the Command
-    UnitCreated          { unit_id: UnitId },
-    BuildingCreated      { building_id: BuildingId },
-}
-
-pub enum ConsumableKind {
-    Ruin,
-    Coin,
-    Goat,
-}
-```
-
-Ribbon count is always derived from `battles_entered` and is never stored as a delta. `RelicDropped` covers both monk death and church demolition with a relic inside (the `BuildingDestroyed` snapshot records `held_relics`, followed by a `RelicDropped` for the tile it lands on).
-
-### 11.3 Forward and Backward Scrubbing
-
-**Forward:** Re-apply `OutcomeDelta`s in order from entry N. Derived state is recomputed after each entry.
-
-**Backward:** Undo `OutcomeDelta`s in reverse order from the current entry back to the target. Each delta type has an unambiguous inverse:
-- `HpChanged` / `HpChangedBuilding` — restore `before` value.
-- `UnitMoved` — swap `from` and `to`.
-- `OwnerChanged` / `BuildingOwnerChanged` — restore `before` value.
-- `ResourceDelta` — negate `food` and `gold` and apply.
-- `BattlesIncremented` — subtract `amount`.
-- `AgeAdvanced` — decrement `Age`.
-- `TechResearched` — remove `tech_id` from `researched_techs`.
-- `RelicPickedUp` — remove from unit, restore tile.
-- `RelicDelivered` — remove from building, restore to unit.
-- `RelicDropped` — remove from tile, restore to unit.
-- `ConsumableUsed` — restore tile to `kind`.
-- `UnitDestroyed` — reinsert `snapshot` into state.
-- `BuildingDestroyed` — reinsert `snapshot` into state.
-- `UnitCreated` — remove `unit_id` from state.
-- `BuildingCreated` — remove `building_id` from state.
-
-### 11.4 Branching Replay
-
-The replay viewer supports branching: at any point during replay scrubbing, the player may branch into a live "what-if" session. Branching works as follows:
-
-1. Scrub forward or backward to the desired branch point (entry index N, state S).
-2. Truncate `ActionLog.entries` to the first N entries.
-3. The current `GameState` becomes S. The player takes control and new `ActionEntry` records are appended from N onward as normal.
-
-A branch is fully represented as `(original_seed_state, Vec<ActionEntry>)` — identical in structure to a normal match log. No additional snapshot format is needed. Branched sessions can be saved, resumed, and themselves branched from.
-
-The `OutcomeDelta` log is used for backward scrubbing only. Forward replay (including branch creation) re-executes `apply_command` from the seed state to derive the live `GameState` at the branch point, ensuring correctness. This means `replay_to_turn` remains the canonical way to reconstruct state at any point:
+**Forward and backward scrubbing both reconstruct state by re-executing `apply_command` from the seed state.** `replay_to_turn(log, data, target)` re-applies the logged `EngineCommand` sequence (using each entry's `prng_snapshot` to restore the game PRNG) from the seed up to the target index. Backward scrubbing re-executes from the seed to the earlier target rather than inverting individual mutations — there is no per-mutation inverse to maintain.
 
 ```rust
 pub fn replay_to_turn(
@@ -966,7 +961,19 @@ pub fn replay_to_turn(
 ) -> GameState
 ```
 
-### 11.5 Replay Viewer Fog Bypass
+This is O(N²) over the command count in the worst case (each backward step may re-execute from the seed). This cost is accepted for now; a benchmark validates it for realistic match lengths (see §26.4).
+
+### 11.3 Branching Replay
+
+The replay viewer supports branching: at any point during replay scrubbing, the player may branch into a live "what-if" session. Branching works as follows:
+
+1. Scrub forward or backward to the desired branch point (entry index N, state S).
+2. Truncate `ActionLog.entries` to the first N entries.
+3. The current `GameState` becomes S. The player takes control and new `ActionEntry` records are appended from N onward as normal.
+
+A branch is fully represented as `(original_seed_state, Vec<ActionEntry>)` — identical in structure to a normal match log. No additional snapshot format is needed. Branched sessions can be saved, resumed, and themselves branched from. Forward replay (including branch creation) re-executes `apply_command` from the seed state, so `replay_to_turn` remains the canonical way to reconstruct state at any point.
+
+### 11.4 Replay Viewer Fog Bypass
 
 The replay viewer calls `full_visibility_map()` instead of reading `PlayerState.visibility`. The `VisibilityMap` passed to Godot for rendering is always fully revealed when in replay mode. The underlying `GameState` remains unmodified.
 
@@ -1015,6 +1022,8 @@ Full `GameState` is only transmitted on initial join and on resync. All other me
 Because all arithmetic is integer and the PRNG seed is part of `GameState`, the same command sequence applied to the same initial state will always produce identical results on every machine.
 
 To detect silent divergence (caused by bugs, not network issues), the host broadcasts a `StateHash` message at the end of every turn. The hash is a fast non-cryptographic hash (e.g. `xxHash`) of the bincode-serialized `GameState`. Each client independently hashes its local state at the same point and compares. On mismatch, the client sends `RequestResync` and the host responds with a full `StateSnapshot`. Resync is a recovery path, not a normal operation; its occurrence should be logged for debugging.
+
+Each player's `VisibilityMap` is derived state — it is recomputed at every `StartOfTurn` from unit/building positions and SPIES. It may therefore be excluded from the `StateHash` (and recomputed rather than stored on load), which keeps the per-turn hash cheap on large maps without weakening divergence detection, since any divergence in the inputs that produce visibility will already show up elsewhere in the hash.
 
 ---
 
@@ -1090,7 +1099,7 @@ pub fn next_ai_command(
 
 Each call to `next_ai_command` is a pure function over the current `GameState`. It evaluates the position, selects one action, and returns it. The caller submits it via `apply_command`, receives the new `GameState`, and calls `next_ai_command` again with the updated state. This loop continues until `None` is returned or `EndTurn` is submitted.
 
-The AI uses a clone of the PRNG from `GameState` for any stochastic tie-breaking. This clone is local to the call and does not mutate `GameState.prng`. The AI's PRNG calls therefore do not appear in the main PRNG sequence and are not snapshotted in the `ActionLog` — the AI's decisions are deterministic from the perspective of replay.
+The AI uses its **own PRNG**, entirely separate from the game PRNG (`GameState.prng`, which is reserved for ruin/conversion/random-event resolution — see §15). The AI PRNG is seeded once at the start of the AI's turn from a deterministic function of the current game state (e.g. `match_id`, `turn_number`, and `player_id`) and is then advanced normally across that turn's decisions, so repeated tie-breaks within a turn differ. It is ephemeral: it is not stored in `GameState` and not recorded in the `ActionLog`. Replay does not re-run the AI — it re-applies the AI's resulting `Command`s from the log — so AI decisions remain deterministic without ever touching the game PRNG sequence.
 
 ### 14.2 Personalities
 
@@ -1119,7 +1128,7 @@ Algorithm: xorshift64 — period 2^64−1, no floating point, trivially serializ
 
 The PRNG state is part of `GameState` and is serialized with it. Every command that uses the PRNG records a `PrngState` snapshot in its `ActionEntry.prng_snapshot` before consumption. Replay uses these snapshots to restore the PRNG state before re-executing random-resolution commands, ensuring identical outcomes.
 
-PRNG is used only for: ruin outcome selection, conversion success rolls, and random event selection. No other game logic uses randomness.
+PRNG is used only for: ruin outcome selection, conversion success rolls, and random event selection. No other game logic uses randomness. This `PrngState` is the **game PRNG**; the AI's tie-breaking PRNG is a separate, ephemeral generator that is not part of `GameState` (see §14.1).
 
 ---
 
@@ -1191,8 +1200,9 @@ pub struct PlayerConfig {
 }
 
 pub enum VictoryCondition {
-    Elimination,                          // last player (or team) with a Town Center standing
+    Conquest,                  // destroy all of every enemy's units AND buildings
     Wonder { turns_required: u32 },
+    TimeLimit { days: u32 },   // game ends at the day limit; highest Empire Points wins (20/40/60)
 }
 
 bitflags! {
@@ -1201,6 +1211,8 @@ bitflags! {
     }
 }
 ```
+
+Under `Conquest`, a player is **eliminated when they have no remaining units and no remaining buildings** (consistent with the manual's conquest rule); having zero Town Centers alone does not eliminate a player, since they may still hold units and rebuild. `PlayerState.is_eliminated` is set when this condition is met, and `EndTurn` skips eliminated players when advancing `active_player`. The match is won by the last surviving player (or team) under `Conquest`, by `Wonder` completion (§21), or by highest `EmpirePoints` at the `TimeLimit`.
 
 ### 19.2 CivRecord
 
@@ -1383,7 +1395,7 @@ There can be at most one `WonderTimer` per player in `GameState.wonder_timers`. 
 3. The building's `min_age` must be ≤ the player's current age.
 4. For `is_town_building = true` buildings, at least one tile in the footprint must be cardinally adjacent to an existing friendly Town Center tile.
 5. Towers may only be placed on the four diagonal tiles of the player's Town Center (§5.5). The validation checks both the diagonal constraint and that the tile is unoccupied.
-6. Mills must be placed on a tile whose pickup type is `Wheat`. Mines must be on a `GoldDeposit` tile. Farms must be cardinally adjacent to a friendly Mill.
+6. Mills must be placed on a `resource_tiles` tile of kind `Wheat`. Mines must be placed on a `resource_tiles` tile of kind `GoldDeposit`. Farms must be cardinally adjacent to a friendly Mill.
 7. Ports must be placed on a land tile cardinally adjacent to at least one `NAVAL_ONLY` tile. Enabled only when `ExperimentFlags::NAVAL` is set.
 8. All footprint tiles must be free of existing units and buildings.
 9. The player must have sufficient resources (via `effective_cost`).
@@ -1563,9 +1575,9 @@ pub enum PlayerRole {
 }
 ```
 
-Objective progress is evaluated in `apply_command` after every state mutation. When all primary objectives are satisfied, `apply_command` emits `MatchOver`. Bonus objectives are independently checked; satisfying them adds to `EmpirePoints` but does not end the match.
+Objective **condition logic is bespoke per-mission code compiled into `aok-engine`**, dispatched by the mission identifier in `MatchConfig` (`MatchMode::Campaign { mission_index, .. }`) and evaluated against `&GameState`. This keeps campaign objectives flexible — a mission may express creative, civilization-themed win conditions in code — while win detection stays in the engine, never in the frontend. The `ObjectiveKind` variants above are a library of common reusable conditions that mission code may evaluate as pure predicates over `&GameState`; `Custom { condition_id }` dispatches to a mission-specific hook for anything bespoke. No objective stores internal progress (`SurviveNTurns` simply compares `state.turn_number` against its threshold).
 
-Objectives are evaluated as pure predicates over `&GameState`. No objective carries internal progress state (except `SurviveNTurns`, which compares `state.turn_number` against a threshold written into `GameState` at match start). If an objective check requires scanning the unit list, it does so at query time against the current state.
+A generic system owns each objective's **display text** and **done/not-done boolean status**. After relevant state mutations the engine re-evaluates the active mission's objectives, emits `ObjectiveStateChanged { objective_id, satisfied }` when a status flips, and emits `MatchOver` when all primary objectives are satisfied. Bonus objectives are checked independently; satisfying them adds to `EmpirePoints` but does not end the match.
 
 ### 23.3 Dialog
 
@@ -1587,7 +1599,7 @@ pub enum DialogTrigger {
 }
 ```
 
-Dialog is frontend-only: when `apply_command` emits `TurnStarted` or `ObjectiveStateChanged` events, the Godot layer checks the `MissionConfig.dialog` table for matching triggers and presents the dialog. The engine never pauses for dialog; that is a UI concern. `MissionConfig` is loaded by `aok-gdext` and never passed into `aok-engine`.
+Dialog presentation is frontend-only: when the engine emits `TurnStarted` or `ObjectiveStateChanged` events, the Godot layer checks the `MissionConfig.dialog` table for matching triggers and presents the dialog. The engine never pauses for dialog; that is a UI concern. The **dialog table** lives in the `aok-gdext` layer and is never passed into `aok-engine`. The engine does, however, receive the mission identifier and the objective metadata (id, display text, `is_bonus`) it needs to dispatch per-mission condition code, report objective status via `ObjectiveStateChanged`, and emit `MatchOver`. Objective evaluation is an engine responsibility; dialog is not.
 
 ### 23.4 Campaign Progression
 
@@ -1610,7 +1622,8 @@ pub struct MapFile {
     pub starting_positions: Vec<(PlayerId, TilePos)>, // suggested Town Center tile per player
     pub relics:            Vec<TilePos>,
     pub ruins:             Vec<TilePos>,
-    pub pickups:           Vec<(TilePos, PickupKind)>, // Goat, Coin, Wheat, GoldDeposit
+    pub pickups:           Vec<(TilePos, PickupKind)>,       // Goat, Coin (one-time)
+    pub resource_tiles:    Vec<(TilePos, ResourceTileKind)>, // Wheat, GoldDeposit (permanent)
     pub fish:              Vec<TilePos>,               // experimental; populated only when NAVAL
 }
 ```
@@ -1623,7 +1636,7 @@ pub struct MapFile {
 
 1. Copy `tiles` directly.
 2. Initialize `units` and `buildings` as empty `HashMap`s.
-3. Populate `relics`, `ruins`, `pickups`, and `fish` from the file.
+3. Populate `relics`, `ruins`, `pickups`, `resource_tiles`, and `fish` from the file.
 4. The `starting_positions` field is consumed by the match-start logic (part of `apply_command` for `MatchInit`) to place each player's initial Town Center and starting units; it is not stored in `MapState`.
 
 ### 24.3 Procedural Maps
@@ -1665,12 +1678,10 @@ Below are representative examples of the RON schema for each record type. These 
     attack_range: 1,
     attack_stat: 200,
     defense_stat: 0,
-    hp_max: 0,
     sight: 0,
     is_horse: true,
     abilities: ["PLAINS_CHARGE"],
     promoted_unit: Some(CAVALIERS),
-    required_tech: None,
     category: Cavalry,
     is_mercenary: false,
     is_hero: false,
@@ -1786,7 +1797,7 @@ Because all game logic lives in pure functions in `aok-engine`, all tests can be
 - Research: cost deduction, pending queue, effect application on the following turn.
 - Building capture: destroying a TC and placing a new one transfers connected town buildings; white flag tile blocks new TC within 7 tiles.
 - Transport embark/disembark cycle including destruction of transport with passengers.
-- Hero power activation: precompute context, condition evaluation, effect application, hero_power_activations entry for subsequent combat queries.
+- Hero power activation: precompute context, condition evaluation, effect application; for transient stat powers, a `StatMod` is attached to each affected unit at activation and is read by subsequent combat queries, then expired at end of turn.
 - Turn income at start of turn including damage-scaled building income.
 - Unit merge: initiator removed, target gains HP (capped at 100), `battles_entered` weighted average applied, surviving unit `has_acted = true`.
 
@@ -1840,6 +1851,7 @@ Performance benchmarks live in `aok-engine/benches/`:
 - `turn_resolution.rs` — a full `EndTurn` apply cycle with a realistic unit count; must remain under 16 ms.
 - `vision_recompute.rs` — `recompute_visibility` for all players on a populated 200×200 map.
 - `serialize.rs` — round-trip `bincode` encode/decode of a realistic `GameState`.
+- `backward_scrub.rs` — measure the time to reconstruct state by re-executing the log for a match of 100 total commands, validating that O(N²) backward scrubbing (§11.2) is acceptable in practice.
 
 Benchmarks are run with `cargo bench` and results are committed to CI artifacts to detect regressions.
 ---
@@ -1857,6 +1869,5 @@ This section documents intentional mechanical divergences from the original *Age
 | 5 | **Monk conversion chance** | Original percentages differ. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base. Each of FERVOR and PRINTING adds +5%. Maximum: 30% (Monk) / 40% (Elite Monk). |
 | 6 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag. |
 | 7 | **Converted unit veterancy** | Converted unit's ribbons and battle history may be reset. | Conversion retains the unit's full `battles_entered` and derived ribbons. |
-| 8 | **VOLLEY ability trigger** | Original trigger condition unspecified in available data. | Activates when the unit's current HP is greater than 50 (i.e. above half health). |
-| 9 | **Map size** | Original DS maps up to 50×50. | Supports maps up to 200×200. |
-| 10 | **Replay branching** | Not present in the original game. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session, which can itself be saved and resumed. |
+| 8 | **Map size** | Original DS maps up to 50×50. | Supports maps up to 200×200. |
+| 9 | **Replay branching** | Not present in the original game. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session, which can itself be saved and resumed. |

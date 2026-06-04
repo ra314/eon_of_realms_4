@@ -1,7 +1,7 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.70  
-**Status:** Draft — Updated with merging, TC placement rules, conversion range, SPIES dynamic visibility, divergences section
+**Version:** 0.71  
+**Status:** Draft — Updated: removed `required_tech` (unlock via UnlockUnit), removed Zone of Control, victory conditions summary aligned to manual, ruin/pickup trigger-on-stop, CAVALRY_BLOCKED tightened to cavalry only, divergences table synced with ARCHITECTURE §27
 
 ---
 
@@ -98,7 +98,7 @@ All terrain is defined by a data record. No terrain-specific logic is hardcoded;
 **Terrain special flags** (each is a distinct bit):
 - `NAVAL_ONLY` — only naval units may traverse.
 - `SIEGE_BLOCKED` — siege units cannot enter.
-- `CAVALRY_BLOCKED` — cavalry and siege units cannot enter (Swamp).
+- `CAVALRY_BLOCKED` — cavalry units cannot enter.
 - `PLAINS_CHARGE_BONUS` — cavalry gain +33% ATK attacking units here without `PLAINS_CHARGE`.
 - `DESERT_CHARGE_BONUS` — camels gain +33% ATK attacking units here without `DESERT_CHARGE`.
 
@@ -131,7 +131,7 @@ All terrain is defined by a data record. No terrain-specific logic is hardcoded;
 Sight uses the unit's `sight` stat and the tile's `sight_cost`. Sight is recomputed at the start of each player's turn after all actions from the previous turn are resolved. Both Blackmap and Fog of War are independently togglable per scenario (scenario setup option).
 
 ### 4.4 Map Pickups
-Goats and Coin Piles are map pickups. Any unit moving onto their tile captures them instantly, identical in mechanic to Ruins. Goats yield **+100 Food**; Coin Piles yield **+100 Gold**.
+Goats and Coin Piles are map pickups. A unit captures them when it **ends its movement on (stops on)** their tile, not when merely passing through in transit — identical in mechanic to Ruins. Goats yield **+100 Food**; Coin Piles yield **+100 Gold**.
 
 ---
 
@@ -326,7 +326,6 @@ Scorpions, Onagers, Trebuchet, Bombard Cannons, and Heavy Scorpions.
 | `is_horse`          | True for horse cavalry (relevant to SCARES_HORSES ability)       |
 | `abilities`         | Set of SpecialAbility flags                                      |
 | `promoted_unit_name`| Unit this becomes when the player advances an age (optional)     |
-| `required_tech`     | Technology that must be researched before this unit can be trained|
 
 *Note: Defense, HP, and sight are determined separately and are not part of the unit data proto.*
 
@@ -433,6 +432,8 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 
 *Hero attack stats are omitted here as they are covered in §8.2.*
 
+*Note: The "Req Tech" column is informational. Unit unlocking is not stored on the unit record; it is expressed solely via the unlocking technology's `UnlockUnit` effect (see §11.1). For example, ARENA carries an `UnlockUnit` effect for Champions, and CHEMISTRY carries `UnlockUnit` effects for both Hand Cannoneers and Bombard Cannons.*
+
 ### 7.6 Newly Trained Unit Status
 All units (including heroes retrained at a Church) enter the map at **50 HP** and are **inactive for the remainder of the turn they are trained**. They may not move, attack, or use any abilities until the start of the next turn. Being attacked during this inactive period does not activate the unit; it remains inactive until the next day. This is a property of the unit's newly trained state, not a condition of having 50 HP.
 
@@ -456,7 +457,7 @@ $$\text{new\_battles} = \left\lfloor \frac{\text{initiator.battles\_entered} \ti
 
 This differs from the original game (which has no merge mechanic); see §18 for a full list of divergences.
 
-### 7.8 Unit Passability & Zone of Control
+### 7.8 Unit Passability
 - A unit may not end its move on a tile occupied by another unit or building.
 - A unit may pass through tiles occupied by friendly or allied units/buildings.
 - A unit may **not** pass through tiles occupied by enemy units or enemy buildings.
@@ -755,7 +756,7 @@ When the **Random Events** parameter is enabled, an event may trigger at the sta
 | Plague            | All units lose 5 HP                         |
 
 ### 12.2 Ruin Effects
-When any unit moves onto a Ruin tile, one of five outcomes is selected with equal probability. The Ruin tile is marked as explored and consumed upon resolution.
+When a unit **ends its movement on (stops on)** a Ruin tile — not when merely passing through in transit — one of five outcomes is selected with equal probability. The Ruin tile is marked as explored and consumed upon resolution.
 
 | Outcome | Effect |
 |---------|--------|
@@ -816,6 +817,12 @@ Score calculations incorporate four categories to ensure balanced gameplay is re
 ### 13.5 Wonder Victory Condition
 Building and defending a Wonder is a viable victory condition. The turn counter for a Wonder victory only **resets** if the structure is completely destroyed. Damage to the Wonder without total destruction does not pause or reset the timer.
 
+### 13.6 Victory Conditions Summary
+Three victory conditions are selectable at scenario setup, matching the original game:
+- **Conquest:** Destroy every unit **and** every building of all opposing players (or teams). A player is eliminated only when they have no remaining units and no remaining buildings; holding zero Town Centers alone does not eliminate a player, since they may still rebuild. The last surviving player or team wins.
+- **Wonder:** Advance to the Imperial Age, build a Wonder, and keep it standing for the required number of days (default 15). See §13.5 for timer reset behaviour.
+- **Time Limit:** The scenario runs for a fixed number of days (20, 40, or 60). When the limit is reached, the player with the highest Empire Points score wins.
+
 ---
 
 ## 14. Multiplayer & Networking
@@ -848,7 +855,7 @@ The following rules govern the transport boat capacity and interactions:
 - Embarked units cannot move, initiate attacks, or use abilities.
 - If the transport boat is destroyed, all embarked units are destroyed instantly (no survival or ejection mechanics are present).
 - The transport boat is the only valid target for attacks; carried units cannot be singled out.
-- The transport boat exerts a standard Zone of Control and occupies its tile as a normal unit; its passengers contribute nothing to passability or Zone of Control.
+- The transport boat occupies its tile as a normal unit; its passengers contribute nothing to passability.
 
 ### 15.2 BUILDINGS_ONLY Counterattack Behavior
 Units with the `BUILDINGS_ONLY` ability (such as Battering Rams and Siege Rams) are only permitted to initiate attacks against target tiles containing buildings. When a `BUILDINGS_ONLY` unit is attacked by a non-building unit (such as infantry or cavalry), the standard counterattack eligibility check evaluates whether the defender could normally attack the attacker. Because the attacker is not a building, the counterattack is suppressed. No additional `NO_COUNTERATTACK` flag is required; the `BUILDINGS_ONLY` property inherently prevents counterattacks against all non-building targets.
@@ -971,10 +978,12 @@ This section documents intentional mechanical divergences from the original *Age
 
 | # | Area | Original Behaviour | This Implementation |
 |---|------|--------------------|---------------------|
-| 1 | **Merge `battles_entered` transfer** | N/A. | Surviving unit's `battles_entered` is the health-weighted average of both units. See §7.9. |
-| 2 | **SPIES visibility** | Reveals a static set of enemy TC complex tiles at the moment of research. New buildings constructed afterward are not revealed. | Visibility is recomputed dynamically each turn. TC complexes and Towers built after research are revealed from the following turn onward. See §15.3. |
-| 3 | **Monk conversion chance** | Original percentages differ from those listed here. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base; FERVOR +5%; PRINTING +5%. See §10.3. |
-| 4 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag (`NAVAL`). See §17. |
-| 5 | **Converted unit veterancy** | Converted unit may lose ribbons and battle history. | Conversion fully retains `battles_entered` and derived ribbons. See §10.3. |
-| 6 | **Replay branching** | Not present. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session. Branches can be saved and resumed. |
-d
+| 1 | **Unit merging** | Not present in the original game. | Two same-kind units owned by the same player, both below 100 HP and cardinally adjacent, may merge. The initiator is removed; the target gains HP (capped at 100). See §7.9. |
+| 2 | **Merge `battles_entered` transfer** | N/A (no merge mechanic). | Surviving unit's `battles_entered` is the health-weighted average of both units. See §7.9. |
+| 3 | **SPIES visibility** | Reveals a static set of enemy TC complex tiles at the moment of research. New buildings constructed afterward are not revealed. | Visibility is recomputed dynamically each turn. TC complexes and Towers built after research are revealed from the following turn onward. See §15.3. |
+| 4 | **Monk conversion range** | Point-blank (range 1, cardinal adjacency only). | Manhattan distance ≤ 2. See §10.3. |
+| 5 | **Monk conversion chance** | Original percentages differ from those listed here. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base; FERVOR +5%; PRINTING +5%. See §10.3. |
+| 6 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag (`NAVAL`). See §17. |
+| 7 | **Converted unit veterancy** | Converted unit may lose ribbons and battle history. | Conversion fully retains `battles_entered` and derived ribbons. See §10.3. |
+| 8 | **Map size** | Original DS maps up to 50×50. | Supports maps up to 200×200. |
+| 9 | **Replay branching** | Not present. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session. Branches can be saved and resumed. |

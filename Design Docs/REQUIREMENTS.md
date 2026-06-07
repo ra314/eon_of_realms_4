@@ -491,13 +491,13 @@ Hero powers are expressed through a general **power effect system**. Each power 
 ### 8.2 Hero Combat Stats & Growth
 Heroes scale automatically when the player advances to a new age:
 
-| Hero | Dark ATK/DEF | Feudal ATK/DEF | Castle ATK/DEF | Imperial ATK/DEF |
-|---|---|---|---|---|
-| Joan of Arc | 200 / 350 | 250 / 400 | 300 / 450 | 350 / 500 |
-| Minamoto Yoshitsune | 160 / 315 | 200 / 360 | 240 / 405 | 280 / 450 |
-| Genghis Khan | 140 / 245 | 175 / 280 | 245 / 350 | 245 / 350 |
-| Saladin | 180 / 280 | 225 / 320 | 270 / 360 | 315 / 400 |
-| Richard the Lionheart | 200 / 280 | 250 / 320 | 300 / 360 | 350 / 400 |
+| Hero                      | Dark ATK/DEF   | Feudal ATK/DEF | Castle ATK/DEF | Imperial ATK/DEF |
+|---------------------------|----------------|----------------|----------------|------------------|
+| Joan of Arc               | 200 / 350      | 250 / 400      | 300 / 450      | 350 / 500        |
+| Minamoto Yoshitsune       | 160 / 315      | 200 / 360      | 240 / 405      | 280 / 450        |
+| Genghis Khan              | 140 / 245      | 175 / 280      | 245 / 350      | 245 / 350        |
+| Saladin                   | 180 / 280      | 225 / 320      | 270 / 360      | 315 / 400        |
+| Richard the Lionheart     | 200 / 280      | 250 / 320      | 300 / 360      | 350 / 400        |
 
 *Note: Genghis Khan's stats do not increase between the Castle and Imperial Age.*  
 Heroes enter the map damaged (50 HP) and inactive on the turn they are trained, in accordance with the newly trained unit rule (§7.6).
@@ -608,26 +608,26 @@ When a unit of type A attacks a unit of type B, a modifier is applied to the att
 
 $$\text{effective\_atk} = \text{atk} \times (1 + \text{modifier})$$
 
-| Attacker Type | Target Type | Modifier |
-|---|---|---|
-| RANGED | BUILDING | −0.50 |
-| CAVALRY | INFANTRY | +0.33 |
-| CAVALRY | RANGED | +0.33 |
-| CAVALRY | BUILDING | −0.50 |
-| INFANTRY | SIEGE | +0.33 |
-| INFANTRY | BUILDING | +0.33 |
-| SIEGE | BUILDING | +0.50 |
+| Attacker Type   | Target Type   | Modifier  |
+|-----------------|---------------|-----------|
+| RANGED          | BUILDING      | −0.50     |
+| CAVALRY         | INFANTRY      | +0.33     |
+| CAVALRY         | RANGED        | +0.33     |
+| CAVALRY         | BUILDING      | −0.50     |
+| INFANTRY        | SIEGE         | +0.33     |
+| INFANTRY        | BUILDING      | +0.33     |
+| SIEGE           | BUILDING      | +0.50     |
 
 Naval units have no type-based bonus or penalty against any target.
 
 #### Tech and Ability Overrides
 Specific technologies replace (rather than stack with) the base matchup modifiers:
 
-| Tech / Ability | Affected Units | Matchup Changed | New Modifier |
-|---|---|---|---|
-| FLAMING_ARROWS | All ranged units | RANGED vs BUILDING | 0 (penalty removed) |
-| SAPPERS | All infantry | INFANTRY vs BUILDING | +0.50 (replaces +0.33) |
-| BOMBARDMENT | Battleships | BATTLESHIP vs BUILDING | +0.50 (replaces base) |
+| Tech / Ability    | Affected Units      | Matchup Changed         | New Modifier           |
+|-------------------|---------------------|-------------------------|------------------------|
+| FLAMING_ARROWS    | All ranged units    | RANGED vs BUILDING      | 0 (penalty removed)    |
+| SAPPERS           | All infantry        | INFANTRY vs BUILDING    | +0.50 (replaces +0.33) |
+| BOMBARDMENT       | Battleships         | BATTLESHIP vs BUILDING  | +0.50 (replaces base)  |
 
 The `BALLISTICS` technology gives ranged siege units a flat +25% ATK bonus. This is additive with the type-advantage modifier in the ATK calculation.
 
@@ -717,17 +717,17 @@ Technologies are structured as data records. Each technology expresses its effec
 | BODKIN_ARROW   | Blacksmith     | 150 / 450   | Age 3 Ranged +25% ATK                           |
 | LEATHER_ARMOR  | Blacksmith     | 150 / 450   | Age 3 Ranged +25% DEF                           |
 | IRON_CASTING   | Blacksmith     | 250 / 750   | Age 3 Infantry and Cavalry +25% ATK             |
-| CONSCRIPTION   | Barracks       | 150 / 450   | Infantry cost −15 food / −15 gold              |
-| HUSBANDRY      | Stable         | 150 / 450   | Cavalry cost −15 food / −15 gold               |
-| TOURNAMENTS    | Archery Range  | 150 / 450   | Ranged cost −15 food / −15 gold                |
-| MECH_GUILD     | Siege Workshop | 150 / 450   | Siege cost −15 food / −15 gold                 |
+| CONSCRIPTION   | Barracks       | 150 / 450   | Infantry cost −15 food / −15 gold               |
+| HUSBANDRY      | Stable         | 150 / 450   | Cavalry cost −15 food / −15 gold                |
+| TOURNAMENTS    | Archery Range  | 150 / 450   | Ranged cost −15 food / −15 gold                 |
+| MECH_GUILD     | Siege Workshop | 150 / 450   | Siege cost −15 food / −15 gold                  |
 | BANKING        | Market         | 200 / 600   | Gold income +5%; improves trade rate            |
-| MERCHANTS      | Market         | 150 / 450   | All mercenaries −25 gold                       |
-| REDEMPTION     | Church         | 150 / 450   | Monks/Elite Monks +5% heal amount                    |
-| FERVOR         | Church         | 150 / 450   | Monks/Elite Monks +5% conversion chance              |
+| MERCHANTS      | Market         | 150 / 450   | All mercenaries −25 gold                        |
+| REDEMPTION     | Church         | 150 / 450   | Monks/Elite Monks +5% heal amount               |
+| FERVOR         | Church         | 150 / 450   | Monks/Elite Monks +5% conversion chance         |
 | SANCITY        | Church         | 150 / 450   | Monks/Elite Monks +25% DEF                      |
 | MURDER_HOLES   | University     | 95 / 280    | Tower +25% DEF                                  |
-| MASONRY        | University     | 150 / 450   | All buildings +5% DEF                          |
+| MASONRY        | University     | 150 / 450   | All buildings +5% DEF                           |
 
 #### Imperial Age
 | Technology     | Building       | Cost (F/G)  | Effect                                               |
@@ -751,7 +751,7 @@ Technologies are structured as data records. Each technology expresses its effec
 | FAITH          | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
 | TREAD_CRANE    | University     | 250 / 750   | Building cost −10%                                   |
 | SIEGE_ENG      | University     | 250 / 750   | Unlocks Imperial Age siege units                     |
-| ARCHITECTURE   | University     | 250 / 750   | All buildings +5% DEF                               |
+| ARCHITECTURE   | University     | 250 / 750   | All buildings +5% DEF                                |
 | CHEMISTRY      | University     | 250 / 750   | Unlocks Hand Cannoneers and Bombard Cannons          |
 | BALLISTICS     | University     | 300 / 900   | Siege units with range > 1 gain +25% ATK             |
 

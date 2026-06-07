@@ -164,24 +164,26 @@ Goats and Coin Piles are map pickups. A unit captures them when it **ends its mo
 
 ### 5.2 Full Building List
 
-| Building        | Age     | Town? | Income (F/G) | DEF% | Key Functions                                          |
-|-----------------|---------|-------|--------------|------|--------------------------------------------------------|
-| TOWN_CENTER     | Dark    | No    | 25 / 25      | 20   | Age advancement, research, trains Villagers, trading   |
-| BARRACKS        | Dark    | Yes   | 0 / 0        | 20   | Trains infantry                                        |
-| STABLE          | Dark    | Yes   | 0 / 0        | 20   | Trains cavalry                                         |
-| PORT            | Dark    | No    | 0 / 0        | 20   | Trains naval units; naval tech. (Experimental, see §17)|
-| MILL            | Dark    | No    | 50 / 0       | 20   | Food income; enables Farms; placed on wheat            |
-| FARM            | Dark    | No    | 50 / 0       | 10   | Food income; must be adjacent to Mill                  |
-| MINE            | Dark    | No    | 0 / 150      | 20   | Gold income; placed on gold deposit                    |
-| TOWER           | Feudal  | No    | 0 / 0        | 40   | Defensive structure near towns                         |
-| ARCHERY_RANGE   | Feudal  | Yes   | 0 / 0        | 20   | Trains ranged units                                    |
-| BLACKSMITH      | Feudal  | Yes   | 0 / 0        | 20   | Unlocks ground unit research                           |
-| MARKET          | Feudal  | Yes   | 0 / 0        | 20   | Resource trading; trains mercenaries                   |
-| CHURCH          | Castle  | Yes   | 0 / 0        | 20   | Trains Monks; relic income; hero respawn               |
-| SIEGE_WORKSHOP  | Castle  | Yes   | 0 / 0        | 20   | Trains siege units                                     |
-| CASTLE          | Castle  | No    | 0 / 0        | 40   | Trains Special + civ units; 2×2 footprint              |
-| UNIVERSITY      | Imperial| Yes   | 0 / 0        | 20   | Late-game upgrades                                     |
-| WONDER          | Imperial| No    | 100 / 100    | 20   | Victory condition building; 2×2 footprint              |
+Here's the updated table with defense stat, cost, and sight columns added:
+
+| Building        | Age      | Town? | Income (F/G) | DEF% | Key Functions                                           | Defense | Cost (F/G)    | Sight |
+|-----------------|----------|-------|--------------|------|---------------------------------------------------------|---------|---------------|-------|
+| TOWN_CENTER     | Dark     | No    | 25 / 25      | 20   | Age advancement, research, trains Villagers, trading    | 500     | 600 / 400     | 7     |
+| BARRACKS        | Dark     | Yes   | 0 / 0        | 20   | Trains infantry                                         | 300     | 360 / 240     | 7     |
+| STABLE          | Dark     | Yes   | 0 / 0        | 20   | Trains cavalry                                          | 300     | 360 / 240     | 7     |
+| PORT            | Dark     | No    | 0 / 0        | 20   | Trains naval units; naval tech. (Experimental, see §17) | 150     | 250 / 150     | 7     |
+| MILL            | Dark     | No    | 50 / 0       | 20   | Food income; enables Farms; placed on wheat             | 250     | 120 / 80      | 7     |
+| FARM            | Dark     | No    | 50 / 0       | 10   | Food income; must be adjacent to Mill                   | 100     | 90 / 60       | 7     |
+| MINE            | Dark     | No    | 0 / 150      | 20   | Gold income; placed on gold deposit                     | 300     | 360 / 240     | 7     |
+| TOWER           | Feudal   | No    | 0 / 0        | 40   | Defensive structure near towns                          | 300     | 225 / 150     | 7     |
+| ARCHERY_RANGE   | Feudal   | Yes   | 0 / 0        | 20   | Trains ranged units                                     | 300     | 360 / 240     | 7     |
+| BLACKSMITH      | Feudal   | Yes   | 0 / 0        | 20   | Unlocks ground unit research                            | 300     | 360 / 240     | 7     |
+| MARKET          | Feudal   | Yes   | 0 / 0        | 20   | Resource trading; trains mercenaries                    | 300     | 360 / 240     | 7     |
+| CHURCH          | Castle   | Yes   | 0 / 0        | 20   | Trains Monks; relic income; hero respawn                | 300     | 450 / 300     | 7     |
+| SIEGE_WORKSHOP  | Castle   | Yes   | 0 / 0        | 20   | Trains siege units                                      | 300     | 450 / 300     | 7     |
+| CASTLE          | Castle   | No    | 0 / 0        | 40   | Trains Special + civ units; 2×2 footprint               | 750     | 900 / 600     | 7     |
+| UNIVERSITY      | Imperial | Yes   | 0 / 0        | 20   | Late-game upgrades                                      | 300     | 450 / 300     | 7     |
+| WONDER          | Imperial | No    | 100 / 100    | 20   | Victory condition building; 2×2 footprint               | 1500    | 3000 / 2000   | 7     |
 
 ### 5.3 Special Unit Roster
 Special units are trained at the Castle:
@@ -385,70 +387,62 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 
 ### 7.5 Unit Data Table
 
-| Unit                     | Speed | Range | ATK  | is_horse | Abilities                              | Promotes To              | Req Tech    |
-|--------------------------|-------|-------|------|----------|----------------------------------------|--------------------------|-------------|
-| JOAN_OF_ARC              | 7     | 1     | —    | No       | HERO_POWERS                            | —                        | —           |
-| MINAMOTO_YOSHITSUNE      | 7     | 1     | —    | No       | HERO_POWERS, ANTI_CAVALRY              | —                        | —           |
-| GENGHIS_KHAN             | 10    | 2     | —    | No       | HERO_POWERS, FIRST_STRIKE              | —                        | —           |
-| SALADIN                  | 10    | 1     | —    | No       | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES | —                     | —           |
-| RICHARD_THE_LIONHEART    | 10    | 1     | —    | Yes      | HERO_POWERS, PLAINS_CHARGE             | —                        | —           |
-| VILLAGER                 | 7     | 1     | 50   | No       | BUILD                                  | —                        | —           |
-| MILITIA                  | 7     | 1     | 100  | No       | —                                      | MEN_AT_ARMS              | —           |
-| SCOUT_CAVALRY            | 12    | 1     | 100  | Yes      | SCOUT                                  | —                        | —           |
-| ARCHERS                  | 7     | 3     | 150  | No       | —                                      | ELITE_ARCHERS            | —           |
-| SKIRMISHERS              | 7     | 2     | 110  | No       | SKIRMISH                               | ELITE_SKIRMISHERS        | —           |
-| LIGHT_CAVALRY            | 10    | 1     | 150  | Yes      | PLAINS_CHARGE                          | KNIGHTS                  | —           |
-| MEN_AT_ARMS              | 7     | 1     | 150  | No       | —                                      | LONGSWORDSMEN            | —           |
-| SPEARMEN                 | 7     | 1     | 100  | No       | ANTI_CAVALRY                           | PIKEMEN                  | —           |
-| CROSSBOWMEN              | 7     | 3     | 200  | No       | NO_MOVE_AND_ATTACK                     | ARBALESTERS              | —           |
-| ELITE_SKIRMISHERS        | 7     | 2     | 150  | No       | SKIRMISH                               | EXPERT_SKIRMISHERS       | —           |
-| HORSE_ARCHERS            | 10    | 2     | 150  | No       | —                                      | HEAVY_HORSE_ARCHERS      | —           |
-| LONGSWORDSMEN            | 7     | 1     | 200  | No       | —                                      | DOUBLE_HANDED_SWORDSMEN  | —           |
-| PIKEMEN                  | 7     | 1     | 150  | No       | ANTI_CAVALRY                           | ELITE_PIKEMEN            | —           |
-| KNIGHTS                  | 10    | 1     | 200  | Yes      | PLAINS_CHARGE                          | CAVALIERS                | —           |
-| CAMELS                   | 10    | 1     | 200  | No       | DESERT_CHARGE, SCARES_HORSES           | HEAVY_CAMELS             | —           |
-| SCORPIONS                | 7     | 3     | 350  | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY | —             | —           |
-| BATTERING_RAMS           | 7     | 1     | 400  | No       | NO_COUNTERATTACK, BUILDINGS_ONLY       | —                        | —           |
-| ONAGERS                  | 7     | 3     | 275  | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK   | —                        | —           |
-| MONKS                    | 9     | 1     | 50   | No       | CONVERT, HEAL, RELIC_CAPTURE           | ELITE_MONKS              | —           |
-| VIKING_BERSERKERS        | 7     | 1     | 200  | No       | FRENZY                                 | ELITE_VIKING_BERSERKERS  | —           |
-| CHINESE_CHU_KO_NU        | 7     | 3     | 150  | No       | RAPID_FIRE, NO_MOVE_AND_ATTACK         | ELITE_CHINESE_CHU_KO_NU  | —           |
-| TURKISH_JANISSARIES      | 7     | 3     | 250  | No       | NO_MOVE_AND_ATTACK                     | ELITE_TURKISH_JANISSARIES| —           |
-| PERSIAN_WAR_ELEPHANTS    | 7     | 1     | 200  | No       | CAUSES_FEAR                            | ELITE_PERSIAN_WAR_ELEPHANTS | —        |
-| CELTIC_WOAD_RAIDERS      | 7     | 1     | 200  | No       | CAUSES_FEAR                            | ELITE_CELTIC_WOAD_RAIDERS| —           |
-| KNIGHTS_TEMPLAR          | 10    | 1     | 200  | Yes      | ZEAL, PLAINS_CHARGE                    | ELITE_KNIGHTS_TEMPLAR    | —           |
-| SAMURAI                  | 9     | 1     | 250  | No       | SEASONED_VETERAN                       | ELITE_SAMURAI            | —           |
-| THROWING_AXEMEN          | 7     | 1     | 225  | No       | SKIRMISH, WOODSMAN                     | ELITE_THROWING_AXEMEN    | —           |
-| LONGBOWMEN               | 7     | 3     | 225  | No       | VOLLEY                                 | ELITE_LONGBOWMEN         | —           |
-| MANGUDAI                 | 10    | 2     | 150  | No       | FIRST_STRIKE                           | ELITE_MANGUDAI           | —           |
-| MAMELUKES                | 10    | 1     | 250  | No       | DESERT_CHARGE, SCARES_HORSES           | ELITE_MAMELUKES          | —           |
-| DOUBLE_HANDED_SWORDSMEN  | 7     | 1     | 250  | No       | —                                      | —                        | —           |
-| ELITE_PIKEMEN            | 7     | 1     | 200  | No       | ANTI_CAVALRY                           | —                        | —           |
-| CHAMPIONS                | 7     | 1     | 300  | No       | —                                      | —                        | ARENA       |
-| ELITE_ARCHERS            | 7     | 3     | 200  | No       | —                                      | —                        | —           |
-| ARBALESTERS              | 7     | 3     | 250  | No       | NO_MOVE_AND_ATTACK                     | —                        | —           |
-| EXPERT_SKIRMISHERS       | 7     | 2     | 190  | No       | SKIRMISH                               | —                        | —           |
-| HEAVY_HORSE_ARCHERS      | 10    | 2     | 200  | No       | —                                      | —                        | —           |
-| HAND_CANNONEERS          | 7     | 3     | 300  | No       | NO_MOVE_AND_ATTACK                     | —                        | CHEMISTRY   |
-| CAVALIERS                | 10    | 1     | 250  | Yes      | PLAINS_CHARGE                          | —                        | —           |
-| HEAVY_CAMELS             | 10    | 1     | 250  | No       | DESERT_CHARGE, SCARES_HORSES           | —                        | —           |
-| PALADINS                 | 10    | 1     | 300  | Yes      | PLAINS_CHARGE                          | —                        | SQUIRES     |
-| BOMBARD_CANNONS          | 7     | 3     | 325  | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK   | —                        | CHEMISTRY   |
-| HEAVY_SCORPIONS          | 7     | 3     | 400  | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY | —          | SIEGE_ENG   |
-| SIEGE_RAMS               | 7     | 1     | 500  | No       | NO_COUNTERATTACK, BUILDINGS_ONLY       | —                        | SIEGE_ENG   |
-| TREBUCHET                | 7     | 3     | 375  | No       | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK | —         | SIEGE_ENG   |
-| ELITE_MONKS              | 9     | 1     | 50   | No       | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE | —           | —           |
-| ELITE_VIKING_BERSERKERS  | 7     | 1     | 250  | No       | FRENZY                                 | —                        | —           |
-| ELITE_CHINESE_CHU_KO_NU  | 7     | 3     | 200  | No       | RAPID_FIRE, NO_MOVE_AND_ATTACK         | —                        | —           |
-| ELITE_TURKISH_JANISSARIES| 7     | 3     | 300  | No       | NO_MOVE_AND_ATTACK                     | —                        | —           |
-| ELITE_PERSIAN_WAR_ELEPHANTS | 7  | 1     | 250  | No       | CAUSES_FEAR                            | —                        | —           |
-| ELITE_CELTIC_WOAD_RAIDERS| 7     | 1     | 250  | No       | CAUSES_FEAR                            | —                        | —           |
-| ELITE_KNIGHTS_TEMPLAR    | 10    | 1     | 250  | Yes      | ZEAL, PLAINS_CHARGE                    | —                        | —           |
-| ELITE_SAMURAI            | 9     | 1     | 300  | No       | SEASONED_VETERAN                       | —                        | —           |
-| ELITE_THROWING_AXEMEN    | 7     | 1     | 275  | No       | SKIRMISH, WOODSMAN                     | —                        | —           |
-| ELITE_LONGBOWMEN         | 7     | 3     | 275  | No       | VOLLEY                                 | —                        | —           |
-| ELITE_MANGUDAI           | 10    | 2     | 200  | No       | FIRST_STRIKE                           | —                        | —           |
-| ELITE_MAMELUKES          | 10    | 1     | 300  | No       | DESERT_CHARGE, SCARES_HORSES           | —                        | —           |
+Here's the updated unit table with cost and defense data merged in:
+
+| Unit                          | Speed | Range | ATK | DEF | Cost (Food/Gold) | is_horse | Abilities                                          | Promotes To                      | Req Tech      |
+|-------------------------------|-------|-------|-----|-----|------------------|----------|-----------------------------------------------------|----------------------------------|---------------|
+| JOAN_OF_ARC                   |   7   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS                                        | —                               | —             |
+| MINAMOTO_YOSHITSUNE           |   7   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, ANTI_CAVALRY                          | —                               | —             |
+| GENGHIS_KHAN                  |  10   |   2   |  —  |  0  |   750/750        |    No    | HERO_POWERS, FIRST_STRIKE                          | —                               | —             |
+| SALADIN                       |  10   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES         | —                               | —             |
+| RICHARD_THE_LIONHEART         |  10   |   1   |  —  |  0  |   750/750        |   Yes    | HERO_POWERS, PLAINS_CHARGE                        | —                               | —             |
+| VILLAGER                      |   7   |   1   | 50  | 50  |   100/100        |    No    | BUILD                                              | —                               | —             |
+| MILITIA                       |   7   |   1   | 100 | 100 |    75/25         |    No    | —                                                  | MEN_AT_ARMS                     | —             |
+| SCOUT_CAVALRY                 |  12   |   1   | 100 | 100 |   120/30         |   Yes    | SCOUT                                              | —                               | —             |
+| ARCHERS                       |   7   |   3   | 150 | 100 |   105/45         |    No    | —                                                  | ELITE_ARCHERS                   | —             |
+| SKIRMISHERS                   |   7   |   2   | 110 | 110 |    95/40         |    No    | SKIRMISH                                           | ELITE_SKIRMISHERS               | —             |
+| LIGHT_CAVALRY                 |  10   |   1   | 150 | 150 |   140/35         |   Yes    | PLAINS_CHARGE                                      | KNIGHTS                         | —             |
+| MEN_AT_ARMS                   |   7   |   1   | 150 | 150 |    95/30         |    No    | —                                                  | LONGSWORDSMEN                   | —             |
+| SPEARMEN                      |   7   |   1   | 100 | 150 |   115/40         |    No    | ANTI_CAVALRY                                       | PIKEMEN                         | —             |
+| CROSSBOWMEN                   |   7   |   3   | 200 | 175 |   125/50         |    No    | NO_MOVE_AND_ATTACK                                 | ARBALESTERS                     | —             |
+| ELITE_SKIRMISHERS             |   7   |   2   | 150 | 150 |   125/50         |    No    | SKIRMISH                                           | EXPERT_SKIRMISHERS              | —             |
+| HORSE_ARCHERS                 |  10   |   2   | 150 | 150 |   125/50         |    No    | —                                                  | HEAVY_HORSE_ARCHERS             | —             |
+| LONGSWORDSMEN                 |   7   |   1   | 200 | 200 |   130/45         |    No    | —                                                  | DOUBLE_HANDED_SWORDSMEN         | —             |
+| PIKEMEN                       |   7   |   1   | 150 | 200 |   160/55         |    No    | ANTI_CAVALRY                                       | ELITE_PIKEMEN                   | —             |
+| KNIGHTS                       |  10   |   1   | 200 | 200 |   190/45         |   Yes    | PLAINS_CHARGE                                      | CAVALIERS                       | —             |
+| CAMELS                        |  10   |   1   | 200 | 200 |   200/50         |    No    | DESERT_CHARGE, SCARES_HORSES                       | HEAVY_CAMELS                    | —             |
+| SCORPIONS                     |   7   |   3   | 350 | 250 |    65/190        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                               | —             |
+| BATTERING_RAMS                |   7   |   1   | 400 | 325 |    50/155        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | —             |
+| ONAGERS                       |   7   |   3   | 275 | 275 |    60/180        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                               | —             |
+| MONKS                         |   9   |   1   | 50  | 150 |    50/155        |    No    | CONVERT, HEAL, RELIC_CAPTURE                       | ELITE_MONKS                     | —             |
+| VIKING_BERSERKERS             |   7   |   1   | 200 | 200 |   170/105        |    No    | FRENZY                                             | ELITE_VIKING_BERSERKERS         | —             |
+| CHINESE_CHU_KO_NU             |   7   |   3   | 150 | 150 |   125/105        |    No    | RAPID_FIRE, NO_MOVE_AND_ATTACK                     | ELITE_CHINESE_CHU_KO_NU         | —             |
+| TURKISH_JANISSARIES           |   7   |   3   | 250 | 175 |   145/110        |    No    | NO_MOVE_AND_ATTACK                                 | ELITE_TURKISH_JANISSARIES       | —             |
+| PERSIAN_WAR_ELEPHANTS         |   7   |   1   | 200 | 250 |   210/105        |    No    | CAUSES_FEAR                                        | ELITE_PERSIAN_WAR_ELEPHANTS     | —             |
+| CELTIC_WOAD_RAIDERS           |   7   |   1   | 200 | 200 |   200/115        |    No    | CAUSES_FEAR                                        | ELITE_CELTIC_WOAD_RAIDERS       | —             |
+| KNIGHTS_TEMPLAR               |  10   |   1   | 200 | 200 |   215/105        |   Yes    | ZEAL, PLAINS_CHARGE                                | ELITE_KNIGHTS_TEMPLAR           | —             |
+| SAMURAI                       |   9   |   1   | 250 | 250 |   215/70         |    No    | SEASONED_VETERAN                                   | ELITE_SAMURAI                   | —             |
+| THROWING_AXEMEN               |   7   |   1   | 225 | 250 |   210/70         |    No    | SKIRMISH, WOODSMAN                                 | ELITE_THROWING_AXEMEN           | —             |
+| LONGBOWMEN                    |   7   |   3   | 225 | 150 |   185/80         |    No    | VOLLEY                                             | ELITE_LONGBOWMEN                | —             |
+| MANGUDAI                      |  10   |   2   | 150 | 150 |   190/80         |    No    | FIRST_STRIKE                                       | ELITE_MANGUDAI                  | —             |
+| MAMELUKES                     |  10   |   1   | 250 | 200 |   225/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | ELITE_MAMELUKES                 | —             |
+| DOUBLE_HANDED_SWORDSMEN       |   7   |   1   | 250 | 250 |   175/50         |    No    | —                                                  | —                               | —             |
+| ELITE_PIKEMEN                 |   7   |   1   | 200 | 250 |   215/60         |    No    | ANTI_CAVALRY                                       | —                               | —             |
+| CHAMPIONS                     |   7   |   1   | 300 | 300 |   235/70         |    No    | —                                                  | —                               | ARENA         |
+| ELITE_ARCHERS                 |   7   |   3   | 200 | 200 |   190/75         |    No    | —                                                  | —                               | —             |
+| ARBALESTERS                   |   7   |   3   | 250 | 225 |   165/60         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | —             |
+| EXPERT_SKIRMISHERS            |   7   |   2   | 190 | 190 |   145/55         |    No    | SKIRMISH                                           | —                               | —             |
+| HEAVY_HORSE_ARCHERS           |  10   |   2   | 200 | 200 |   165/60         |    No    | —                                                  | —                               | —             |
+| HAND_CANNONEERS               |   7   |   3   | 300 | 225 |   190/75         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | CHEMISTRY    |
+| CAVALIERS                     |  10   |   1   | 250 | 250 |   245/50         |   Yes    | PLAINS_CHARGE                                      | —                               | —             |
+| HEAVY_CAMELS                  |  10   |   1   | 250 | 250 |   260/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | —                               | —             |
+| PALADINS                      |  10   |   1   | 300 | 300 |   315/65         |   Yes    | PLAINS_CHARGE                                      | —                               | SQUIRES      |
+| BOMBARD_CANNONS               |   7   |   3   | 325 | 325 |    70/235        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                               | CHEMISTRY    |
+| HEAVY_SCORPIONS               |   7   |   3   | 400 | 300 |    80/250        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                               | SIEGE_ENG     |
+| SIEGE_RAMS                    |   7   |   1   | 500 | 375 |    70/230        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | SIEGE_ENG     |
+| TREBUCHET                     |   7   |   3   | 375 | 350 |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK | —                               | SIEGE_ENG     |
+| ELITE_MONKS                   |   9   |   1   | 50  | 200 |    60/205        |    No    | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE    | —                               | —             |
+| ELITE_VIKING_BERSERKERS       |   7   |   1   | 250 | 250 |   220/90         |    No    | FRENZY                                             | —                               | —             |
 
 *Hero attack stats are omitted here as they are covered in §8.2.*
 

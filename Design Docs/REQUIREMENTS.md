@@ -48,6 +48,24 @@ Each civilization has:
 
 All per-civilization data (discounts, bonuses, hero identity, special unit) is declared in data records. Adding a new civilization requires only a new data record; no engine code changes are required.
 
+#### Civilization Cost Deltas
+Discounts and upcharges are symmetric flat deltas applied to both food and gold costs. The delta magnitude is determined by the category of the item being purchased:
+
+| Category        | Delta (Food / Gold) |
+|-----------------|---------------------|
+| Units           | ±10 / ±10           |
+| Siege Units     | ±20 / ±20           |
+| Mills & Mines   | ±30 / ±30           |
+| Town Buildings  | ±50 / ±50           |
+| Castles         | ±100 / ±100         |
+
+A listed item is discounted (subtract the delta) if it appears in the civilization's **Discounted Units and Buildings** list, and upcharged (add the delta) if it appears in the **High-priced Units and Buildings** list. Items not in either list use the base cost.
+
+#### Resource Bonuses
+The **Farming** bonus (Franks, Japanese) increases Mill and Farm food income from **50 to 55** per turn.  
+The **Mining** bonus (Britons, Saracens) increases Mine gold income from **150 to 160** per turn.  
+The **Technology Research Discount** bonus (Mongols) applies a flat **−15 food / −15 gold** reduction to every technology research cost.
+
 ---
 
 ## 3. Ages & Progression
@@ -273,7 +291,9 @@ Where `TRADE_RATE_BASE = 250` and `TRADE_REDUCTION_PER_LEVEL = 25`.
 ### 6.4 Cost Modifiers
 Costs are computed as:
 
-$$\text{final\_cost} = \text{base\_cost} \times \text{civilization\_multiplier} - \text{tech\_flat\_reduction} - \text{hero\_power\_flat\_reduction}$$
+$$\text{final\_cost} = \text{base\_cost} + \text{civilization\_flat\_delta} - \text{tech\_flat\_reduction} - \text{hero\_power\_flat\_reduction}$$
+
+`civilization_flat_delta` is a signed flat adjustment (negative for discounts, positive for upcharges) determined by looking up the item in the civilization's discount/upcharge lists and applying the category-specific delta defined in §2.2. Items not listed in either list have a delta of 0.
 
 All modifier sources use the same cost-reduction system; no special-casing per source is allowed.
 

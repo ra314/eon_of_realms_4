@@ -579,8 +579,10 @@ The matchup table from §9.5 is declared as a data record (loaded from the same 
 ### 7.4 Cost Calculation
 
 ```
-final_cost = max(0, floor(base_cost × civ_multiplier) − tech_flat_reductions − hero_power_flat_reductions)
+final_cost = max(0, base_cost + civilization_flat_delta − tech_flat_reductions − hero_power_flat_reductions)
 ```
+
+`civilization_flat_delta` is a signed flat adjustment (negative for discounts, positive for upcharges) determined by looking up the item in the civilization's discount/upcharge lists and applying the category-specific delta defined in §2.2 of REQUIREMENTS.md. Items not listed in either list have a delta of 0.
 
 Subtraction is saturating: the per-resource result is clamped to a minimum of 0 so the `u32` fields of `ResourceCost` can never underflow.
 
@@ -1234,12 +1236,13 @@ pub struct HeroAgeStat {
     pub def: u32,
 }
 
-/// A multiplicative cost modifier applied to a specific training or construction target.
-/// pct < 0 = discount (e.g. −20 = costs 80%); pct > 0 = premium.
+/// A flat cost delta applied to a specific training or construction target.
+/// delta < 0 = discount (subtract from base cost); delta > 0 = upcharge (add to base cost).
+/// The delta magnitude is determined by item category (see REQUIREMENTS.md §2.2).
 pub struct CostModifierEntry {
-    pub target:   CostModifierTarget,
-    pub food_pct: i32,
-    pub gold_pct: i32,
+    pub target:      CostModifierTarget,
+    pub food_delta:  i32,
+    pub gold_delta:  i32,
 }
 
 pub enum CostModifierTarget {
@@ -1251,13 +1254,13 @@ pub enum CostModifierTarget {
 
 /// Persistent economy bonus applied to a player's income or research costs.
 pub enum ResourceBonus {
-    MineIncomePct    { pct: u32 },         // Britons, Saracens
-    FarmIncomePct    { pct: u32 },         // Franks, Japanese
-    ResearchCostPct  { pct: i32 },         // Mongols (negative = discount)
+    MineIncomeFlat   { amount: u32 },   // Britons, Saracens: Mine gold income 150 → 160/turn
+    FarmIncomeFlat   { amount: u32 },   // Franks, Japanese: Mill/Farm food income 50 → 55/turn
+    ResearchCostFlat { delta: i32 },    // Mongols: −15 food / −15 gold on every tech research
 }
 ```
 
-The exact bonus magnitudes per civilization are declared in the `CivRecord` data files, not here.
+The category-specific delta magnitudes (e.g. Units ±10/±10, Castles ±100/±100) are declared in REQUIREMENTS.md §2.2 and drive the values stored in `food_delta` / `gold_delta` on each `CostModifierEntry`.
 
 ### 19.3 VisibilityMap
 
@@ -1763,10 +1766,10 @@ Below are representative examples of the RON schema for each record type. These 
     ],
     cost_modifiers: [
         // example entries; full table TBD in data file
-        (target: Unit(THROWING_AXEMEN),      food_pct: -20, gold_pct: -20),
-        (target: Unit(ELITE_THROWING_AXEMEN), food_pct: -20, gold_pct: -20),
+        (target: Unit(THROWING_AXEMEN),      food_delta: -10, gold_delta: -10),
+        (target: Unit(ELITE_THROWING_AXEMEN), food_delta: -10, gold_delta: -10),
     ],
-    resource_bonus: FarmIncomePct(pct: 15),   // magnitude TBD
+    resource_bonus: FarmIncomeFlat(amount: 55),   // 50 → 55 food/turn
 )
 ```
 

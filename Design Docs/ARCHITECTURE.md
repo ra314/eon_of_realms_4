@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.2  
-**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed  
-**Companion documents:** `REQUIREMENTS.md` v0.71, `BACKGROUND.md`
+**Version:** 1.3  
+**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding)  
+**Companion documents:** `REQUIREMENTS.md` v0.72, `BACKGROUND.md`
 
 ---
 
@@ -34,7 +34,6 @@
 24. [Map Loading](#24-map-loading)
 25. [Data File Format](#25-data-file-format)
 26. [Testing Strategy](#26-testing-strategy)
-27. [Divergences from the Original Game](#27-divergences-from-the-original-game)
 
 ---
 
@@ -107,8 +106,8 @@ aok-engine/src/
 │   ├── hero.rs           # precompute_hero_context(), evaluate_power_condition()
 │   ├── conversion.rs     # resolve_conversion(), conversion_chance()
 │   ├── merge.rs          # merge_eligible(), merge_result()
-│   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age()
-│   ├── building.rs       # placement_valid(), capture_connected_buildings()
+│   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age(); see §8.11
+│   ├── building.rs       # placement_valid(), capture_connected_buildings(), castle_training_offer(), refresh_market_offer(), market_training_pool()
 │   ├── scoring.rs        # calculate_empire_points()
 │   └── ai/
 │       ├── mod.rs
@@ -184,8 +183,14 @@ bitflags! {
         const NAVAL_ONLY          = 0b00000001;
         const SIEGE_BLOCKED       = 0b00000010;
         const CAVALRY_BLOCKED     = 0b00000100;
+        /// Attacker and defender ATK bonuses for PLAINS_CHARGE ability are applied only when
+        /// the *target* tile has this flag. Checked in collect_modifiers under AbilityMatchup.
         const PLAINS_CHARGE_BONUS = 0b00001000;
+        /// Same gate for DESERT_CHARGE ability (Camels, Saladin, Mamelukes, Heavy Camels).
         const DESERT_CHARGE_BONUS = 0b00010000;
+        /// Gate for WOODSMAN ability (+33% ATK and DEF when fighting in Forest terrain).
+        /// Applied to the tile occupied by the unit when computing both ATK and DEF modifiers.
+        const WOODSMAN_BONUS      = 0b00100000;
     }
 }
 ```
@@ -198,6 +203,8 @@ pub struct UnitRecord {
     pub attack_range:       u8,
     pub attack_stat:        u32,   // 0 for heroes (stat is age-dependent; see CivRecord)
     pub defense_stat:       u32,
+    pub cost_food:          u32,   // base food training cost (heroes: always 750)
+    pub cost_gold:          u32,   // base gold training cost (heroes: always 750)
     pub sight:              u8,
     pub is_horse:           bool,
     pub abilities:          AbilityFlags,
@@ -217,6 +224,35 @@ pub const MAX_HP: u32 = 100;
 
 Unit unlocking is **not** stored on the unit. It is expressed solely via the unlocking technology's `TechEffect::UnlockUnit` effect (see §4.2 `TechEffect`); there is no `required_tech` field.
 ```
+
+**BuildingRecord** captures the per-building static data matching the table in §5.2:
+
+```rust
+pub struct BuildingRecord {
+    pub kind:             BuildingKind,
+    pub min_age:          Age,
+    pub is_town_building: bool,
+    pub food_income:      u32,
+    pub gold_income:      u32,
+    pub defense_boost:    u8,         // percentage points added to occupying unit DEF
+    pub defense_stat:     u32,        // building HP pool base (shared max HP = 100 applies)
+    pub cost_food:        u32,
+    pub cost_gold:        u32,
+    pub sight:            u8,         // vision radius; all buildings currently 7
+    pub footprint:        u8,         // 1 = 1×1, 2 = 2×2 (Castle, Wonder)
+    pub building_category: BuildingCategory,  // for buildings_allowed terrain checks
+    pub unit_roster:      BuildingRoster,     // which units this building produces (see below)
+}
+
+/// Defines the units a building can produce, keyed by the age at which they first become
+/// available. Only newly-unlocked units are listed per age; they remain available in all
+/// subsequent ages.
+pub struct BuildingRoster {
+    pub by_age: HashMap<Age, Vec<UnitKind>>,
+}
+```
+
+The Castle's  is **not** read from ; it is assembled dynamically at query time by  (§8.9). The Market's offer is likewise not a static roster; it is constructed by  (§8.10). For all other buildings the roster is read directly from .
 
 **TechRecord** expresses its effect through a typed enum so the engine never needs to branch on tech names:
 
@@ -794,7 +830,9 @@ pub fn auto_upgrade_list(
 ) -> Vec<(UnitId, UnitKind)>   // (unit to upgrade, new kind)
 ```
 
-Age advancement applies `auto_upgrade_list` by replacing each existing unit's `kind` with its promoted variant, updating ATK/DEF/stats from the new `UnitRecord`, and retaining HP, ribbon, and position. Hero stats are updated to the new age's values from `CivRecord.hero_age_stats`.
+`age_advance_eligible` checks that the player has researched at least the required number of technologies **from their current age** (not cumulatively across all ages) and has sufficient food and gold. The threshold per age transition is defined in `AgeAdvanceRecord` (3 techs from Dark Age to advance to Feudal, 7 from Feudal to Castle, 5 from Castle to Imperial). Only technologies whose `TechRecord.min_age` matches the player's current age are counted toward the threshold.
+
+Age advancement applies `auto_upgrade_list` by replacing each existing unit's `kind` with its promoted variant, updating ATK/DEF/stats from the new `UnitRecord`, and retaining HP, ribbon, and position. Hero stats are updated to the new age's values from `CivRecord.hero_age_stats`. All Market offers owned by the player are refreshed immediately after the age state is updated (see §8.10).
 
 ### 8.8 Unit Merge System (`systems/merge.rs`)
 
@@ -838,6 +876,110 @@ This differs from the original game, where the target retains its own `battles_e
 
 ---
 
+### 8.9 Castle Training Offer (`systems/building.rs`)
+
+The Castle does not have a static unit roster. Each time the player queries what the Castle can train, `castle_training_offer` assembles it dynamically:
+
+```rust
+pub fn castle_training_offer(
+    state:   &GameState,
+    data:    &GameData,
+    owner:   PlayerId,
+) -> Vec<UnitKind>
+```
+
+The offer always contains exactly:
+1. The age-appropriate sword infantry unit (`LONGSWORDSMEN` at Castle Age, `DOUBLE_HANDED_SWORDSMEN` at Imperial Age).
+2. `TREBUCHET` (always included from Castle Age onwards).
+3. If `MatchConfig.civ_specials` is `true`: the civilization's special unit for the current age (looked up from `CivRecord`). If `civ_specials` is `false`: all five civilizations' special units for the current age.
+
+This function is called by `validate_command` (for `TrainUnit` from a Castle), by the query path (`query_train_options`), and by the `TrainUnit` apply path to confirm the unit is in the current offer before training. It is pure and requires no stored state on the `BuildingInstance`.
+
+### 8.10 Market Training Offer (`systems/building.rs`)
+
+The Market presents a **randomly refreshed offer** of 3 units. Unlike the Castle, the offer is stateful — it persists across commands and must be stored.
+
+#### Offer storage
+
+The active offer is stored on `BuildingInstance`:
+
+```rust
+pub struct BuildingInstance {
+    // ... (existing fields) ...
+    pub market_offer: Option<MarketOffer>,  // Some only for MARKET buildings
+}
+
+pub struct MarketOffer {
+    pub units: [UnitKind; 3],   // the three offered units for this turn
+}
+```
+
+`MarketOffer` is part of serialized `GameState` and is therefore deterministic across saves and network peers.
+
+#### Pool construction
+
+```rust
+pub fn market_training_pool(
+    state:  &GameState,
+    data:   &GameData,
+    owner:  PlayerId,
+) -> Vec<UnitKind>
+```
+
+The pool collects all units that any building — excluding Town Center, Castle, Market, Church, and Port — would produce at the player's current age (using `BuildingRecord.unit_roster`). Mercenary units (those with `UnitRecord.is_mercenary = true`) are included via the Market's own roster; they are not in a separate pool.
+
+#### Offer refresh
+
+```rust
+pub fn refresh_market_offer(
+    state:  &GameState,
+    data:   &GameData,
+    owner:  PlayerId,
+    prng:   &mut PrngState,
+) -> MarketOffer
+```
+
+Three units are sampled without replacement from the pool using the game PRNG. `refresh_market_offer` is called in two places inside `apply_command`:
+- At the start of the owning player's turn (`StartOfTurn`), for every Market that player owns.
+- When the player advances to a new age (`BeginAgeAdvance` resolution), immediately after the age state is updated, for every Market that player owns.
+
+Purchasing a unit from the Market does **not** trigger a refresh of the remaining two slots.
+
+#### Cost surcharge
+
+The Market cost surcharge (+50 gold for non-mercenary units) is applied inside `effective_cost` when the cost context indicates a Market purchase. Mercenary units (`UnitRecord.is_mercenary = true`) never receive the surcharge. See §7.4 for the cost calculation path.
+
+### 8.11 Ruin Resolution (`systems/ruin.rs`)
+
+```rust
+pub fn resolve_ruin(
+    state:  &GameState,
+    data:   &GameData,
+    unit_id: UnitId,
+    prng:   &mut PrngState,
+) -> RuinOutcome
+
+pub fn ruin_unit_for_age(age: Age) -> UnitKind
+```
+
+One of five equally probable outcomes is selected via the game PRNG. The ruin tile is consumed (removed from `MapState.ruins`) regardless of outcome.
+
+```rust
+pub enum RuinOutcome {
+    Coins,                           // +100 gold
+    Goat,                            // +100 food
+    Death,                           // exploring unit loses 50 HP (may die)
+    Tech { granted: Option<TechId> }, // Some(id) if a tech was granted; None if none available
+    Unit { spawned: Option<UnitKind> }, // Some(kind) if a unit was placed; None if no valid tile
+}
+```
+
+**Tech selection:** The engine searches for an unresearched technology in the exploring player's current age first (including techs with unmet building prerequisites), then prior ages in descending order. If no unresearched tech exists across all ages, `granted` is `None`.
+
+**Unit spawning:** The engine attempts to place a unit of `ruin_unit_for_age(player.age)` on a non-water, non-occupied tile adjacent to the ruin. It searches outward in a spiral from the ruin until a valid tile is found or the search is exhausted. If no valid tile exists, `spawned` is `None`.
+
+The `RuinOutcome` value is wrapped in a `MessageLogEntry` of kind `RuinExplored` so the player sees the result. For `Tech` and `Unit` outcomes the log message includes the specific tech name or unit kind granted, or a "nothing available" note when `granted`/`spawned` is `None`.
+
 ## 9. Event System
 
 Backend output is expressed as typed events. The `GameEvent` type is the union of all outgoing signals:
@@ -877,6 +1019,10 @@ pub enum MessageKind {
     AttackOnFriendly { attacker_owner: PlayerId, target_id: UnitId, off_screen: bool },
     ResearchDone   { tech_id: TechId },
     RuinExplored   { outcome: RuinOutcome },
+    // RuinOutcome variants carry enough detail for a useful log entry:
+    //   Coins/Goat/Death: always logged
+    //   Tech: logged with the tech id that was granted, or a "no techs available" note
+    //   Unit: logged with the unit kind that was spawned, or a "no valid tile" note
     RandomEvent    { event: RandomEventKind },
     HeroRespawnReady { civ: CivId },
     BuildingCaptured { building_id: BuildingId, new_owner: Option<PlayerId> },
@@ -1367,6 +1513,11 @@ pub struct BuildingInstance {
     pub hp:           u32,          // 0..=100; 0 = destroyed
     pub pos:          TilePos,      // top-left tile for 2×2 buildings
     pub held_relics:  u8,           // count of relics currently stored here (Church only)
+    pub market_offer: Option<MarketOffer>,  // Some only for MARKET buildings; refreshed each turn
+}
+
+pub struct MarketOffer {
+    pub units: [UnitKind; 3],   // the three units currently on offer
 }
 ```
 
@@ -1680,7 +1831,9 @@ Below are representative examples of the RON schema for each record type. These 
     speed: 10,
     attack_range: 1,
     attack_stat: 200,
-    defense_stat: 0,
+    defense_stat: 200,
+    cost_food: 190,
+    cost_gold: 45,
     sight: 0,
     is_horse: true,
     abilities: ["PLAINS_CHARGE"],
@@ -1857,20 +2010,3 @@ Performance benchmarks live in `aok-engine/benches/`:
 - `backward_scrub.rs` — measure the time to reconstruct state by re-executing the log for a match of 100 total commands, validating that O(N²) backward scrubbing (§11.2) is acceptable in practice.
 
 Benchmarks are run with `cargo bench` and results are committed to CI artifacts to detect regressions.
----
-
-## 27. Divergences from the Original Game
-
-This section documents intentional mechanical divergences from the original *Age of Empires: The Age of Kings* (Nintendo DS, 2006). These are design decisions made for this implementation; they are not bugs or omissions.
-
-| # | Area | Original Behaviour | This Implementation |
-|---|------|--------------------|---------------------|
-| 1 | **Unit merging** | Not present in the original game. | Two same-kind units owned by the same player, both below 100 HP and cardinally adjacent, may merge. The initiator is removed; the target gains HP (capped at 100). |
-| 2 | **Merge `battles_entered` transfer** | N/A (no merge mechanic). | The surviving unit's `battles_entered` is the health-weighted average of both units: `floor((initiator.battles_entered × initiator.hp + target.battles_entered × target.hp) / (initiator.hp + target.hp))`. |
-| 3 | **SPIES visibility** | Reveals a static set of enemy TC complex tiles computed at the moment of research. | Visibility is recomputed dynamically each turn. TC complexes and Towers built after SPIES was researched are also revealed. |
-| 4 | **Monk conversion range** | Point-blank (range 1, cardinal adjacency only). | Manhattan distance ≤ 2. |
-| 5 | **Monk conversion chance** | Original percentages differ. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base. Each of FERVOR and PRINTING adds +5%. Maximum: 30% (Monk) / 40% (Elite Monk). |
-| 6 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag. |
-| 7 | **Converted unit veterancy** | Converted unit's ribbons and battle history may be reset. | Conversion retains the unit's full `battles_entered` and derived ribbons. |
-| 8 | **Map size** | Original DS maps up to 50×50. | Supports maps up to 200×200. |
-| 9 | **Replay branching** | Not present in the original game. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session, which can itself be saved and resumed. |

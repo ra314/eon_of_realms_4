@@ -357,32 +357,32 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 
 | Ability          | Effect                                                                              |
 |------------------|-------------------------------------------------------------------------------------|
-| ANTI_CAVALRY     | +83% ATK and DEF vs. Cavalry; grants FIRST_STRIKE against Cavalry                  |
-| BUILDINGS_ONLY   | May only attack buildings (Implicitly suppresses counterattacks; see §15.2)          |
+| ANTI_CAVALRY     | +83% ATK and DEF vs. Cavalry; grants FIRST_STRIKE against Cavalry                   |
+| BUILDINGS_ONLY   | May only attack buildings (Implicitly suppresses counterattacks; see §15.2)         |
 | BUILD            | May build and repair buildings                                                      |
-| CAUSES_FEAR      | Opponent always suffers −25% ATK and DEF                                           |
-| CONVERT          | May attempt to convert enemy units (20% base; see §10.3)                           |
-| DESERT_CHARGE    | +33% ATK attacking units on Desert terrain that lack DESERT_CHARGE                 |
+| CAUSES_FEAR      | Opponent always suffers −25% ATK and DEF                                            |
+| CONVERT          | May attempt to convert enemy units (20% base; see §10.3)                            |
+| DESERT_CHARGE    | +33% ATK attacking units on Desert terrain that lack DESERT_CHARGE                  |
 | FIRST_STRIKE     | Always strikes first, even defending; ties = both strike simultaneously             |
 | FISHING_NET      | Can gather Fish resource tiles (Experimental, see §17)                              |
 | FRENZY           | Attacks and counterattacks at full HP (100) regardless of actual HP                 |
-| HEAL             | Heals a friendly unit for 20% HP per use                                           |
-| HERO_POWERS      | Has conditional hero powers (see §8)                                               |
-| IMPROVED_CONVERT | CONVERT with higher success chance (30% base; see §10.3)                           |
-| IMPROVED_HEAL    | Heals 30% HP per use                                                               |
-| MIN_RANGE_2      | Minimum attack range of 2 tiles (cannot attack adjacent targets)                   |
+| HEAL             | Heals a friendly unit for 20% HP per use                                            |
+| HERO_POWERS      | Has conditional hero powers (see §8)                                                |
+| IMPROVED_CONVERT | CONVERT with higher success chance (30% base; see §10.3)                            |
+| IMPROVED_HEAL    | Heals 30% HP per use                                                                |
+| MIN_RANGE_2      | Minimum attack range of 2 tiles (cannot attack adjacent targets)                    |
 | NO_COUNTERATTACK | May not counterattack when attacked                                                 |
 | NO_MOVE_AND_ATTACK| May not move and attack in the same turn                                           |
-| PLAINS_CHARGE    | +33% ATK attacking units on Plains terrain that lack PLAINS_CHARGE                 |
+| PLAINS_CHARGE    | +33% ATK attacking units on Plains terrain that lack PLAINS_CHARGE                  |
 | RAPID_FIRE       | After defender counterattacks, attacker deals a second hit                          |
-| SCARES_HORSES    | +33% ATK and DEF vs. `is_horse = true` units                                       |
-| SCOUT            | Mountains, Forest, Hills, Swamps, and Fords cost only 2 move points                |
-| SEASONED_VETERAN | Earns veteran ribbons at 2/4/6 battles instead of 3/6/9                            |
-| SKIRMISH         | Gains FIRST_STRIKE against all melee (range = 1) attackers                         |
+| SCARES_HORSES    | +33% ATK and DEF vs. `is_horse = true` units                                        |
+| SCOUT            | Mountains, Forest, Hills, Swamps, and Fords cost only 2 move points                 |
+| SEASONED_VETERAN | Earns veteran ribbons at 2/4/6 battles instead of 3/6/9                             |
+| SKIRMISH         | Gains FIRST_STRIKE against all melee (range = 1) attackers                          |
 | TRANSPORT        | Can carry up to 2 land units across water tiles. (For complete mechanics, see §15.1)|
 | UNITS_ONLY       | May only attack units, not buildings (canonical name for "ANTI_PERSONNEL")          |
 | VOLLEY           | +33% ATK when own HP > 50                                                           |
-| WOODSMAN         | +33% ATK and DEF when fighting in Forest terrain                                   |
+| WOODSMAN         | +33% ATK and DEF when fighting in Forest terrain                                    |
 | ZEAL             | Heals +20 HP after any battle against a unit (not buildings)                        |
 | RELIC_CAPTURE    | May pick up relics and carry them to a Church                                       |
 
@@ -390,13 +390,13 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 
 Here's the updated unit table with cost and defense data merged in:
 
-| Unit                          | Speed | Range | ATK | DEF | Cost (Food/Gold) | is_horse | Abilities                                          | Promotes To                      | Req Tech      |
-|-------------------------------|-------|-------|-----|-----|------------------|----------|-----------------------------------------------------|----------------------------------|---------------|
+| Unit                          | Speed | Range | ATK | DEF | Cost (Food/Gold) | is_horse | Abilities                                          | Promotes To                     | Req Tech      |
+|-------------------------------|-------|-------|-----|-----|------------------|----------|--------------------------------------------------- |---------------------------------|---------------|
 | JOAN_OF_ARC                   |   7   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS                                        | —                               | —             |
 | MINAMOTO_YOSHITSUNE           |   7   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, ANTI_CAVALRY                          | —                               | —             |
 | GENGHIS_KHAN                  |  10   |   2   |  —  |  0  |   750/750        |    No    | HERO_POWERS, FIRST_STRIKE                          | —                               | —             |
-| SALADIN                       |  10   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES         | —                               | —             |
-| RICHARD_THE_LIONHEART         |  10   |   1   |  —  |  0  |   750/750        |   Yes    | HERO_POWERS, PLAINS_CHARGE                        | —                               | —             |
+| SALADIN                       |  10   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES          | —                               | —             |
+| RICHARD_THE_LIONHEART         |  10   |   1   |  —  |  0  |   750/750        |   Yes    | HERO_POWERS, PLAINS_CHARGE                         | —                               | —             |
 | VILLAGER                      |   7   |   1   | 50  | 50  |   100/100        |    No    | BUILD                                              | —                               | —             |
 | MILITIA                       |   7   |   1   | 100 | 100 |    75/25         |    No    | —                                                  | MEN_AT_ARMS                     | —             |
 | SCOUT_CAVALRY                 |  12   |   1   | 100 | 100 |   120/30         |   Yes    | SCOUT                                              | —                               | —             |
@@ -412,9 +412,9 @@ Here's the updated unit table with cost and defense data merged in:
 | PIKEMEN                       |   7   |   1   | 150 | 200 |   160/55         |    No    | ANTI_CAVALRY                                       | ELITE_PIKEMEN                   | —             |
 | KNIGHTS                       |  10   |   1   | 200 | 200 |   190/45         |   Yes    | PLAINS_CHARGE                                      | CAVALIERS                       | —             |
 | CAMELS                        |  10   |   1   | 200 | 200 |   200/50         |    No    | DESERT_CHARGE, SCARES_HORSES                       | HEAVY_CAMELS                    | —             |
-| SCORPIONS                     |   7   |   3   | 350 | 250 |    65/190        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                               | —             |
+| SCORPIONS                     |   7   |   3   | 350 | 250 |    65/190        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | —             |
 | BATTERING_RAMS                |   7   |   1   | 400 | 325 |    50/155        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | —             |
-| ONAGERS                       |   7   |   3   | 275 | 275 |    60/180        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                               | —             |
+| ONAGERS                       |   7   |   3   | 275 | 275 |    60/180        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | —             |
 | MONKS                         |   9   |   1   | 50  | 150 |    50/155        |    No    | CONVERT, HEAL, RELIC_CAPTURE                       | ELITE_MONKS                     | —             |
 | VIKING_BERSERKERS             |   7   |   1   | 200 | 200 |   170/105        |    No    | FRENZY                                             | ELITE_VIKING_BERSERKERS         | —             |
 | CHINESE_CHU_KO_NU             |   7   |   3   | 150 | 150 |   125/105        |    No    | RAPID_FIRE, NO_MOVE_AND_ATTACK                     | ELITE_CHINESE_CHU_KO_NU         | —             |
@@ -434,15 +434,15 @@ Here's the updated unit table with cost and defense data merged in:
 | ARBALESTERS                   |   7   |   3   | 250 | 225 |   165/60         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | —             |
 | EXPERT_SKIRMISHERS            |   7   |   2   | 190 | 190 |   145/55         |    No    | SKIRMISH                                           | —                               | —             |
 | HEAVY_HORSE_ARCHERS           |  10   |   2   | 200 | 200 |   165/60         |    No    | —                                                  | —                               | —             |
-| HAND_CANNONEERS               |   7   |   3   | 300 | 225 |   190/75         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | CHEMISTRY    |
+| HAND_CANNONEERS               |   7   |   3   | 300 | 225 |   190/75         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | CHEMISTRY     |
 | CAVALIERS                     |  10   |   1   | 250 | 250 |   245/50         |   Yes    | PLAINS_CHARGE                                      | —                               | —             |
 | HEAVY_CAMELS                  |  10   |   1   | 250 | 250 |   260/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | —                               | —             |
-| PALADINS                      |  10   |   1   | 300 | 300 |   315/65         |   Yes    | PLAINS_CHARGE                                      | —                               | SQUIRES      |
-| BOMBARD_CANNONS               |   7   |   3   | 325 | 325 |    70/235        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                               | CHEMISTRY    |
-| HEAVY_SCORPIONS               |   7   |   3   | 400 | 300 |    80/250        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                               | SIEGE_ENG     |
+| PALADINS                      |  10   |   1   | 300 | 300 |   315/65         |   Yes    | PLAINS_CHARGE                                      | —                               | SQUIRES       |
+| BOMBARD_CANNONS               |   7   |   3   | 325 | 325 |    70/235        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | CHEMISTRY     |
+| HEAVY_SCORPIONS               |   7   |   3   | 400 | 300 |    80/250        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | SIEGE_ENG     |
 | SIEGE_RAMS                    |   7   |   1   | 500 | 375 |    70/230        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | SIEGE_ENG     |
-| TREBUCHET                     |   7   |   3   | 375 | 350 |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK | —                               | SIEGE_ENG     |
-| ELITE_MONKS                   |   9   |   1   | 50  | 200 |    60/205        |    No    | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE    | —                               | —             |
+| TREBUCHET                     |   7   |   3   | 375 | 350 |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK  | —                               | SIEGE_ENG     |
+| ELITE_MONKS                   |   9   |   1   | 50  | 200 |    60/205        |    No    | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE     | —                               | —             |
 | ELITE_VIKING_BERSERKERS       |   7   |   1   | 250 | 250 |   220/90         |    No    | FRENZY                                             | —                               | —             |
 
 *Hero attack stats are omitted here as they are covered in §8.2.*
@@ -534,16 +534,16 @@ Heroes enter the map damaged (50 HP) and inactive on the turn they are trained, 
 |-----------------------|-----------------------------------------|-------------------------------------------------|
 | Benefactor            | Saladin on a Town Center                | +100 gold added to treasury immediately         |
 | Rain of Arrows        | Friendly ranged units in Saladin's sight| Ranged units in sight +33% ATK                  |
-| Aura of Invincibility | Friendly units in Saladin's sight       | Friendly units in sight +33% DEF               |
-| Hit and Run           | Friendly units cardinally adjacent      | Adjacent friendly units +2 move and +25% ATK   |
+| Aura of Invincibility | Friendly units in Saladin's sight       | Friendly units in sight +33% DEF                |
+| Hit and Run           | Friendly units cardinally adjacent      | Adjacent friendly units +2 move and +25% ATK    |
 
 #### Richard the Lionheart (Britons)
 | Power                 | Condition                               | Effect                                          |
 |-----------------------|-----------------------------------------|-------------------------------------------------|
-| Reckless and Fierce   | Enemy units adjacent or diagonal        | Adjacent/diagonal enemies −20 HP               |
-| Superb Leader         | Friendly units in Richard's sight       | Friendly units in sight +25% ATK               |
-| Recruit for the Cause | Richard on a Town Center                | This turn: training cost −20 food / −20 gold   |
-| Firing Line           | Friendly ranged units in Richard's sight| Ranged units in sight +1 range                 |
+| Reckless and Fierce   | Enemy units adjacent or diagonal        | Adjacent/diagonal enemies −20 HP                |
+| Superb Leader         | Friendly units in Richard's sight       | Friendly units in sight +25% ATK                |
+| Recruit for the Cause | Richard on a Town Center                | This turn: training cost −20 food / −20 gold    |
+| Firing Line           | Friendly ranged units in Richard's sight| Ranged units in sight +1 range                  |
 
 ### 8.4 Hero Respawn Rules
 - Heroes can be retrained at any friendly Church for **750 food and 750 gold**.
@@ -744,7 +744,7 @@ Technologies are structured as data records. Each technology expresses its effec
 | FLAMING_ARROWS | Archery Range  | 300 / 900   | Ranged units no longer penalised vs. buildings       |
 | SAPPERS        | Castle         | 300 / 900   | All Infantry +50% ATK vs. buildings                  |
 | HOARDINGS      | Castle         | 250 / 750   | Castle +35% DEF                                      |
-| SPIES          | Castle         | 300 / 900   | All enemy Town complexes permanently sighted (see §15.3)|
+| SPIES          | Castle         | 300 / 900   | All enemy Town complexes permanently sighted (§15.3) |
 | GUILDS         | Market         | 300 / 900   | Gold income +5%; improves trade rate                 |
 | ATONEMENT      | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
 | PRINTING       | Church         | 250 / 750   | Monks/Elite Monks +5% conversion chance              |

@@ -1003,17 +1003,40 @@ The following technologies are only available in the catalog when the `NAVAL` fl
 ---
 
 ## 18. Divergences from the Original Game
-
 This section documents intentional mechanical divergences from the original *Age of Empires: The Age of Kings* (Nintendo DS, 2006). These are deliberate design decisions, not omissions or bugs. The architecture document (§27) contains the corresponding implementation notes.
 
-| # | Area | Original Behaviour | This Implementation |
-|---|------|--------------------|---------------------|
-| 1 | **Unit merging** | Not present in the original game. | Two same-kind units owned by the same player, both below 100 HP and cardinally adjacent, may merge. The initiator is removed; the target gains HP (capped at 100). See §7.9. |
-| 2 | **Merge `battles_entered` transfer** | N/A (no merge mechanic). | Surviving unit's `battles_entered` is the health-weighted average of both units. See §7.9. |
-| 3 | **SPIES visibility** | Reveals a static set of enemy TC complex tiles at the moment of research. New buildings constructed afterward are not revealed. | Visibility is recomputed dynamically each turn. TC complexes and Towers built after research are revealed from the following turn onward. See §15.3. |
-| 4 | **Monk conversion range** | Point-blank (range 1, cardinal adjacency only). | Manhattan distance ≤ 2. See §10.3. |
-| 5 | **Monk conversion chance** | Original percentages differ from those listed here. | `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base; FERVOR +5%; PRINTING +5%. See §10.3. |
-| 6 | **Naval warfare** | Not present in the original DS game. | Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag (`NAVAL`). See §17. |
-| 7 | **Converted unit veterancy** | Converted unit may lose ribbons and battle history. | Conversion fully retains `battles_entered` and derived ribbons. See §10.3. |
-| 8 | **Map size** | Original DS maps up to 50×50. | Supports maps up to 200×200. |
-| 9 | **Replay branching** | Not present. | The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session. Branches can be saved and resumed. |
+**1. Unit merging**
+- Original Behaviour: Not present in the original game.
+- This Implementation: Two same-kind units owned by the same player, both below 100 HP and cardinally adjacent, may merge. The initiator is removed; the target gains HP (capped at 100). See §7.9.
+
+**2. Merge `battles_entered` transfer**
+- Original Behaviour: N/A (no merge mechanic).
+- This Implementation: Surviving unit's `battles_entered` is the health-weighted average of both units. See §7.9.
+
+**3. SPIES visibility**
+- Original Behaviour: Reveals a static set of enemy TC complex tiles at the moment of research. New buildings constructed afterward are not revealed.
+- This Implementation: Visibility is recomputed dynamically each turn. TC complexes and Towers built after research are revealed from the following turn onward. See §15.3.
+
+**4. Monk conversion range**
+- Original Behaviour: Point-blank (range 1, cardinal adjacency only).
+- This Implementation: Manhattan distance ≤ 2. See §10.3.
+
+**5. Monk conversion chance**
+- Original Behaviour: Original percentages differ from those listed here.
+- This Implementation: `CONVERT`: 20% base; `IMPROVED_CONVERT`: 30% base; FERVOR +5%; PRINTING +5%. See §10.3.
+
+**6. Naval warfare**
+- Original Behaviour: Not present in the original DS game.
+- This Implementation: Full naval system (Transport Boats, Fishing Boats, Sailing Ships, Battle Ships, Ports, fish tiles) implemented as an opt-in experiment flag (`NAVAL`). See §17.
+
+**7. Converted unit veterancy**
+- Original Behaviour: Converted unit may lose ribbons and battle history.
+- This Implementation: Conversion fully retains `battles_entered` and derived ribbons. See §10.3.
+
+**8. Map size**
+- Original Behaviour: Original DS maps up to 50×50.
+- This Implementation: Supports maps up to 200×200.
+
+**9. Replay branching**
+- Original Behaviour: Not present.
+- This Implementation: The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session. Branches can be saved and resumed.

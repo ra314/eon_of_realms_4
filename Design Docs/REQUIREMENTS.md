@@ -261,8 +261,8 @@ Since max HP is always 100, `current_hp` is also the percentage of full income p
 | Gold     | Mines, Town Centers, Wonders, Relics    | Primary training / research / age-up cost      |
 | Goats    | Map pickup (one-time)                   | Converts to +100 Food on capture               |
 | Coins    | Map pickup (one-time)                   | Converts to +100 Gold on capture               |
-| Relic    | Captured by Monk; delivered to Church   | +200 gold/turn while held in a Church          |
-| Ruin     | Explored by any unit                    | Triggers a random effect (see §12.2)           |
+| Relic    | Captured by Monk; delivered to Church   | +200 gold/turn while held in a Church (§18.10) |
+| Ruin     | Explored by any unit                    | Triggers a random effect (§12.2)               |
 | Fish     | Gathered by Fishing Boats               | Contributes to food income (Experimental, §17) |
 
 ### 6.2 Income Model
@@ -1040,3 +1040,7 @@ This section documents intentional mechanical divergences from the original *Age
 **9. Replay branching**
 - Original Behaviour: Not present.
 - This Implementation: The replay viewer supports branching: the player may stop a replay at any turn and take control to explore a "what-if" session. Branches can be saved and resumed.
+
+**10. Relic income**
+- Original Behaviour: Relics produce 100 gold per turn.
+- This Implementation: Relics produce 200 gold per turn to improve game balance and make them more desirable strategic objectives. See §6.1.

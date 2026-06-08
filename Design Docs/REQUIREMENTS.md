@@ -183,7 +183,7 @@ Here's the updated table with defense stat, cost, and sight columns added:
 | CHURCH          | Castle   | Yes   | 0 / 0        | 20   | Trains Monks; relic income; hero respawn                | 300     | 450 / 300     | 7     |
 | SIEGE_WORKSHOP  | Castle   | Yes   | 0 / 0        | 20   | Trains siege units                                      | 300     | 450 / 300     | 7     |
 | CASTLE          | Castle   | No    | 0 / 0        | 40   | Trains Special + civ units; 2×2 footprint               | 750     | 900 / 600     | 7     |
-| UNIVERSITY      | Imperial | Yes   | 0 / 0        | 20   | Late-game upgrades                                      | 300     | 450 / 300     | 7     |
+| UNIVERSITY      | Castle   | Yes   | 0 / 0        | 20   | Advanced upgrades; defensive and engineering research   | 300     | 450 / 300     | 7     |
 | WONDER          | Imperial | No    | 100 / 100    | 20   | Victory condition building; 2×2 footprint               | 1500    | 3000 / 2000   | 7     |
 
 ### 5.2a Per-Building Unit Roster
@@ -448,7 +448,7 @@ Scorpions, Onagers, Trebuchet, Bombard Cannons, and Heavy Scorpions.
 | `abilities`         | Set of SpecialAbility flags                                      |
 | `promoted_unit_name`| Unit this becomes when the player advances an age (optional)     |
 
-*Note: Defense, HP, and sight are determined separately and are not part of the unit data proto.*
+*Note: Defense and HP are determined separately and are not part of the unit data proto. Sight values are defined below in the unit table. All units have a sight of 7 except Scout Cavalry (sight 10). See §17.2 for naval unit sight values.*
 
 ### 7.4 Special Abilities Catalogue
 Abilities are a closed enum. Combat logic queries the set; it never branches on unit type.
@@ -486,62 +486,67 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 
 ### 7.5 Unit Data Table
 
-Here's the updated unit table with cost and defense data merged in:
+Here's the updated unit table with cost, defense, and sight data merged in:
 
-| Unit                          | Speed | Range | ATK | DEF | Cost (Food/Gold) | is_horse | Abilities                                          | Promotes To                     | Req Tech      |
-|-------------------------------|-------|-------|-----|-----|------------------|----------|--------------------------------------------------- |---------------------------------|---------------|
-| JOAN_OF_ARC                   |   7   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS                                        | —                               | —             |
-| MINAMOTO_YOSHITSUNE           |   7   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, ANTI_CAVALRY                          | —                               | —             |
-| GENGHIS_KHAN                  |  10   |   2   |  —  |  0  |   750/750        |    No    | HERO_POWERS, FIRST_STRIKE                          | —                               | —             |
-| SALADIN                       |  10   |   1   |  —  |  0  |   750/750        |    No    | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES          | —                               | —             |
-| RICHARD_THE_LIONHEART         |  10   |   1   |  —  |  0  |   750/750        |   Yes    | HERO_POWERS, PLAINS_CHARGE                         | —                               | —             |
-| VILLAGER                      |   7   |   1   | 50  | 50  |   100/100        |    No    | BUILD                                              | —                               | —             |
-| MILITIA                       |   7   |   1   | 100 | 100 |    75/25         |    No    | —                                                  | MEN_AT_ARMS                     | —             |
-| SCOUT_CAVALRY                 |  12   |   1   | 100 | 100 |   120/30         |   Yes    | SCOUT                                              | —                               | —             |
-| ARCHERS                       |   7   |   3   | 150 | 100 |   105/45         |    No    | —                                                  | ELITE_ARCHERS                   | —             |
-| SKIRMISHERS                   |   7   |   2   | 110 | 110 |    95/40         |    No    | SKIRMISH                                           | ELITE_SKIRMISHERS               | —             |
-| LIGHT_CAVALRY                 |  10   |   1   | 150 | 150 |   140/35         |   Yes    | PLAINS_CHARGE                                      | KNIGHTS                         | —             |
-| MEN_AT_ARMS                   |   7   |   1   | 150 | 150 |    95/30         |    No    | —                                                  | LONGSWORDSMEN                   | —             |
-| SPEARMEN                      |   7   |   1   | 100 | 150 |   115/40         |    No    | ANTI_CAVALRY                                       | PIKEMEN                         | —             |
-| CROSSBOWMEN                   |   7   |   3   | 200 | 175 |   125/50         |    No    | NO_MOVE_AND_ATTACK                                 | ARBALESTERS                     | —             |
-| ELITE_SKIRMISHERS             |   7   |   2   | 150 | 150 |   125/50         |    No    | SKIRMISH                                           | EXPERT_SKIRMISHERS              | —             |
-| HORSE_ARCHERS                 |  10   |   2   | 150 | 150 |   125/50         |    No    | —                                                  | HEAVY_HORSE_ARCHERS             | —             |
-| LONGSWORDSMEN                 |   7   |   1   | 200 | 200 |   130/45         |    No    | —                                                  | DOUBLE_HANDED_SWORDSMEN         | —             |
-| PIKEMEN                       |   7   |   1   | 150 | 200 |   160/55         |    No    | ANTI_CAVALRY                                       | ELITE_PIKEMEN                   | —             |
-| KNIGHTS                       |  10   |   1   | 200 | 200 |   190/45         |   Yes    | PLAINS_CHARGE                                      | CAVALIERS                       | —             |
-| CAMELS                        |  10   |   1   | 200 | 200 |   200/50         |    No    | DESERT_CHARGE, SCARES_HORSES                       | HEAVY_CAMELS                    | —             |
-| SCORPIONS                     |   7   |   3   | 350 | 250 |    65/190        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | —             |
-| BATTERING_RAMS                |   7   |   1   | 400 | 325 |    50/155        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | —             |
-| ONAGERS                       |   7   |   3   | 275 | 275 |    60/180        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | —             |
-| MONKS                         |   9   |   1   | 50  | 150 |    50/155        |    No    | CONVERT, HEAL, RELIC_CAPTURE                       | ELITE_MONKS                     | —             |
-| VIKING_BERSERKERS             |   7   |   1   | 200 | 200 |   170/105        |    No    | FRENZY                                             | ELITE_VIKING_BERSERKERS         | —             |
-| CHINESE_CHU_KO_NU             |   7   |   3   | 150 | 150 |   125/105        |    No    | RAPID_FIRE, NO_MOVE_AND_ATTACK                     | ELITE_CHINESE_CHU_KO_NU         | —             |
-| TURKISH_JANISSARIES           |   7   |   3   | 250 | 175 |   145/110        |    No    | NO_MOVE_AND_ATTACK                                 | ELITE_TURKISH_JANISSARIES       | —             |
-| PERSIAN_WAR_ELEPHANTS         |   7   |   1   | 200 | 250 |   210/105        |    No    | CAUSES_FEAR                                        | ELITE_PERSIAN_WAR_ELEPHANTS     | —             |
-| CELTIC_WOAD_RAIDERS           |   7   |   1   | 200 | 200 |   200/115        |    No    | CAUSES_FEAR                                        | ELITE_CELTIC_WOAD_RAIDERS       | —             |
-| KNIGHTS_TEMPLAR               |  10   |   1   | 200 | 200 |   215/105        |   Yes    | ZEAL, PLAINS_CHARGE                                | ELITE_KNIGHTS_TEMPLAR           | —             |
-| SAMURAI                       |   9   |   1   | 250 | 250 |   215/70         |    No    | SEASONED_VETERAN                                   | ELITE_SAMURAI                   | —             |
-| THROWING_AXEMEN               |   7   |   1   | 225 | 250 |   210/70         |    No    | SKIRMISH, WOODSMAN                                 | ELITE_THROWING_AXEMEN           | —             |
-| LONGBOWMEN                    |   7   |   3   | 225 | 150 |   185/80         |    No    | VOLLEY                                             | ELITE_LONGBOWMEN                | —             |
-| MANGUDAI                      |  10   |   2   | 150 | 150 |   190/80         |    No    | FIRST_STRIKE                                       | ELITE_MANGUDAI                  | —             |
-| MAMELUKES                     |  10   |   1   | 250 | 200 |   225/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | ELITE_MAMELUKES                 | —             |
-| DOUBLE_HANDED_SWORDSMEN       |   7   |   1   | 250 | 250 |   175/50         |    No    | —                                                  | —                               | —             |
-| ELITE_PIKEMEN                 |   7   |   1   | 200 | 250 |   215/60         |    No    | ANTI_CAVALRY                                       | —                               | —             |
-| CHAMPIONS                     |   7   |   1   | 300 | 300 |   235/70         |    No    | —                                                  | —                               | ARENA         |
-| ELITE_ARCHERS                 |   7   |   3   | 200 | 200 |   190/75         |    No    | —                                                  | —                               | —             |
-| ARBALESTERS                   |   7   |   3   | 250 | 225 |   165/60         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | —             |
-| EXPERT_SKIRMISHERS            |   7   |   2   | 190 | 190 |   145/55         |    No    | SKIRMISH                                           | —                               | —             |
-| HEAVY_HORSE_ARCHERS           |  10   |   2   | 200 | 200 |   165/60         |    No    | —                                                  | —                               | —             |
-| HAND_CANNONEERS               |   7   |   3   | 300 | 225 |   190/75         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | CHEMISTRY     |
-| CAVALIERS                     |  10   |   1   | 250 | 250 |   245/50         |   Yes    | PLAINS_CHARGE                                      | —                               | —             |
-| HEAVY_CAMELS                  |  10   |   1   | 250 | 250 |   260/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | —                               | —             |
-| PALADINS                      |  10   |   1   | 300 | 300 |   315/65         |   Yes    | PLAINS_CHARGE                                      | —                               | SQUIRES       |
-| BOMBARD_CANNONS               |   7   |   3   | 325 | 325 |    70/235        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | CHEMISTRY     |
-| HEAVY_SCORPIONS               |   7   |   3   | 400 | 300 |    80/250        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | SIEGE_ENG     |
-| SIEGE_RAMS                    |   7   |   1   | 500 | 375 |    70/230        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | SIEGE_ENG     |
-| TREBUCHET                     |   7   |   3   | 375 | 350 |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK  | —                               | SIEGE_ENG     |
-| ELITE_MONKS                   |   9   |   1   | 50  | 200 |    60/205        |    No    | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE     | —                               | —             |
-| ELITE_VIKING_BERSERKERS       |   7   |   1   | 250 | 250 |   220/90         |    No    | FRENZY                                             | —                               | —             |
+| Unit                          | Speed | Range | ATK | DEF | Sight | Cost (Food/Gold) | is_horse | Abilities                                          | Promotes To                     | Req Tech      |
+|-------------------------------|-------|-------|-----|-----|-------|------------------|----------|----------------------------------------------------|---------------------------------|---------------|
+| JOAN_OF_ARC                   |   7   |   1   |  —  |  0  |   7   |   750/750        |    No    | HERO_POWERS                                        | —                               | —             |
+| MINAMOTO_YOSHITSUNE           |   7   |   1   |  —  |  0  |   7   |   750/750        |    No    | HERO_POWERS, ANTI_CAVALRY                          | —                               | —             |
+| GENGHIS_KHAN                  |  10   |   2   |  —  |  0  |   7   |   750/750        |    No    | HERO_POWERS, FIRST_STRIKE                          | —                               | —             |
+| SALADIN                       |  10   |   1   |  —  |  0  |   7   |   750/750        |    No    | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES          | —                               | —             |
+| RICHARD_THE_LIONHEART         |  10   |   1   |  —  |  0  |   7   |   750/750        |   Yes    | HERO_POWERS, PLAINS_CHARGE                         | —                               | —             |
+| VILLAGER                      |   7   |   1   | 50  | 50  |   7   |   100/100        |    No    | BUILD                                              | —                               | —             |
+| MILITIA                       |   7   |   1   | 100 | 100 |   7   |    75/25         |    No    | —                                                  | MEN_AT_ARMS                     | —             |
+| SCOUT_CAVALRY                 |  12   |   1   | 100 | 100 |  10   |   120/30         |   Yes    | SCOUT                                              | —                               | —             |
+| ARCHERS                       |   7   |   3   | 150 | 100 |   7   |   105/45         |    No    | —                                                  | ELITE_ARCHERS                   | —             |
+| SKIRMISHERS                   |   7   |   2   | 110 | 110 |   7   |    95/40         |    No    | SKIRMISH                                           | ELITE_SKIRMISHERS               | —             |
+| LIGHT_CAVALRY                 |  10   |   1   | 150 | 150 |   7   |   140/35         |   Yes    | PLAINS_CHARGE                                      | KNIGHTS                         | —             |
+| MEN_AT_ARMS                   |   7   |   1   | 150 | 150 |   7   |    95/30         |    No    | —                                                  | LONGSWORDSMEN                   | —             |
+| SPEARMEN                      |   7   |   1   | 100 | 150 |   7   |   115/40         |    No    | ANTI_CAVALRY                                       | PIKEMEN                         | —             |
+| CROSSBOWMEN                   |   7   |   3   | 200 | 175 |   7   |   125/50         |    No    | NO_MOVE_AND_ATTACK                                 | ARBALESTERS                     | —             |
+| ELITE_SKIRMISHERS             |   7   |   2   | 150 | 150 |   7   |   125/50         |    No    | SKIRMISH                                           | EXPERT_SKIRMISHERS              | —             |
+| HORSE_ARCHERS                 |  10   |   2   | 150 | 150 |   7   |   125/50         |    No    | —                                                  | HEAVY_HORSE_ARCHERS             | —             |
+| LONGSWORDSMEN                 |   7   |   1   | 200 | 200 |   7   |   130/45         |    No    | —                                                  | DOUBLE_HANDED_SWORDSMEN         | —             |
+| PIKEMEN                       |   7   |   1   | 150 | 200 |   7   |   160/55         |    No    | ANTI_CAVALRY                                       | ELITE_PIKEMEN                   | —             |
+| KNIGHTS                       |  10   |   1   | 200 | 200 |   7   |   190/45         |   Yes    | PLAINS_CHARGE                                      | CAVALIERS                       | —             |
+| CAMELS                        |  10   |   1   | 200 | 200 |   7   |   200/50         |    No    | DESERT_CHARGE, SCARES_HORSES                       | HEAVY_CAMELS                    | —             |
+| SCORPIONS                     |   7   |   3   | 350 | 250 |   7   |    65/190        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | —             |
+| BATTERING_RAMS                |   7   |   1   | 400 | 325 |   7   |    50/155        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | —             |
+| ONAGERS                       |   7   |   3   | 275 | 275 |   7   |    60/180        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | —             |
+| MONKS                         |   9   |   1   | 50  | 150 |   7   |    50/155        |    No    | CONVERT, HEAL, RELIC_CAPTURE                       | ELITE_MONKS                     | —             |
+| VIKING_BERSERKERS             |   7   |   1   | 200 | 200 |   7   |   170/105        |    No    | FRENZY                                             | ELITE_VIKING_BERSERKERS         | —             |
+| CHINESE_CHU_KO_NU             |   7   |   3   | 150 | 150 |   7   |   125/105        |    No    | RAPID_FIRE, NO_MOVE_AND_ATTACK                     | ELITE_CHINESE_CHU_KO_NU         | —             |
+| TURKISH_JANISSARIES           |   7   |   3   | 250 | 175 |   7   |   145/110        |    No    | NO_MOVE_AND_ATTACK                                 | ELITE_TURKISH_JANISSARIES       | —             |
+| PERSIAN_WAR_ELEPHANTS         |   7   |   1   | 200 | 250 |   7   |   210/105        |    No    | CAUSES_FEAR                                        | ELITE_PERSIAN_WAR_ELEPHANTS     | —             |
+| CELTIC_WOAD_RAIDERS           |   7   |   1   | 200 | 200 |   7   |   200/115        |    No    | CAUSES_FEAR                                        | ELITE_CELTIC_WOAD_RAIDERS       | —             |
+| KNIGHTS_TEMPLAR               |  10   |   1   | 200 | 200 |   7   |   215/105        |   Yes    | ZEAL, PLAINS_CHARGE                                | ELITE_KNIGHTS_TEMPLAR           | —             |
+| SAMURAI                       |   9   |   1   | 250 | 250 |   7   |   215/70         |    No    | SEASONED_VETERAN                                   | ELITE_SAMURAI                   | —             |
+| THROWING_AXEMEN               |   7   |   1   | 225 | 250 |   7   |   210/70         |    No    | SKIRMISH, WOODSMAN                                 | ELITE_THROWING_AXEMEN           | —             |
+| LONGBOWMEN                    |   7   |   3   | 225 | 150 |   7   |   185/80         |    No    | VOLLEY                                             | ELITE_LONGBOWMEN                | —             |
+| MANGUDAI                      |  10   |   2   | 150 | 150 |   7   |   190/80         |    No    | FIRST_STRIKE                                       | ELITE_MANGUDAI                  | —             |
+| MAMELUKES                     |  10   |   1   | 250 | 200 |   7   |   225/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | ELITE_MAMELUKES                 | —             |
+| DOUBLE_HANDED_SWORDSMEN       |   7   |   1   | 250 | 250 |   7   |   175/50         |    No    | —                                                  | —                               | —             |
+| ELITE_PIKEMEN                 |   7   |   1   | 200 | 250 |   7   |   215/60         |    No    | ANTI_CAVALRY                                       | —                               | —             |
+| CHAMPIONS                     |   7   |   1   | 300 | 300 |   7   |   235/70         |    No    | —                                                  | —                               | ARENA         |
+| ELITE_ARCHERS                 |   7   |   3   | 200 | 200 |   7   |   190/75         |    No    | —                                                  | —                               | —             |
+| ARBALESTERS                   |   7   |   3   | 250 | 225 |   7   |   165/60         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | —             |
+| EXPERT_SKIRMISHERS            |   7   |   2   | 190 | 190 |   7   |   145/55         |    No    | SKIRMISH                                           | —                               | —             |
+| HEAVY_HORSE_ARCHERS           |  10   |   2   | 200 | 200 |   7   |   165/60         |    No    | —                                                  | —                               | —             |
+| HAND_CANNONEERS               |   7   |   3   | 300 | 225 |   7   |   190/75         |    No    | NO_MOVE_AND_ATTACK                                 | —                               | CHEMISTRY     |
+| CAVALIERS                     |  10   |   1   | 250 | 250 |   7   |   245/50         |   Yes    | PLAINS_CHARGE                                      | —                               | —             |
+| HEAVY_CAMELS                  |  10   |   1   | 250 | 250 |   7   |   260/55         |    No    | DESERT_CHARGE, SCARES_HORSES                       | —                               | —             |
+| PALADINS                      |  10   |   1   | 300 | 300 |   7   |   315/65         |   Yes    | PLAINS_CHARGE                                      | —                               | SQUIRES       |
+| BOMBARD_CANNONS               |   7   |   3   | 325 | 325 |   7   |    70/235        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | CHEMISTRY     |
+| HEAVY_SCORPIONS               |   7   |   3   | 400 | 300 |   7   |    80/250        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | SIEGE_ENG     |
+| SIEGE_RAMS                    |   7   |   1   | 500 | 375 |   7   |    70/230        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | SIEGE_ENG     |
+| TREBUCHET                     |   7   |   3   | 375 | 350 |   7   |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK  | —                               | SIEGE_ENG     |
+| ELITE_MONKS                   |   9   |   1   | 50  | 200 |   7   |    60/205        |    No    | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE     | —                               | —             |
+| ELITE_VIKING_BERSERKERS       |   7   |   1   | 250 | 250 |   7   |   220/90         |    No    | FRENZY                                             | —                               | —             |
+| ELITE_CHINESE_CHU_KO_NU       |   7   |   3   | 200 | 200 |   7   |   165/85         |    No    | RAPID_FIRE, NO_MOVE_AND_ATTACK                     | —                               | —             |
+| ELITE_TURKISH_JANISSARIES     |   7   |   3   | 300 | 225 |   7   |   190/100        |    No    | NO_MOVE_AND_ATTACK                                 | —                               | —             |
+| ELITE_PERSIAN_WAR_ELEPHANTS   |   7   |   1   | 250 | 300 |   7   |   275/85         |    No    | CAUSES_FEAR                                        | —                               | —             |
+| ELITE_CELTIC_WOAD_RAIDERS     |   7   |   1   | 250 | 250 |   7   |   260/100        |    No    | CAUSES_FEAR                                        | —                               | —             |
+| ELITE_KNIGHTS_TEMPLAR         |  10   |   1   | 250 | 250 |   7   |   285/85         |   Yes    | ZEAL, PLAINS_CHARGE                                | —                               | —             |
 
 *Hero attack stats are omitted here as they are covered in §8.2.*
 
@@ -645,7 +650,7 @@ Heroes enter the map damaged (50 HP) and inactive on the turn they are trained, 
 
 ### 8.4 Hero Respawn Rules
 - Heroes can be retrained at any friendly Church for **750 food and 750 gold**.
-- The hero returns on the **next turn** at full HP.
+- Hero respawn works exactly like training any other unit (§7.6): the hero enters the map at **50 HP**, inactive for the remainder of the turn they are trained, and becomes fully active at the start of the next turn.
 - This respawn mechanic is available in single-scenario custom games and multiplayer lobby games; it is **disabled** during campaign missions.
 
 ---
@@ -1066,12 +1071,12 @@ Experimental features are controlled via boolean flags selected during lobby/sce
 
 ### 17.2 Naval Unit Catalogue
 
-| Unit           | Speed | Range | ATK | DEF | Abilities       | Promotes To  |
-|----------------|-------|-------|-----|-----|-----------------|--------------|
-| TRANSPORT_BOAT | 4     | 1     | 0   | 100 | TRANSPORT       | —            |
-| FISHING_BOAT   | 3     | 1     | 50  | 50  | FISHING_NET     | —            |
-| SAILING_SHIP   | 4     | 1     | 100 | 100 | —               | BATTLE_SHIP  |
-| BATTLE_SHIP    | 3     | 2     | 150 | 150 | —               | —            |
+| Unit           | Speed | Range | ATK | DEF | Sight | Cost (F/G)  | Abilities       | Promotes To  |
+|----------------|-------|-------|-----|-----|-------|-------------|-----------------|--------------|
+| TRANSPORT_BOAT | 4     | 1     | 0   | 100 |  8    | 50 / 75     | TRANSPORT       | —            |
+| FISHING_BOAT   | 3     | 1     | 50  | 50  |  6    | 100 / 125   | FISHING_NET     | —            |
+| SAILING_SHIP   | 4     | 1     | 100 | 100 |  8    | 60 / 125    | —               | BATTLE_SHIP  |
+| BATTLE_SHIP    | 3     | 2     | 150 | 150 |  6    | 125 / 200   | —               | —            |
 
 Naval units may only traverse Ocean and River tiles, and must be trained at a Port.
 

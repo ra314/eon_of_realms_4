@@ -2,7 +2,7 @@
 ## Architecture Document
 **Version:** 1.3  
 **Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding)  
-**Companion documents:** `REQUIREMENTS.md` v0.72, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.71, `BACKGROUND.md`
 
 ---
 
@@ -206,6 +206,9 @@ pub struct UnitRecord {
     pub cost_food:          u32,   // base food training cost (heroes: always 750)
     pub cost_gold:          u32,   // base gold training cost (heroes: always 750)
     pub sight:              u8,
+    // Default sight is 7 for all units. Scout Cavalry has sight 10.
+    // Naval units: Transport Boat 8, Fishing Boat 6, Sailing Ship 8, Battle Ship 6.
+    // (See REQUIREMENTS §7.5 and §17.2 for the complete table.)
     pub is_horse:           bool,
     pub abilities:          AbilityFlags,
     pub promoted_unit:      Option<UnitKind>,
@@ -315,11 +318,12 @@ pub enum PowerEffect {
 
 pub enum PowerScope {
     SelfOnly,
-    SelfAndCardinalAdjFriendly,
+    SelfAndCardinalAdjFriendly,   // hero + cardinal-adjacent friendly (e.g. Joan's Inspiration, Minamoto's Inspiring General)
+    CardinalAdjFriendly,          // cardinal-adjacent friendly only, hero excluded (e.g. Saladin's Hit and Run, Minamoto's Guard)
     AllFriendly,
     VisibleFriendly,
     VisibleFriendlyRanged,
-    OctFriendly,               // 8-tile adjacency
+    OctFriendly,               // 8-tile adjacency, hero excluded (e.g. Genghis's Nomadic Travel)
     AdjOrDiagEnemy,
     VisibleEnemy,
 }
@@ -349,7 +353,6 @@ pub struct GameState {
     pub units:                 HashMap<UnitId, UnitInstance>,
     pub buildings:             HashMap<BuildingId, BuildingInstance>,
     pub pending_research:      Vec<PendingResearch>,     // cost paid; effect applies next turn
-    pub pending_hero_respawns: Vec<PendingRespawn>,
     pub wonder_timers:         HashMap<PlayerId, WonderTimer>,
     pub action_log:            ActionLog,
     pub message_log:           Vec<MessageLogEntry>,
@@ -378,7 +381,8 @@ pub struct PlayerState {
     pub food:            u32,
     pub gold:            u32,
     pub researched_techs: HashSet<TechId>,
-    pub visibility:      VisibilityMap,      // [[VisibilityState; MAP_MAX]; MAP_MAX]
+    #[serde(skip, default)]
+    pub visibility:      VisibilityMap,      // [[VisibilityState; MAP_MAX]; MAP_MAX]; not serialized — always initialized as all-Blackmap and recomputed by StartOfTurn
     pub unit_cap:        u32,                // cached; recomputed on income events
     pub tc_count:        u8,                 // cached; updated on build/destroy
     pub trade_improvements: u8,             // count of trade-rate-improving techs researched
@@ -476,7 +480,6 @@ pub enum Command {
     EmbarkUnit        { unit_id: UnitId, transport_id: UnitId },
     DisembarkUnit     { unit_id: UnitId, target_pos: TilePos },
     BeginAgeAdvance   { player_id: PlayerId },
-    BuyFromMarket     { player_id: PlayerId, kind: UnitKind },
     MergeUnit         { initiator_id: UnitId, target_id: UnitId },
     EndTurn           { player_id: PlayerId },
 }
@@ -614,10 +617,12 @@ The matchup table from §9.5 is declared as a data record (loaded from the same 
 ### 7.4 Cost Calculation
 
 ```
-final_cost = max(0, base_cost + civilization_flat_delta − tech_flat_reductions − hero_power_flat_reductions)
+final_cost = max(0, base_cost + civilization_flat_delta − tech_flat_reductions − hero_power_flat_reductions − civ_research_discount)
 ```
 
 `civilization_flat_delta` is a signed flat adjustment (negative for discounts, positive for upcharges) determined by looking up the item in the civilization's discount/upcharge lists and applying the category-specific delta defined in §2.2 of REQUIREMENTS.md. Items not listed in either list have a delta of 0.
+
+`civ_research_discount` applies only when `cost_kind` is Research: if `CivRecord.resource_bonus` is `ResearchCostFlat { delta }` (Mongols), the absolute value of `delta` (15) is subtracted from both food and gold components before clamping. This is checked inside `effective_cost` alongside the other modifier sources.
 
 Subtraction is saturating: the per-resource result is clamped to a minimum of 0 so the `u32` fields of `ResourceCost` can never underflow.
 
@@ -682,7 +687,7 @@ Algorithm:
 1. Clone the player's current `VisibilityMap`. Downgrade all `Visible` tiles to `FogOfWar`. `Blackmap` tiles remain `Blackmap`.
 2. Collect all sources of sight for the player: every friendly unit (sight from `UnitRecord.sight` + terrain `sight_boost` at their position) and every building with a vision radius.
 3. For each source, run a sight-budget BFS outward from the source tile. Each step consumes `TerrainRecord.sight_cost` from the budget. All tiles touched within budget are marked `Visible`.
-4. Apply the SPIES technology permanently-revealed set (stored in `PlayerState`; set once when SPIES is researched).
+4. Apply SPIES visibility: if the player has researched SPIES, query the current `MapState` to locate all enemy Town Center complex tiles (the TC tile plus all cardinally adjacent town buildings) and all enemy-owned Tower tiles, and mark them `Visible`. This is derived fresh from current map state on every call — no static set is stored. Town Center complexes and Towers built after SPIES was researched are therefore included automatically. See §19.3 and REQUIREMENTS §15.3.
 
 `recompute_visibility` is called by the `StartOfTurn` internal command handler. The resulting map replaces `PlayerState.visibility`.
 
@@ -781,7 +786,9 @@ pub fn calculate_turn_income(
 ) -> TurnIncome
 ```
 
-Income is the sum of: all building `food_income` and `gold_income` values (scaled by `current_hp / 100`, using integer arithmetic), relic income from Churches holding relics (base 200g/turn, 300g with ILLUMINATION), and tech income multipliers accumulated through `TechEffect::IncomePct` records.
+Income is the sum of: all building `food_income` and `gold_income` values (scaled by `current_hp / 100`, using integer arithmetic), relic income from Churches holding relics (base 200g/turn, 300g with ILLUMINATION), tech income multipliers accumulated through `TechEffect::IncomePct` records, and civilization resource bonuses from `CivRecord.resource_bonus` (`FarmIncomeFlat` applied to Mill and Farm buildings, `MineIncomeFlat` applied to Mine buildings; see §19.2).
+
+When the `NAVAL` experiment flag is enabled, Fishing Boat income is also included: for each friendly `UnitInstance` whose `UnitRecord.abilities` includes `FISHING_NET` and whose current tile is in `MapState.fish`, **150 food** is added to the player's income. This income is scaled by the Fishing Boat's own `current_hp / 100` (consistent with §5.8), contributing to both the total income sum and the unit cap calculation.
 
 The unit cap is recomputed after income is applied:
 `unit_cap = max(7, total_eod_resources / 100)` where `total_eod_resources` is the total food + gold income per turn (pre-tax, all sources).
@@ -829,13 +836,13 @@ pub fn auto_upgrade_list(
 ) -> Vec<(UnitId, UnitKind)>   // (unit to upgrade, new kind)
 ```
 
-`age_advance_eligible` checks that the player has researched at least the required number of technologies **from their current age** (not cumulatively across all ages) and has sufficient food and gold. The threshold per age transition is defined in `AgeAdvanceRecord` (3 techs from Dark Age to advance to Feudal, 7 from Feudal to Castle, 5 from Castle to Imperial). Only technologies whose `TechRecord.min_age` matches the player's current age are counted toward the threshold.
+`age_advance_eligible` checks that the player has researched at least the required number of technologies **from their current age** (not cumulatively across all ages) and has sufficient food and gold. The threshold per age transition is defined in `AgeAdvanceRecord` (3 techs from Dark Age to advance to Feudal, 7 from Feudal to Castle, 11 from Castle to Imperial). Only technologies whose `TechRecord.min_age` matches the player's current age are counted toward the threshold.
 
 Age advancement applies `auto_upgrade_list` by replacing each existing unit's `kind` with its promoted variant, updating ATK/DEF/stats from the new `UnitRecord`, and retaining HP, ribbon, and position. Hero stats are updated to the new age's values from `CivRecord.hero_age_stats`. All Market offers owned by the player are refreshed immediately after the age state is updated (see §8.10).
 
 ### 8.8 Unit Merge System (`systems/merge.rs`)
 
-Unit merging allows two units of the same `UnitKind`, both owned by the same player and both below 100 HP, to combine into one. This is a divergence from the original game; see §27 (Divergences).
+Unit merging allows two units of the same `UnitKind`, both owned by the same player and both below 100 HP, to combine into one. This is a divergence from the original game; see REQUIREMENTS §18.
 
 ```rust
 pub fn merge_eligible(
@@ -856,7 +863,7 @@ pub struct MergeResult {
 }
 ```
 
-**Eligibility:** Both units must have the same `UnitKind`, be owned by the same player (not just the same team), both have `hp < 100`, the initiator must have a remaining move action, and the initiator must be cardinally adjacent to the target after moving.
+**Eligibility:** Both units must have the same `UnitKind`, be owned by the same player (not just the same team), both have `hp < 100`, the initiator must not yet have acted (`has_acted = false`; it may have already moved), and the initiator must be cardinally adjacent to the target. The typical sequence is `MoveUnit` (sets `has_moved = true`, `has_acted` remains `false`) followed by `MergeUnit`.
 
 **Merge mechanic:** The player selects the initiator unit, moves it to be cardinally adjacent to the target, then selects the Merge action (displayed alongside Attack, Build, etc.). The initiator is removed from the map. The target gains HP up to a maximum of 100.
 
@@ -946,7 +953,7 @@ Purchasing a unit from the Market does **not** trigger a refresh of the remainin
 
 #### Cost surcharge
 
-The Market cost surcharge (+50 gold for non-mercenary units) is applied inside `effective_cost` when the cost context indicates a Market purchase. Mercenary units (`UnitRecord.is_mercenary = true`) never receive the surcharge. See §7.4 for the cost calculation path.
+Market purchases use the standard `TrainUnit { building_id, kind }` command, where `building_id` is the specific Market. `validate_command` checks that the requested unit kind appears in that Market's current `MarketOffer`. The cost surcharge (+50 gold for non-mercenary units) is applied inside `effective_cost` when the cost context indicates a Market building. Mercenary units (`UnitRecord.is_mercenary = true`) never receive the surcharge. See §7.4 for the cost calculation path.
 
 ### 8.11 Ruin Resolution (`systems/ruin.rs`)
 
@@ -1023,7 +1030,6 @@ pub enum MessageKind {
     //   Tech: logged with the tech id that was granted, or a "no techs available" note
     //   Unit: logged with the unit kind that was spawned, or a "no valid tile" note
     RandomEvent    { event: RandomEventKind },
-    HeroRespawnReady { civ: CivId },
     BuildingCaptured { building_id: BuildingId, new_owner: Option<PlayerId> },
     UnitCapWarning,
 }
@@ -1170,7 +1176,7 @@ Because all arithmetic is integer and the PRNG seed is part of `GameState`, the 
 
 To detect silent divergence (caused by bugs, not network issues), the host broadcasts a `StateHash` message at the end of every turn. The hash is a fast non-cryptographic hash (e.g. `xxHash`) of the bincode-serialized `GameState`. Each client independently hashes its local state at the same point and compares. On mismatch, the client sends `RequestResync` and the host responds with a full `StateSnapshot`. Resync is a recovery path, not a normal operation; its occurrence should be logged for debugging.
 
-Each player's `VisibilityMap` is derived state — it is recomputed at every `StartOfTurn` from unit/building positions and SPIES. It may therefore be excluded from the `StateHash` (and recomputed rather than stored on load), which keeps the per-turn hash cheap on large maps without weakening divergence detection, since any divergence in the inputs that produce visibility will already show up elsewhere in the hash.
+Each player's `VisibilityMap` is excluded from the `StateHash` and is not serialized (§19.3). It is always derived by re-running `recompute_visibility` from unit/building positions and the SPIES research flag. Any divergence in the inputs that produce visibility will already show up in the hash through the underlying state fields.
 
 ---
 
@@ -1424,7 +1430,7 @@ pub enum VisibilityState {
 }
 ```
 
-`VisibilityMap` is part of `PlayerState` and is fully serialized in `GameState`. The `SPIES` technology, once researched, causes `recompute_visibility` to dynamically include all enemy Town Center complex tiles (the TC tile itself, all cardinally adjacent town buildings, and all enemy-owned Towers) as permanently `Visible`, regardless of sight range. This is computed fresh each time `recompute_visibility` runs, so Town Center complexes built after SPIES was researched are also revealed. No static `HashSet<TilePos>` is stored; SPIES visibility is always derived from the current map state. This is a divergence from the original game; see §27.
+`VisibilityMap` is a field of `PlayerState` but is **not serialized** (`#[serde(skip, default)]`). It is always initialized as all-Blackmap at `MatchInit` and is fully reconstructed during replay by the `StartOfTurn` calls that invoke `recompute_visibility`. Because it is derived state, it is also excluded from the `StateHash` (§12.3). The `SPIES` technology, once researched, causes `recompute_visibility` to dynamically include all enemy Town Center complex tiles (the TC tile itself, all cardinally adjacent town buildings, and all enemy-owned Towers) as permanently `Visible`, regardless of sight range. This is computed fresh each time `recompute_visibility` runs, so Town Center complexes built after SPIES was researched are also revealed. No static `HashSet<TilePos>` is stored; SPIES visibility is always derived from the current map state. This is a divergence from the original game; see REQUIREMENTS §18.
 
 ### 19.4 BattleBreakdown
 
@@ -1469,7 +1475,7 @@ pub enum ModifierLabel {
 }
 ```
 
-### 19.5 PendingResearch and PendingRespawn
+### 19.5 PendingResearch
 
 ```rust
 pub struct PendingResearch {
@@ -1477,14 +1483,9 @@ pub struct PendingResearch {
     pub tech_id:    TechId,
     pub ready_turn: u32,     // turn on which the effect becomes active (submitted_turn + 1)
 }
-
-pub struct PendingRespawn {
-    pub player_id:          PlayerId,
-    pub hero_kind:          UnitKind,
-    pub ready_turn:         u32,     // turn on which the hero is ready to spawn
-    pub church_building_id: BuildingId,  // Church at which the hero will appear
-}
 ```
+
+Hero respawn does not require a separate pending structure. It is handled by a standard `TrainUnit { building_id: church_id, kind: hero_kind }` command (see REQUIREMENTS §8.4). The Church validates that the player's hero is not currently on the map and that hero respawn is enabled for the current game mode. The hero enters play at 50 HP and inactive, per §7.6.
 
 ### 19.6 ResourceCost
 
@@ -1556,8 +1557,9 @@ There can be at most one `WonderTimer` per player in `GameState.wonder_timers`. 
 
 **Town Center additional constraints:**
 - A new Town Center must be at least 7 tiles from any existing Town Center or white-flag tile, measured by Manhattan distance (inclusive on both ends — the existing TC/flag tile and the proposed TC tile both count toward the 7).
-- A Town Center may not be placed on a resource tile (`Wheat`, `GoldDeposit`). It may be placed on Ruin, Coin, or Goat tiles; if it is, the consumable effect is resolved first (as if a unit stepped on the tile), then the building is placed.
-- A Town Center may not be placed on a Relic tile.
+- A Town Center may not be placed on a resource tile (`Wheat`, `GoldDeposit`).
+- A Town Center may not be placed on a `relics` tile.
+- It may be placed on Ruin, Coin, or Goat tiles; if it is, the consumable effect is resolved first (as if a unit stepped on the tile), then the building is placed.
 
 `placement_valid` is a pure function over `&GameState` and `&GameData`. It is called both by `validate_command` (pre-mutation check) and by `query_build_positions` (to enumerate all valid positions for the UI).
 
@@ -1833,7 +1835,7 @@ Below are representative examples of the RON schema for each record type. These 
     defense_stat: 200,
     cost_food: 190,
     cost_gold: 45,
-    sight: 0,
+    sight: 7,
     is_horse: true,
     abilities: ["PLAINS_CHARGE"],
     promoted_unit: Some(CAVALIERS),

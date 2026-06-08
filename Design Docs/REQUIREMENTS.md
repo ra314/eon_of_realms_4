@@ -186,6 +186,51 @@ Here's the updated table with defense stat, cost, and sight columns added:
 | UNIVERSITY      | Imperial | Yes   | 0 / 0        | 20   | Late-game upgrades                                      | 300     | 450 / 300     | 7     |
 | WONDER          | Imperial | No    | 100 / 100    | 20   | Victory condition building; 2×2 footprint               | 1500    | 3000 / 2000   | 7     |
 
+### 5.2a Per-Building Unit Roster
+
+The following lists define the complete set of units each building can produce, organized by age. Only the units newly available at each age are listed; they remain available in all subsequent ages. Buildings not listed here produce no units.
+
+**TOWN_CENTER**
+- Dark Age: VILLAGER
+
+**BARRACKS**
+- Dark Age: MILITIA
+- Feudal Age: MEN_AT_ARMS, SPEARMEN
+- Castle Age: LONGSWORDSMEN, PIKEMEN
+- Imperial Age: DOUBLE_HANDED_SWORDSMEN, ELITE_PIKEMEN, CHAMPIONS
+
+**STABLE**
+- Dark Age: SCOUT_CAVALRY
+- Feudal Age: LIGHT_CAVALRY
+- Castle Age: KNIGHTS, CAMELS
+- Imperial Age: CAVALIERS, HEAVY_CAMELS, PALADINS
+
+**ARCHERY_RANGE**
+- Feudal Age: ARCHERS, SKIRMISHERS
+- Castle Age: ELITE_SKIRMISHERS, HORSE_ARCHERS, CROSSBOWMEN
+- Imperial Age: ELITE_ARCHERS, EXPERT_SKIRMISHERS, HEAVY_HORSE_ARCHERS, ARBALESTERS, HAND_CANNONEERS
+
+**SIEGE_WORKSHOP**
+- Castle Age: BATTERING_RAMS, SCORPIONS, ONAGERS
+- Imperial Age: SIEGE_RAMS, HEAVY_SCORPIONS, BOMBARD_CANNONS
+
+**CHURCH**
+- Castle Age: MONKS
+- Imperial Age: ELITE_MONKS
+
+**CASTLE** *(dynamic roster — see §5.3a for full mechanic)*
+- Castle Age: LONGSWORDSMEN, TREBUCHET, + 1 civ special
+- Imperial Age: DOUBLE_HANDED_SWORDSMEN, TREBUCHET, + 1 civ special
+
+**MARKET** *(mercenary pool only — see §5.9 for full mechanic)*
+- Castle Age: VIKING_BERSERKERS, CHINESE_CHU_KO_NU, PERSIAN_WAR_ELEPHANTS, TURKISH_JANISSARIES, CELTIC_WOAD_RAIDERS, KNIGHTS_TEMPLAR
+- Imperial Age: ELITE_VIKING_BERSERKERS, ELITE_CHINESE_CHU_KO_NU, ELITE_PERSIAN_WAR_ELEPHANTS, ELITE_TURKISH_JANISSARIES, ELITE_CELTIC_WOAD_RAIDERS, ELITE_KNIGHTS_TEMPLAR
+
+**PORT** *(Experimental — only active when `NAVAL` flag is enabled; see §17)*
+- Dark Age: FISHING_BOAT, TRANSPORT_BOAT
+- Feudal Age: SAILING_SHIP
+- Castle Age: BATTLE_SHIP
+
 ### 5.3 Special Unit Roster
 Special units are trained at the Castle:
 
@@ -196,6 +241,59 @@ Special units are trained at the Castle:
 | Longbowmen / Elite Longbowmen           | Britons      | Castle / Imperial |
 | Throwing Axemen / Elite Throwing Axemen | Franks       | Castle / Imperial |
 | Mamelukes / Elite Mamelukes             | Saracens     | Castle / Imperial |
+
+### 5.3a Castle Training Mechanic
+
+The Castle does not have a fixed unit roster. Its offer is assembled dynamically each time it is queried and consists of exactly the following units:
+
+1. **Age-appropriate sword unit** — always included, regardless of civilization. This is the same unit the game spawns from Ruins at the current age (see §12.2):
+   - Castle Age: LONGSWORDSMEN
+   - Imperial Age: DOUBLE_HANDED_SWORDSMEN
+
+2. **Trebuchet** — always included from Castle Age onwards.
+
+3. **Civilization special unit** — one unit determined by the owning player's civilization and current age:
+
+| Civilization | Castle Age        | Imperial Age           |
+|--------------|-------------------|------------------------|
+| Britons      | LONGBOWMEN        | ELITE_LONGBOWMEN       |
+| Franks       | THROWING_AXEMEN   | ELITE_THROWING_AXEMEN  |
+| Mongols      | MANGUDAI          | ELITE_MANGUDAI         |
+| Saracens     | MAMELUKES         | ELITE_MAMELUKES        |
+| Japanese     | SAMURAI           | ELITE_SAMURAI          |
+
+**Civilization Specials disabled:** When the `are_civ_specials_enabled` flag is off (configurable per scenario; see §13.2), the single civ special is replaced by **all five** civilizations' special units for the current age. This allows players in a no-specials game to still access the full special unit pool from the Castle.
+
+The Castle is only available from Castle Age onward, so it never offers a Dark or Feudal Age unit.
+
+### 5.9 Market Training Mechanic
+
+The Market does not have a fixed unit roster. Instead, it maintains a **randomly refreshed offer** of 3 units that changes dynamically during the match.
+
+#### Offer Refresh Triggers
+The Market's offer is recomputed at the start of the owning player's turn and whenever the player advances to a new age. The offer is recomputed independently for each Market a player owns.
+
+#### Pool Construction
+To build the candidate pool for a refresh, the engine collects all units that any building — other than the Town Center, Castle, Market, Church, and Port — would produce at the player's current age (using the same per-building age-to-units table defined in §5.2a). All units across those eligible buildings are merged into a single deduplicated candidate set.
+
+**Excluded buildings and their rationale:**
+- **Town Center** — Villager production is not a market commodity.
+- **Castle** — Civilization specials are gated behind the Castle intentionally and are not market-tradeable.
+- **Market** — Avoids self-reference.
+- **Church** — Monks are a religious unit category, not a mercenary commodity.
+- **Port** — Naval units cannot meaningfully be deployed from an inland Market. (Experimental; see §17.)
+
+The six mercenary unit types (see §7.2) are eligible members of this same pool, drawn from the Market's own building roster (§5.2a). There is no separate mercenary-only pool; the random draw is over all eligible units uniformly.
+
+#### Random Selection
+Three units are sampled without replacement from the candidate pool using the match RNG. The pool is constructed from all eligible buildings' rosters regardless of whether those buildings have actually been constructed by the player, so the candidate pool is always large enough to fill all three slots.
+
+#### Cost Surcharge
+- **Mercenary units** (the six types listed in §7.2 and their elite variants): no surcharge. Their base cost already incorporates the market premium.
+- **All other units** offered through the Market: **+50 gold** added to the unit's normal training cost (see §6.4).
+
+#### Offer Persistence
+The three offered units persist until the next refresh trigger (start of next turn or age-up). Purchasing one of the three offered units does not trigger a refresh of the remaining slots; the remaining two offers stay in place until the next scheduled refresh.
 
 ### 5.4 Building Placement Constraints
 1. **No Town Center, no buildings.** A player with zero Town Centers may only build a Town Center. No other building may be placed until at least one Town Center is standing.
@@ -301,7 +399,7 @@ $$\text{final\_cost} = \text{base\_cost} + \text{civilization\_flat\_delta} - \t
 All modifier sources use the same cost-reduction system; no special-casing per source is allowed.
 
 **Market Unit Purchases:**  
-Units purchased through the Market cost an additional **+50 gold** over the unit's normal training cost. This surcharge does not apply to mercenary units, whose base cost already incorporates this premium.
+Non-mercenary units purchased through the Market cost an additional **+50 gold** over the unit's normal training cost. Mercenary units (see §7.2) do not receive this surcharge; their base cost already incorporates the market premium. See §5.9 for a full description of how the Market offer is constructed.
 
 ---
 
@@ -322,7 +420,7 @@ Units purchased through the Market cost an additional **+50 gold** over the unit
 ### 7.2 Core Unit Classifications
 
 #### Mercenary Units
-Mercenaries are trained exclusively at the Market (including their elite variants). They cost the standard unit price plus a 50g premium.
+Mercenaries are a special unit category that can appear in the Market's random offer (see §5.9). Unlike regular military units, mercenaries have no dedicated production building — they are only accessible via the Market's random selection. Their base cost already incorporates the market premium, so they do **not** receive the additional +50 gold surcharge applied to non-mercenary units purchased through the Market.
 - Viking Berserkers / Elite Viking Berserkers
 - Chinese Chu Ko Nu / Elite Chinese Chu Ko Nu
 - Persian War Elephants / Elite Persian War Elephants

@@ -1142,3 +1142,7 @@ This section documents intentional mechanical divergences from the original *Age
 **10. Relic income**
 - Original Behaviour: Relics produce 100 gold per turn.
 - This Implementation: Relics produce 200 gold per turn to improve game balance and make them more desirable strategic objectives. See §6.1.
+
+**11. Stat calculation rounding**
+- Original Behaviour: Attack, defense, income, and other stat calculations are rounded to the nearest multiple of 5.
+- This Implementation: All fractional stats are floored to the nearest integer with no rounding to 5. This affects terrain bonuses, technology upgrades, veterancy multipliers, and any derived stat calculations. See §16.3.

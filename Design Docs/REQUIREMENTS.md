@@ -117,8 +117,9 @@ All terrain is defined by a data record. No terrain-specific logic is hardcoded;
 - `NAVAL_ONLY` — only naval units may traverse.
 - `SIEGE_BLOCKED` — siege units cannot enter.
 - `CAVALRY_BLOCKED` — cavalry units cannot enter.
-- `PLAINS_CHARGE_BONUS` — cavalry gain +33% ATK attacking units here without `PLAINS_CHARGE`.
-- `DESERT_CHARGE_BONUS` — camels gain +33% ATK attacking units here without `DESERT_CHARGE`.
+- `PLAINS_CHARGE_BONUS` — 
+- `DESERT_CHARGE_BONUS` — 
+- `WOODSMAN_BONUS` — 
 
 **Full terrain table:**
 
@@ -135,7 +136,7 @@ All terrain is defined by a data record. No terrain-specific logic is hardcoded;
 | BRIDGE          | 2     | 2     | 40   | 0     | 0      | —                               |
 | HILLS           | 3     | 2     | 20   | +1    | +2     | —                               |
 | HILLS_ROAD      | 1     | 2     | 20   | +1    | +2     | —                               |
-| FOREST          | 3     | 3     | 20   | −1    | 0      | —                               |
+| FOREST          | 3     | 3     | 20   | −1    | 0      | WOODSMAN_BONUS                  |
 | FORD            | 3     | 2     | 20   | 0     | 0      | SIEGE_BLOCKED                   |
 | SWAMP           | 3     | 3     | 20   | −1    | 0      | SIEGE_BLOCKED, CAVALRY_BLOCKED  |
 | MOUNTAIN        | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED                   |
@@ -188,13 +189,13 @@ Here's the updated table with defense stat, cost, and sight columns added:
 ### 5.3 Special Unit Roster
 Special units are trained at the Castle:
 
-| Unit                   | Civilization | Available Age |
-|------------------------|--------------|---------------|
-| Samurai / Elite Samurai             | Japanese  | Castle / Imperial |
-| Mangudai / Elite Mangudai           | Mongols   | Castle / Imperial |
-| Longbowmen / Elite Longbowmen       | Britons   | Castle / Imperial |
-| Throwing Axemen / Elite Throwing Axemen | Franks | Castle / Imperial |
-| Mamelukes / Elite Mamelukes         | Saracens  | Castle / Imperial |
+| Unit                                    | Civilization | Available Age     |
+|-----------------------------------------|--------------|-------------------|
+| Samurai / Elite Samurai                 | Japanese     | Castle / Imperial |
+| Mangudai / Elite Mangudai               | Mongols      | Castle / Imperial |
+| Longbowmen / Elite Longbowmen           | Britons      | Castle / Imperial |
+| Throwing Axemen / Elite Throwing Axemen | Franks       | Castle / Imperial |
+| Mamelukes / Elite Mamelukes             | Saracens     | Castle / Imperial |
 
 ### 5.4 Building Placement Constraints
 1. **No Town Center, no buildings.** A player with zero Town Centers may only build a Town Center. No other building may be placed until at least one Town Center is standing.
@@ -236,7 +237,7 @@ The following hard caps are enforced per player at all times:
 | Town Center | 4                                                                      | Always fixed at 4 maximum                      |
 | Castle      | Equal to the number of the player's Town Centers                       | Dynamic; scales as TCs are built               |
 | Port        | Equal to the Castle cap (i.e. equal to the number of Town Centers)     | Experimental; subject to change                |
-| Unit        | `max(7, floor(total_eod_resources / 100))`                            | See details below                              |
+| Unit        | `max(7, floor(total_eod_resources / 100))`                             | See details below                              |
 
 **Unit cap details:**  
 `total_eod_resources` is the total food and gold produced per day (end-of-day income, summed across all producing buildings, relics, and active modifiers). The unit cap grows naturally as a player's economy expands.

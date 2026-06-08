@@ -772,13 +772,28 @@ When the **Random Events** parameter is enabled, an event may trigger at the sta
 ### 12.2 Ruin Effects
 When a unit **ends its movement on (stops on)** a Ruin tile — not when merely passing through in transit — one of five outcomes is selected with equal probability. The Ruin tile is marked as explored and consumed upon resolution.
 
-| Outcome | Effect |
-|---------|--------|
-| COINS   | Player gains 100 gold. |
-| GOAT    | Player gains 100 food. |
+| Outcome | Effect                                                |
+|---------|-------------------------------------------------------|
+| COINS   | Player gains 100 gold.                                |
+| GOAT    | Player gains 100 food.                                |
 | DEATH   | The exploring unit loses 50 HP (can result in death). |
-| TECH    | Player receives one random unresearched technology. Priority: current age, then previous ages. If no technologies are available, logs a message and grants nothing. |
-| UNIT    | Spawns a new unit adjacent to the Ruin (located using an outward spiral search). The unit type is determined by the player's current age (see table below). If no adjacent tile is open, logs a message and spawns nothing. |
+| TECH    | Player receives one random unresearched technology.   |
+| UNIT    | Spawns a new unit adjacent to the Ruin                |
+
+For the top 3 outcomes, the game should log the event to the player.
+
+Tech: 
+The game tries to find an unresearched tech in the current age to provide (this includes ones that are not currently accessible due to building requirements).
+If there are no such techs, it continue to the the same thing in the previous age and so on.
+If there are no techs available to research at all (in this manner) the game shoud log this to the player.
+If a tech is researched in this manner, the game should log the name of the tech that was researched.
+
+Unit:
+The game attempts to spawn the unit adjacent to the tile of the ruin.
+The unit must be placed on a tile that is not occupied by another unit or building, and also a tile that is not a water tile.
+The game attempts to find such a tile by looking in a spiral starting from the ruin and growing larger on each iteration.
+If there are no tiles that the unit can be placed on the game should log this to the player.
+If a unit was spawned, the game should log the unit that the player received due to the ruin.
 
 **Ruin Unit Spawning by Age:**
 - **Dark Age:** Militia

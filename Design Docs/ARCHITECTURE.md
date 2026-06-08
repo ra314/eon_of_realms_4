@@ -223,7 +223,6 @@ pub const MAX_HP: u32 = 100;
 ```
 
 Unit unlocking is **not** stored on the unit. It is expressed solely via the unlocking technology's `TechEffect::UnlockUnit` effect (see §4.2 `TechEffect`); there is no `required_tech` field.
-```
 
 **BuildingRecord** captures the per-building static data matching the table in §5.2:
 

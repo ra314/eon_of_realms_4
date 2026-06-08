@@ -76,7 +76,7 @@ Progression follows four distinct eras:
 
 ### 3.2 Advancement Requirements
 
-| From Age | Cumulative Technologies | Food  | Gold  |
+| From Age | Techs from Current Age  | Food  | Gold  |
 |----------|-------------------------|-------|-------|
 | Dark     | 3                       | 500   | 500   |
 | Feudal   | 7                       | 1000  | 1000  |

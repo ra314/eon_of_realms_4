@@ -49,7 +49,7 @@ These constraints govern every design decision and are non-negotiable. They aris
 
 **Single mutation path.** All state changes go through one entry point: `apply_command`. No function outside `mutation/` may write to `GameState`.
 
-**Determinism is a hard constraint.** No floating-point arithmetic anywhere in game logic. The PRNG is seeded and the seed is part of serialized state. Same initial state + same command sequence = identical result on any machine, required for online sync and replay validity.
+**Determinism is a hard constraint.** No floating-point arithmetic anywhere in game logic. The PRNG is seeded and the seed is part of serialized state. Same initial state + same command sequence = identical result on any machine, required for online sync and replay validity. All map-based collections use `BTreeMap`/`BTreeSet` to guarantee deterministic iteration order for serialization and PRNG consumption.
 
 **Single serialization path.** The same `GameState` struct is used for single-player saves, multiplayer auto-saves, and replay seed states. No divergent formats or shadow structs.
 
@@ -148,12 +148,12 @@ aok-gdext/src/
 
 ```rust
 pub struct GameData {
-    pub terrain:      HashMap<TerrainType, TerrainRecord>,
-    pub units:        HashMap<UnitKind, UnitRecord>,
-    pub buildings:    HashMap<BuildingKind, BuildingRecord>,
-    pub techs:        HashMap<TechId, TechRecord>,
-    pub civs:         HashMap<CivId, CivRecord>,
-    pub hero_powers:  HashMap<CivId, Vec<HeroPowerRecord>>,  // index = power slot (0..3)
+    pub terrain:      BTreeMap<TerrainType, TerrainRecord>,
+    pub units:        BTreeMap<UnitKind, UnitRecord>,
+    pub buildings:    BTreeMap<BuildingKind, BuildingRecord>,
+    pub techs:        BTreeMap<TechId, TechRecord>,
+    pub civs:         BTreeMap<CivId, CivRecord>,
+    pub hero_powers:  BTreeMap<CivId, Vec<HeroPowerRecord>>,  // index = power slot (0..3)
     pub age_advance:  [AgeAdvanceRecord; 3],                 // Dark→Feudal, Feudal→Castle, Castle→Imperial
     pub ruin_units:   [UnitKind; 4],                         // indexed by Age (0 = Dark)
     pub events:       Vec<RandomEventRecord>,
@@ -372,10 +372,10 @@ pub struct GameState {
     pub phase:                 TurnPhase,
     pub players:               [PlayerState; 4],
     pub map:                   MapState,
-    pub units:                 HashMap<UnitId, UnitInstance>,
-    pub buildings:             HashMap<BuildingId, BuildingInstance>,
+    pub units:                 BTreeMap<UnitId, UnitInstance>,
+    pub buildings:             BTreeMap<BuildingId, BuildingInstance>,
     pub pending_research:      Vec<PendingResearch>,     // cost paid; effect applies next turn
-    pub wonder_timers:         HashMap<PlayerId, WonderTimer>,
+    pub wonder_timers:         BTreeMap<PlayerId, WonderTimer>,
     pub action_log:            ActionLog,
     pub message_log:           Vec<MessageLogEntry>,
 }
@@ -402,7 +402,7 @@ pub struct PlayerState {
     pub age:             Age,
     pub food:            u32,
     pub gold:            u32,
-    pub researched_techs: HashSet<TechId>,
+    pub researched_techs: BTreeSet<TechId>,
     #[serde(skip, default)]
     pub visibility:      VisibilityMap,      // [[VisibilityState; MAP_MAX]; MAP_MAX]; not serialized — always initialized as all-Blackmap and recomputed by StartOfTurn
     pub unit_cap:        u32,                // cached; recomputed on income events
@@ -463,14 +463,14 @@ pub struct MapState {
     pub width:            u16,
     pub height:           u16,
     pub tiles:            Vec<TerrainType>,                    // flat [y * width + x]
-    pub units:            HashMap<TilePos, UnitId>,            // spatial index
-    pub buildings:        HashMap<TilePos, BuildingId>,
-    pub relics:           HashSet<TilePos>,
-    pub ruins:            HashSet<TilePos>,
-    pub pickups:          HashMap<TilePos, PickupKind>,        // Goat, Coin (one-time, consumed on use)
-    pub resource_tiles:   HashMap<TilePos, ResourceTileKind>,  // Wheat, GoldDeposit (permanent)
-    pub fish:             HashSet<TilePos>,                    // experimental
-    pub white_flag_tiles: HashMap<TilePos, BuildingId>,        // former TC tile → the BuildingId of the TC
+    pub units:            BTreeMap<TilePos, UnitId>,            // spatial index
+    pub buildings:        BTreeMap<TilePos, BuildingId>,
+    pub relics:           BTreeSet<TilePos>,
+    pub ruins:            BTreeSet<TilePos>,
+    pub pickups:          BTreeMap<TilePos, PickupKind>,        // Goat, Coin (one-time, consumed on use)
+    pub resource_tiles:   BTreeMap<TilePos, ResourceTileKind>,  // Wheat, GoldDeposit (permanent)
+    pub fish:             BTreeSet<TilePos>,                    // experimental
+    pub white_flag_tiles: BTreeMap<TilePos, BuildingId>,        // former TC tile → the BuildingId of the TC
                                                                // that originally stood there. Retained after
                                                                // TC destruction so that capture_connected_buildings
                                                                // can identify the correct neutral complex by

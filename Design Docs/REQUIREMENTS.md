@@ -482,7 +482,7 @@ Abilities are a closed enum. Combat logic queries the set; it never branches on 
 | BUILDINGS_ONLY   | May only attack buildings (Implicitly suppresses counterattacks; see §15.2)         |
 | BUILD            | May build and repair buildings                                                      |
 | CAUSES_FEAR      | Opponent always suffers −25% ATK and DEF                                            |
-| CONVERT          | May attempt to convert enemy units (20% base; see §10.3)                            |
+| CONVERT          | May attempt to convert enemy units (not heros) (20% base; see §10.3)                |
 | DESERT_CHARGE    | +33% ATK attacking units on Desert terrain that lack DESERT_CHARGE                  |
 | FIRST_STRIKE     | Always strikes first, even defending; ties = both strike simultaneously             |
 | FISHING_NET      | Can gather Fish resource tiles (Experimental, see §17)                              |

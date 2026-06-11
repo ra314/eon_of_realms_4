@@ -1,7 +1,7 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.3  
-**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding); deterministic ID counters (next_unit_id / next_building_id) added to GameState with alloc_unit_id / alloc_building_id helpers; action_log removed from GameState — it is now held separately alongside GameState, passed into apply_command, and owned by GameEngine and SaveFile  
+**Version:** 1.4  
+**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding); deterministic ID counters (next_unit_id / next_building_id) added to GameState with alloc_unit_id / alloc_building_id helpers; action_log removed from GameState — it is now held separately alongside GameState, passed into apply_command, and owned by GameEngine and SaveFile; income stacking order specified (replace-then-multiply: flat civ bonus substitutes base value, then HP-scale, then IncomePct multipliers); civ_specials=false definition reconciled (removes cost modifiers and special-unit exclusivity only; heroes and hero powers unaffected; heroes_enabled is an independent orthogonal flag); mutual FIRST_STRIKE resolution specified (simultaneous pre-damage exchange, counterattack step skipped, RAPID_FIRE/ZEAL still apply to survivors)  
 **Companion documents:** `REQUIREMENTS.md` v0.71, `BACKGROUND.md`
 
 ---
@@ -791,7 +791,7 @@ pub fn preview_battle(input: &BattleInput) -> BattleResult   // identical logic;
 The sequence in `resolve_battle` follows §9.4 exactly:
 
 1. Compute `attacker_effective_atk` and `defender_effective_def` via `modifier::stack`.
-2. Resolve FIRST_STRIKE ordering. A unit strikes first if it has the `FIRST_STRIKE` ability, or conditionally: `ANTI_CAVALRY` grants FIRST_STRIKE when its opponent is in the `Cavalry` category, and `SKIRMISH` grants FIRST_STRIKE when its opponent is a melee unit (`attack_range == 1`). The attacker goes first unless the defender has (conditional or unconditional) first strike and the attacker does not; if both sides have it, the strikes are simultaneous.
+2. Resolve FIRST_STRIKE ordering. A unit strikes first if it has the `FIRST_STRIKE` ability, or conditionally: `ANTI_CAVALRY` grants FIRST_STRIKE when its opponent is in the `Cavalry` category, and `SKIRMISH` grants FIRST_STRIKE when its opponent is a melee unit (`attack_range == 1`). The attacker goes first unless the defender has (conditional or unconditional) first strike and the attacker does not; if both sides have it, we proceed as if neither side has a first strike advantage.
 3. Attacker deals `damage = (attacker_effective_atk / (2 × defender_effective_def)) × 100` to defender, clamped to `[0, defender.hp]`.
 4. If defender survives and counterattack is not suppressed (`NO_COUNTERATTACK` absent and `BUILDINGS_ONLY` absent when attacker is not a building):
    a. Recompute `defender_effective_atk` using post-damage HP.
@@ -860,6 +860,14 @@ pub fn calculate_turn_income(
 ```
 
 Income is the sum of: all building `food_income` and `gold_income` values (scaled by `current_hp / 100`, using integer arithmetic), relic income from Churches holding relics (base 200g/turn, 300g with ILLUMINATION), tech income multipliers accumulated through `TechEffect::IncomePct` records, and civilization resource bonuses from `CivRecord.resource_bonus` (`FarmIncomeFlat` applied to Mill and Farm buildings, `MineIncomeFlat` applied to Mine buildings; see §19.2).
+
+**Income stacking order — flat civ bonuses vs. percentage tech multipliers.** For any building whose income is affected by both a civilization flat bonus and one or more `TechEffect::IncomePct` multipliers, the following fixed order applies:
+
+1. **Replace:** Substitute the flat civ value for the building's base `food_income` or `gold_income` in `BuildingRecord`. For example, if the Franks' `FarmIncomeFlat(55)` applies to Mills and Farms, each such building starts with an income of 55 (not the base 50 recorded in `BuildingRecord`).
+2. **Scale by HP:** Multiply the replaced value by `current_hp / 100` (integer, as normal).
+3. **Apply percentage techs:** Apply `TechEffect::IncomePct` multipliers additively to the HP-scaled result: `income_after_pct = hp_scaled × (1 + Σ pct / 100)`.
+
+A civ that has both a flat bonus and researched a +10% income tech therefore computes, for a full-HP Mill: `55 × 1.10 = 60` (integer: `55 × 110 / 100 = 60`), not `50 × 1.10 + 5 = 60` nor `50 × 1.10 = 55`. The replace-then-multiply order is the canonical rule; it is implemented once in `calculate_turn_income` and is not overridable by data.
 
 When the `NAVAL` experiment flag is enabled, Fishing Boat income is also included: for each friendly `UnitInstance` whose `UnitRecord.abilities` includes `FISHING_NET` and whose current tile is in `MapState.fish`, **150 food** is added to the player's income. This income is scaled by the Fishing Boat's own `current_hp / 100` (consistent with §5.8), contributing to both the total income sum and the unit cap calculation.
 
@@ -971,6 +979,10 @@ The offer always contains exactly:
 1. The age-appropriate sword infantry unit (`LONGSWORDSMEN` at Castle Age, `DOUBLE_HANDED_SWORDSMEN` at Imperial Age).
 2. `TREBUCHET` (always included from Castle Age onwards).
 3. If `MatchConfig.civ_specials` is `true`: the civilization's special unit for the current age (looked up from `CivRecord`). If `civ_specials` is `false`: all five civilizations' special units for the current age.
+
+**`civ_specials` flag — authoritative definition.** When `MatchConfig.civ_specials` is `false`, the following are removed: civilization cost discounts and cost upcharges (all entries in `CivRecord.cost_modifiers`), and the civilization's unique special unit exclusivity (it becomes available to all players via the Castle, as described in point 3 above). The following are **not** removed: hero units (they remain trainable from their civilization's Town Center), hero base stats (`CivRecord.hero_age_stats`), and hero powers (`HeroPowerRecord` entries). In other words, `civ_specials = false` levels the economic and unit-roster plane but does not touch heroes. This resolves any apparent conflict with documentation that says civs become "completely equal" — that phrase refers only to cost and roster symmetry, not to hero capabilities.
+
+**`heroes_enabled` interaction.** `MatchConfig.heroes_enabled` is an independent flag. When `heroes_enabled` is `false`, hero units cannot be trained and have no powers regardless of `civ_specials`. When `heroes_enabled` is `true` and `civ_specials` is `false`, heroes are fully active (their powers apply normally) — hero powers are **not** a "civ bonus" gated by `civ_specials`. The two flags are orthogonal and may be set independently.
 
 This function is called by `validate_command` (for `TrainUnit` from a Castle), by the query path (`query_train_options`), and by the `TrainUnit` apply path to confirm the unit is in the current offer before training. It is pure and requires no stored state on the `BuildingInstance`.
 

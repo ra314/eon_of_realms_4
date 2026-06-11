@@ -368,7 +368,9 @@ Features gated by experiment flags (currently only `NAVAL`) are excluded from `G
 pub struct GameState {
     pub config:                MatchConfig,
     pub prng:                  PrngState,    // the GAME PRNG (ruin/conversion/random events only); see §15
-    pub turn_number:           u32,
+    pub round_number:          u32,          // incremented in EndTurn when active_player wraps back to a
+                                             // lower index; starts at 1. Used by TimeLimit, SurviveNTurns,
+                                             // PendingResearch, and DialogTrigger::TurnStart.
     pub active_player:         PlayerId,
     pub phase:                 TurnPhase,
     pub players:               [PlayerState; 4],
@@ -597,7 +599,7 @@ On each player's turn the following sequence of `apply_command` calls occurs (so
 
 `StartOfTurn` applies turn-start income, resolves `pending_research` whose delay has expired, applies random events (if enabled), recomputes visibility, emits income message log entries, and **resets per-turn unit action state for the active player's units**: `has_moved` and `has_acted` are cleared to `false`, and `is_newly_trained` is cleared so that units trained on the previous turn become active.
 
-`EndTurn` cleanup **expires StatMods**: every `StatMod` with `ModExpiry::EndOfCurrentTurn` is removed, and every `ModExpiry::AfterTurns(n)` is decremented (removed when it reaches 0). It then advances `active_player`, skipping eliminated players.
+`EndTurn` cleanup **expires StatMods**: every `StatMod` with `ModExpiry::EndOfCurrentTurn` is removed, and every `ModExpiry::AfterTurns(n)` is decremented (removed when it reaches 0). It then advances `active_player`, skipping eliminated players. If the next non-eliminated player has a lower index than the player who just ended their turn (i.e. the turn order wrapped around), `round_number` is incremented. This is robust to mid-game eliminations: each increment happens exactly once per full rotation of whoever is still alive, with no dependence on a headcount that changes over time.
 
 ---
 
@@ -898,7 +900,7 @@ pub fn apply_pending_research(
 ) -> Vec<TechEffect>   // effects to apply at turn start
 ```
 
-Research is turn-delayed: `StartResearch` deducts the cost and adds a `PendingResearch` entry. `apply_pending_research` (called in `StartOfTurn`) resolves entries that have been pending for one full turn and returns the effects to apply. Effects are then dispatched through `apply_command` entries.
+Research is turn-delayed: `StartResearch` deducts the cost and adds a `PendingResearch` entry with `ready_after` set to the current `round_number`. `apply_pending_research` (called in `StartOfTurn`) resolves entries where `state.round_number > entry.ready_after` and returns the effects to apply. Effects are then dispatched through `apply_command` entries. In a multiplayer game this means research completes at the start of the researching player's next turn in the following round — at most one full rotation of all players after submission.
 
 ### 8.7 Age Advance (`systems/age.rs`)
 
@@ -1342,7 +1344,7 @@ pub fn next_ai_command(
 
 Each call to `next_ai_command` is a pure function over the current `GameState`. It evaluates the position, selects one action, and returns it. The caller submits it via `apply_command`, receives the new `GameState`, and calls `next_ai_command` again with the updated state. This loop continues until `None` is returned or `EndTurn` is submitted.
 
-The AI uses its **own PRNG**, entirely separate from the game PRNG (`GameState.prng`, which is reserved for ruin/conversion/random-event resolution — see §15). The AI PRNG is seeded once at the start of the AI's turn from a deterministic function of the current game state (e.g. `match_id`, `turn_number`, and `player_id`) and is then advanced normally across that turn's decisions, so repeated tie-breaks within a turn differ. It is ephemeral: it is not stored in `GameState` and not recorded in the `ActionLog`. Replay does not re-run the AI — it re-applies the AI's resulting `Command`s from the log — so AI decisions remain deterministic without ever touching the game PRNG sequence.
+The AI uses its **own PRNG**, entirely separate from the game PRNG (`GameState.prng`, which is reserved for ruin/conversion/random-event resolution — see §15). The AI PRNG is seeded once at the start of the AI's turn from a deterministic function of the current game state (e.g. `match_id`, `round_number`, and `player_id`) and is then advanced normally across that turn's decisions, so repeated tie-breaks within a turn differ. It is ephemeral: it is not stored in `GameState` and not recorded in the `ActionLog`. Replay does not re-run the AI — it re-applies the AI's resulting `Command`s from the log — so AI decisions remain deterministic without ever touching the game PRNG sequence.
 
 ### 14.2 Personalities
 
@@ -1445,7 +1447,8 @@ pub struct PlayerConfig {
 pub enum VictoryCondition {
     Conquest,                  // destroy all of every enemy's units AND buildings
     Wonder { turns_required: u32 },
-    TimeLimit { days: u32 },   // game ends at the day limit; highest Empire Points wins (20/40/60)
+    TimeLimit { days: u32 },   // game ends when round_number exceeds days (checked at the
+                               // turn-order wrap in EndTurn); highest Empire Points wins (20/40/60)
 }
 
 bitflags! {
@@ -1571,7 +1574,8 @@ pub enum ModifierLabel {
 pub struct PendingResearch {
     pub player_id:  PlayerId,
     pub tech_id:    TechId,
-    pub ready_turn: u32,     // turn on which the effect becomes active (submitted_turn + 1)
+    pub ready_after: u32,    // round_number at submission time; effect becomes active when
+                             // state.round_number > ready_after (i.e. the following round)
 }
 ```
 
@@ -1829,7 +1833,7 @@ pub enum PlayerRole {
 }
 ```
 
-Objective **condition logic is bespoke per-mission code compiled into `aok-engine`**, dispatched by the mission identifier in `MatchConfig` (`MatchMode::Campaign { mission_index, .. }`) and evaluated against `&GameState`. This keeps campaign objectives flexible — a mission may express creative, civilization-themed win conditions in code — while win detection stays in the engine, never in the frontend. The `ObjectiveKind` variants above are a library of common reusable conditions that mission code may evaluate as pure predicates over `&GameState`; `Custom { condition_id }` dispatches to a mission-specific hook for anything bespoke. No objective stores internal progress (`SurviveNTurns` simply compares `state.turn_number` against its threshold).
+Objective **condition logic is bespoke per-mission code compiled into `aok-engine`**, dispatched by the mission identifier in `MatchConfig` (`MatchMode::Campaign { mission_index, .. }`) and evaluated against `&GameState`. This keeps campaign objectives flexible — a mission may express creative, civilization-themed win conditions in code — while win detection stays in the engine, never in the frontend. The `ObjectiveKind` variants above are a library of common reusable conditions that mission code may evaluate as pure predicates over `&GameState`; `Custom { condition_id }` dispatches to a mission-specific hook for anything bespoke. No objective stores internal progress (`SurviveNTurns` simply compares `state.round_number` against its threshold, making it player-count-agnostic).
 
 A generic system owns each objective's **display text** and **done/not-done boolean status**. After relevant state mutations the engine re-evaluates the active mission's objectives, emits `ObjectiveStateChanged { objective_id, satisfied }` when a status flips, and emits `MatchOver` when all primary objectives are satisfied. Bonus objectives are checked independently; satisfying them adds to `EmpirePoints` but does not end the match.
 
@@ -1845,7 +1849,7 @@ pub struct DialogEntry {
 
 pub enum DialogTrigger {
     MatchStart,
-    TurnStart { turn: u32 },
+    TurnStart { turn: u32 },        // fires when state.round_number == turn (checked at round boundary)
     ObjectiveCompleted { objective_id: ObjectiveId },
     UnitKilled { unit_kind: UnitKind, owner: PlayerRole },
     AgeReached { age: Age },

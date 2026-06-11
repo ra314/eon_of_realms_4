@@ -336,6 +336,7 @@ pub enum PowerEffect {
     TrainCostDelta { food: i32, gold: i32 },
     ResearchCostDelta { food: i32, gold: i32 },
     AtkVsBuildingsPct { pct: i32 },
+    AtkVsResourceBuildingsPct { pct: i32 },  // +ATK vs Mills, Mines, Farms (Minamoto's Pillage)
 }
 
 pub enum PowerScope {
@@ -820,7 +821,7 @@ pub fn power_affected_units(
 The `ActivateHeroPower` command handler in `mutation/apply.rs` calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` to resolve the affected-unit set **once, at activation**. It then applies the power's effects to that set:
 
 - **Instantaneous effects** (`HpDelta`, `ResourceDelta`, and the flat cost-delta effects) are applied immediately and store nothing further.
-- **Transient stat effects** (`AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsBuildingsPct`) are applied by pushing a `StatMod` (§5.3) onto each affected unit, with `expires` set from the power's `PowerDuration` (`CurrentTurnOnly` → `ModExpiry::EndOfCurrentTurn`; `Persistent` → `ModExpiry::AfterTurns(n)`).
+- **Transient stat effects** (`AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsBuildingsPct`, `AtkVsResourceBuildingsPct`) are applied by pushing a `StatMod` (§5.3) onto each affected unit, with `expires` set from the power's `PowerDuration` (`CurrentTurnOnly` → `ModExpiry::EndOfCurrentTurn`; `Persistent` → `ModExpiry::AfterTurns(n)`).
 
 Because the affected set is fixed at activation by attaching the `StatMod`s then, the effect does not change as units move during the turn (snapshot-at-activation semantics). `collect_modifiers` simply reads each unit's stored `stat_mods`; there is no central activation registry to consult, and no re-derivation of power effects from `GameData` at combat time. StatMods are expired by the end-of-turn lifecycle step (§6.4).
 

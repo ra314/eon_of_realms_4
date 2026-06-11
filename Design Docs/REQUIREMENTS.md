@@ -275,7 +275,7 @@ The Castle does not have a fixed unit roster. Its offer is assembled dynamically
 | Saracens     | MAMELUKES         | ELITE_MAMELUKES        |
 | Japanese     | SAMURAI           | ELITE_SAMURAI          |
 
-**Civilization Specials disabled:** When the `are_civ_specials_enabled` flag is off (configurable per scenario; see §13.2), the single civ special is replaced by **all five** civilizations' special units for the current age. This allows players in a no-specials game to still access the full special unit pool from the Castle.
+**Civilization Specials disabled:** When the `civ_specials` flag is off (configurable per scenario; see §13.2), the single civ special is replaced by **all five** civilizations' special units for the current age. This allows players in a no-specials game to still access the full special unit pool from the Castle.
 
 The Castle is only available from Castle Age onward, so it never offers a Dark or Feudal Age unit.
 

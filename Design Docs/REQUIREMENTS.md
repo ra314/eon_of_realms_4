@@ -888,6 +888,8 @@ Technologies are structured as data records. Each technology expresses its effec
 
 ### 12.1 Random Events
 When the **Random Events** parameter is enabled, an event may trigger at the start of any turn. Events are expressed as data records.
+These effects only apply to the active player.
+Birth Boon ignores the unit_cap, and can cause the player to exceed it.
 
 | Event             | Effect                                      |
 |-------------------|---------------------------------------------|
@@ -921,6 +923,7 @@ The unit must be placed on a tile that is not occupied by another unit or buildi
 The game attempts to find such a tile by looking in a spiral starting from the ruin and growing larger on each iteration.
 If there are no tiles that the unit can be placed on the game should log this to the player.
 If a unit was spawned, the game should log the unit that the player received due to the ruin.
+This is allowed to exceed the unit cap.
 
 **Ruin Unit Spawning by Age:**
 - **Dark Age:** Militia

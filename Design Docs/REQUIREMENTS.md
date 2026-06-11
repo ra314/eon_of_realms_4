@@ -562,7 +562,7 @@ Here's the updated unit table with cost, defense, and sight data merged in:
 | BOMBARD_CANNONS               |   7   |   3   | 325 | 325 |   7   |    70/235        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK               | —                               | CHEMISTRY     |
 | HEAVY_SCORPIONS               |   7   |   3   | 400 | 300 |   7   |    80/250        |    No    | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY   | —                               | SIEGE_ENG     |
 | SIEGE_RAMS                    |   7   |   1   | 500 | 375 |   7   |    70/230        |    No    | NO_COUNTERATTACK, BUILDINGS_ONLY                   | —                               | SIEGE_ENG     |
-| TREBUCHET                     |   7   |   3   | 375 | 350 |   7   |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK  | —                               | SIEGE_ENG     |
+| TREBUCHET                     |   7   |   3   | 375 | 350 |   7   |    75/255        |    No    | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK  | —                               | —             |
 | ELITE_MONKS                   |   9   |   1   | 50  | 200 |   7   |    60/205        |    No    | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE     | —                               | —             |
 | ELITE_VIKING_BERSERKERS       |   7   |   1   | 250 | 250 |   7   |   220/90         |    No    | FRENZY                                             | —                               | —             |
 | ELITE_CHINESE_CHU_KO_NU       |   7   |   3   | 200 | 200 |   7   |   165/85         |    No    | RAPID_FIRE, NO_MOVE_AND_ATTACK                     | —                               | —             |

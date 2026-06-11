@@ -1,7 +1,7 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
 **Version:** 1.3  
-**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding)  
+**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding); deterministic ID counters (next_unit_id / next_building_id) added to GameState with alloc_unit_id / alloc_building_id helpers  
 **Companion documents:** `REQUIREMENTS.md` v0.71, `BACKGROUND.md`
 
 ---
@@ -375,6 +375,8 @@ pub struct GameState {
     pub map:                   MapState,
     pub units:                 BTreeMap<UnitId, UnitInstance>,
     pub buildings:             BTreeMap<BuildingId, BuildingInstance>,
+    pub next_unit_id:          u32,          // monotonic counter; advanced by alloc_unit_id()
+    pub next_building_id:      u32,          // monotonic counter; advanced by alloc_building_id()
     pub pending_research:      Vec<PendingResearch>,     // cost paid; effect applies next turn
     pub wonder_timers:         BTreeMap<PlayerId, WonderTimer>,
     pub action_log:            ActionLog,
@@ -383,6 +385,22 @@ pub struct GameState {
 ```
 
 The match identifier is available via `config.match_id` and is not duplicated here. Transient hero-power effects are no longer tracked in a central activation registry; they are stored as TTL'd `StatMod`s on the affected `UnitInstance`s (see §5.3 and §8.4).
+
+**Deterministic ID allocation.** `next_unit_id` and `next_building_id` are the sole source of fresh identifiers. The two helper functions below are the only call sites; no other code may construct a `UnitId` or `BuildingId` from a counter:
+
+```rust
+/// Returns a fresh UnitId and advances the counter. Called inside apply_command
+/// whenever a unit enters play (TrainUnit, ruin UNIT spawn, Birth Boon).
+pub fn alloc_unit_id(state: &mut GameState) -> UnitId {
+    let id = UnitId(state.next_unit_id);
+    state.next_unit_id += 1;
+    id
+}
+
+/// Similar for buildings.
+```
+
+Both counters start at `1` in a freshly initialised `GameState` (IDs begin at 1; 0 is reserved as a sentinel).
 
 pub enum TurnPhase {
     Income,          // start-of-turn income applied (not a player-visible phase; resolved immediately)

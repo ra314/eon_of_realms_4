@@ -43,7 +43,7 @@ These constraints govern every design decision and are non-negotiable. They aris
 
 **No hardcoded game rules.** Terrain movement costs, unit stats, ability sets, tech effects, hero power conditions and effects, building production rosters, civilization bonuses — all are declared as data records loaded at startup. Adding a new unit, terrain type, technology, civilization, or ability means adding a data record, not editing logic. No `match unit_kind { ... }` branches in combat, movement, or income code.
 
-**Single modifier stack.** Every stat mutation (terrain bonuses, ability matchups, tech bonuses, hero power effects, veteran ribbons, type-advantage modifiers) routes through one composable system. The effective stat at any moment is `base × (1 + Σ additive_pct_bonuses)`. There are no parallel mutation paths.
+**Single modifier stack.** All stat and resource mutations share one composable `ModifierSource` enum and a single set of composition functions — no parallel mutation paths. Three query surfaces cover the full domain: `effective_atk`/`effective_def` (combat stat modifiers), `calculate_turn_income` (income modifiers — `IncomePct`, `FlatIncome`, civ bonuses, HP scaling), and `effective_cost` (training/research cost modifiers — `CostFlat`, civ discount/premium table, hero power flat reductions). Each query calls `collect_modifiers` over the same `ModifierSource` enum; they differ only in which variant subsets are relevant.
 
 **Pure functions over state.** Combat resolution, HP decay, pathfinding, income calculation, and cost computation are pure functions. They take state and data as input and return results; they do not mutate shared state. This enables full unit-test coverage with no Godot context and supports deterministic replay.
 
@@ -259,7 +259,7 @@ pub struct BuildingRoster {
 }
 ```
 
-The Castle's  is **not** read from ; it is assembled dynamically at query time by  (§8.9). The Market's offer is likewise not a static roster; it is constructed by  (§8.10). For all other buildings the roster is read directly from .
+The Castle's `unit_roster` is **not** read from `BuildingRoster`; it is assembled dynamically at query time by `castle_training_offer` (§8.9). The Market's offer is likewise not a static roster; it is constructed by `refresh_market_offer` (§8.10). For all other buildings the roster is read directly from `BuildingRecord.unit_roster`.
 
 **TechRecord** expresses its effect through a typed enum so the engine never needs to branch on tech names:
 
@@ -302,6 +302,7 @@ pub enum BuildingTargetPredicate {
     SpecificKind (BuildingKind),  // e.g. HOARDINGS targets Castle only
     All,                          // e.g. MASONRY and ARCHITECTURE target all buildings
 }
+```
 
 No system code ever matches on `TechId`. The engine reads `TechEffect` variants and routes them to the appropriate subsystem. Adding a technology that fits an existing `TechEffect` variant requires zero engine changes. Techs that modify type-advantage matchups (FLAMING_ARROWS, SAPPERS, BOMBARDMENT) are expressed as `UnitStatPct` entries with the appropriate delta; see §7.3.
 
@@ -403,6 +404,7 @@ pub fn alloc_unit_id(state: &mut GameState) -> UnitId {
 
 Both counters start at `1` in a freshly initialised `GameState` (IDs begin at 1; 0 is reserved as a sentinel).
 
+```rust
 pub enum TurnPhase {
     Income,          // start-of-turn income applied (not a player-visible phase; resolved immediately)
     Planning,        // player is submitting commands
@@ -459,6 +461,13 @@ pub struct UnitInstance {
 /// power). The affected-unit set is resolved once at activation and a StatMod is
 /// pushed onto each affected unit; it expires per `expires`. Because these live
 /// on the unit, they are part of serialized `GameState` and the determinism hash.
+///
+/// `source` carries the `ModifierSource` variant that `collect_modifiers` will
+/// return when it reads this `StatMod` during a combat query. For hero-power stat
+/// effects this is always `ModifierSource::HeroPowerBonus { pct }`, which the
+/// `build_battle_breakdown` helper then labels in the pre-battle preview UI.
+/// No re-derivation from `GameData` occurs at combat time; the variant (and its
+/// `pct` payload) is baked in at activation.
 pub struct StatMod {
     pub atk_pct:     i32,
     pub def_pct:     i32,
@@ -621,7 +630,12 @@ pub enum ModifierSource {
     TechBonus         { pct: i32 },            // from a researched TechEffect::UnitStatPct
     BuildingTechBonus { pct: i32 },            // from a researched TechEffect::BuildingStatPct (buildings only)
     AdjacentTower     { count: u8 },           // town buildings: +25% DEF per cardinally-adjacent allied Tower
-    HeroPowerBonus    { pct: i32 },            // from a HeroPowerEffect active this turn
+    HeroPowerBonus    { pct: i32 },            // from a HeroPowerEffect active this turn;
+                                               // stored as StatMod.source on each affected unit
+                                               // at activation (see §5.3). collect_modifiers reads
+                                               // UnitInstance.stat_mods and yields this variant
+                                               // directly; build_battle_breakdown uses it as the
+                                               // label in the pre-battle preview UI.
     VeteranBonus      { ribbons: u8 },         // each ribbon contributes +15%
     FrenzyOverride,                            // FRENZY: substitute hp=100 for effective_atk calc
     VolleyBonus       { pct: i32 },            // VOLLEY: +33% if own hp > 50

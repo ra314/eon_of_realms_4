@@ -852,7 +852,7 @@ Technologies are structured as data records. Each technology expresses its effec
 | MERCHANTS      | Market         | 150 / 450   | All mercenaries −25 gold                        |
 | REDEMPTION     | Church         | 150 / 450   | Monks/Elite Monks +5% heal amount               |
 | FERVOR         | Church         | 150 / 450   | Monks/Elite Monks +5% conversion chance         |
-| SANCITY        | Church         | 150 / 450   | Monks/Elite Monks +25% DEF                      |
+| SANCTITY       | Church         | 150 / 450   | Monks/Elite Monks +25% DEF                      |
 | MURDER_HOLES   | University     | 95 / 280    | Tower +25% DEF                                  |
 | MASONRY        | University     | 150 / 450   | All buildings +5% DEF                           |
 

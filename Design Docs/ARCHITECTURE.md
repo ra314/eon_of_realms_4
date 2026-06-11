@@ -278,7 +278,7 @@ pub enum TechEffect {
     BuildingStatPct { target: BuildingTargetPredicate, stat: StatKind, pct: i32 },
     // Used by: HOARDINGS (Castle +35% DEF), MASONRY/ARCHITECTURE (all buildings +5% DEF),
     //          MURDER_HOLES (Tower +25% DEF), TOWN_WATCH/TOWN_PATROL (TC DEF and sight),
-    //          SANCITY/ATONEMENT/FAITH (Monks — targeted as units via UnitStatPct).
+    //          SANCTITY/ATONEMENT/FAITH (Monks — targeted as units via UnitStatPct).
     IncomePct       { target: IncomeTargetPredicate, pct: i32 },
     FlatIncome      { target: IncomeTargetPredicate, amount: i32 },
     CostFlat        { target: CostTargetPredicate, food_delta: i32, gold_delta: i32 },

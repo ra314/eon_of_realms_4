@@ -1379,15 +1379,15 @@ PRNG is used only for: ruin outcome selection, conversion success rolls, and ran
 
 These are hard requirements from §16.2:
 
-| Requirement | Target | Implementation approach |
-|---|---|---|
-| Full turn resolution | < 16 ms | Batch all `apply_command` calls for a turn; no per-command I/O |
-| Pathfinding on 200×200 map | < 5 ms | A* with integer priority queue; `reachable_tiles` uses Dijkstra-style BFS with early exit at move budget |
-| Vision recompute | < 5 ms per player | Sight BFS with a flat bitset visibility accumulator; early exit when budget exhausted |
-| State serialization (full) | < 5 ms | `bincode` on `GameState`; pre-allocated buffer |
-| AI turn generation | < 16 ms shared with turn resolution | Depth-limited search; configurable by difficulty |
+| Requirement                | Target                              | Implementation approach                                                                                  |
+|----------------------------|-------------------------------------|----------------------------------------------------------------------------------------------------------|
+| Full turn resolution       | < 16 ms                             | Batch all `apply_command` calls for a turn; no per-command I/O                                           |
+| Pathfinding on 200×200 map | < 5 ms                              | A* with integer priority queue; `reachable_tiles` uses Dijkstra-style BFS with early exit at move budget |
+| Vision recompute           | < 5 ms per player                   | Sight BFS with a flat bitset visibility accumulator; early exit when budget exhausted                    |
+| State serialization (full) | < 5 ms                              | `bincode` on `GameState`; pre-allocated buffer                                                           |
+| AI turn generation         | < 16 ms shared with turn resolution | Depth-limited search; configurable by difficulty                                                         |
 
-All measurements are on a single-threaded workload. No async I/O or threading is used in the engine core. The `aok-gdext` layer may offload AI turn generation (`next_ai_command` loop) to a thread pool, but the engine itself is single-threaded and the state is `!Send` within a turn.
+All measurements are on a single-threaded workload. No async I/O or threading is used in the engine core. 
 
 ---
 

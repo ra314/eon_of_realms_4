@@ -157,11 +157,24 @@ Goats and Coin Piles are map pickups. A unit captures them when it **ends its mo
 ## 5. Buildings & Infrastructure
 
 ### 5.1 Building Record Fields
-- Name, available age, HP, defense_boost, vision radius
-- `food_income` / `gold_income` per turn (at full HP; scales with HP%)
-- `is_town_building` flag
-- List of `produced_units` per age
-- Purpose description
+
+| Field               | Notes                                                                                                         |
+|---------------------|---------------------------------------------------------------------------------------------------------------|
+| `kind`              | Canonical building identifier (enum)                                                                          |
+| `min_age`           | Earliest age at which the building can be constructed                                                         |
+| `is_town_building`  | Must be placed cardinally adjacent to a Town Center; transfers ownership on TC capture                        |
+| `food_income`       | Base food income per turn (at full HP; scales with `current_hp / 100`)                                        |
+| `gold_income`       | Base gold income per turn (at full HP; scales with `current_hp / 100`)                                        |
+| `defense_boost`     | Percentage DEF bonus granted to any unit occupying this building's tile                                       |
+| `defense_stat`      | Building's own base defense strength, used when the building is targeted in combat                            |
+| `cost_food`         | Base food construction cost                                                                                   |
+| `cost_gold`         | Base gold construction cost                                                                                   |
+| `sight`             | Vision radius; all buildings currently 7                                                                      |
+| `footprint`         | Tile footprint size: 1 = 1×1, 2 = 2×2 (Castle, Wonder)                                                       |
+| `building_category` | Category used for `buildings_allowed` terrain checks                                                          |
+| `unit_roster`       | Units this building produces, keyed by the age at which they first become available (see §5.2a)               |
+
+*Note: Maximum HP is a global constant (100) shared by all units and buildings. It is not stored per building.*
 
 ### 5.2 Full Building List
 
@@ -370,10 +383,10 @@ Since max HP is always 100, `current_hp` is also the percentage of full income p
 - A message log entry is emitted showing total food and gold income gained each turn.
 
 ### 6.3 Resource Trading & Market Transactions
-Town Centers support food ↔ gold trading. Markets improve the trade rate via TRADING / BANKING / GUILDS technologies.
+Town Centers support food ↔ gold trading. Markets improve the trade rate via TRADING / BANKING / GUILDS technologies, plus OPEN_PORTS when the `NAVAL` experiment flag is enabled (§17.5).
 
 **Trade Rate Formula:**  
-The base trade rate is **250 of the resource given up for 100 of the resource received**. Each trade-rate improvement (from TRADING, OPEN_PORTS, BANKING, GUILDS) reduces the give-up amount by 25, additively:
+The base trade rate is **250 of the resource given up for 100 of the resource received**. Each trade-rate improvement (from TRADING, BANKING, GUILDS, and optionally OPEN_PORTS) reduces the give-up amount by 25, additively:
 
 $$\text{give\_amount} = \text{TRADE\_RATE\_BASE} - (\text{TRADE\_REDUCTION\_PER\_LEVEL} \times \text{num\_trade\_improvements})$$
 
@@ -381,13 +394,15 @@ $$\text{receive\_amount} = 100$$
 
 Where `TRADE_RATE_BASE = 250` and `TRADE_REDUCTION_PER_LEVEL = 25`.
 
-| Improvements | Give | Receive |
-|--------------|------|---------|
-| 0            | 250  | 100     |
-| 1            | 225  | 100     |
-| 2            | 200  | 100     |
-| 3            | 175  | 100     |
-| 4            | 150  | 100     |
+`num_trade_improvements` is a count of how many of these technologies have been researched, tracked as `trade_improvements: u8` on `PlayerState`. OPEN_PORTS is only available when the `NAVAL` flag is enabled; in a non-naval game the maximum improvement count is 3, giving a minimum give-amount of 175.
+
+| Improvements | Give    | Receive | Notes              |
+|--------------|---------|---------|-------------------|
+| 0            | 250     | 100     |                   |
+| 1            | 225     | 100     |                   |
+| 2            | 200     | 100     |                   |
+| 3            | 175     | 100     |                   |
+| 4            | 150     | 100     | NAVAL mode only   |
 
 ### 6.4 Cost Modifiers
 Costs are computed as:
@@ -438,17 +453,25 @@ Scorpions, Onagers, Trebuchet, Bombard Cannons, and Heavy Scorpions.
 
 ### 7.3 Unit Record Fields
 
-| Field               | Notes                                                            |
-|---------------------|------------------------------------------------------------------|
-| `name`              | Canonical unit identifier (enum)                                 |
-| `speed`             | Base move points per turn                                        |
-| `attack_range`      | Tiles (1 = melee)                                                |
-| `attack_stat`       | Base attack strength                                             |
-| `is_horse`          | True for horse cavalry (relevant to SCARES_HORSES ability)       |
-| `abilities`         | Set of SpecialAbility flags                                      |
-| `promoted_unit_name`| Unit this becomes when the player advances an age (optional)     |
+| Field               | Notes                                                                                     |
+|---------------------|-------------------------------------------------------------------------------------------|
+| `name`              | Canonical unit identifier (enum)                                                          |
+| `speed`             | Base move points per turn                                                                 |
+| `attack_range`      | Tiles (1 = melee). This is the unit's fixed base range, not a derived value               |
+| `attack_stat`       | Base attack strength (0 for heroes — their stats are age-dependent; see §8.2)             |
+| `defense_stat`      | Base defense strength (0 for heroes — their stats are age-dependent; see §8.2)            |
+| `cost_food`         | Base food training cost (heroes: always 750)                                              |
+| `cost_gold`         | Base gold training cost (heroes: always 750)                                              |
+| `sight`             | Vision radius. Default is 7 for all units. Scout Cavalry has sight 10. See §17.2 for naval unit sight values |
+| `is_horse`          | True for horse cavalry (relevant to SCARES_HORSES ability)                                |
+| `abilities`         | Set of SpecialAbility flags                                                               |
+| `promoted_unit`     | Unit this becomes when the player advances an age (optional)                              |
+| `category`          | Unit category (Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk)                  |
+| `is_mercenary`      | True for mercenary units; these are only accessible via the Market and carry no surcharge |
+| `is_hero`           | True for hero units; base ATK/DEF are read from CivRecord rather than this record        |
+| `civ_exclusive`     | The civilization this unit belongs to, if any (heroes and special units)                 |
 
-*Note: Defense and HP are determined separately and are not part of the unit data proto. Sight values are defined below in the unit table. All units have a sight of 7 except Scout Cavalry (sight 10). See §17.2 for naval unit sight values.*
+*Note: Maximum HP is a global constant (100) shared by all units and buildings. It is not stored per unit.*
 
 ### 7.4 Special Abilities Catalogue
 Abilities are a closed enum. Combat logic queries the set; it never branches on unit type.
@@ -733,7 +756,7 @@ Specific technologies replace (rather than stack with) the base matchup modifier
 | SAPPERS           | All infantry        | INFANTRY vs BUILDING    | +0.50 (replaces +0.33) |
 | BOMBARDMENT       | Battleships         | BATTLESHIP vs BUILDING  | +0.50 (replaces base)  |
 
-The `BALLISTICS` technology gives ranged siege units a flat +25% ATK bonus. This is additive with the type-advantage modifier in the ATK calculation.
+The `BALLISTICS` technology gives ranged siege units (those with base `attack_range` > 1 in their record) a flat +25% ATK bonus. This is additive with the type-advantage modifier in the ATK calculation.
 
 ### 9.6 Unit vs. Building Combat
 - Units with the `UNITS_ONLY` ability cannot attack buildings.
@@ -849,7 +872,7 @@ Technologies are structured as data records. Each technology expresses its effec
 | HOARDINGS      | Castle         | 250 / 750   | Castle +35% DEF                                      |
 | SPIES          | Castle         | 300 / 900   | All enemy Town complexes permanently sighted (§15.3) |
 | GUILDS         | Market         | 300 / 900   | Gold income +5%; improves trade rate                 |
-| ATONEMENT      | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
+| ATONEMENT      | Church         | 250 / 750   | Monks/Elite Monks +5% heal amount                    |
 | PRINTING       | Church         | 250 / 750   | Monks/Elite Monks +5% conversion chance              |
 | ILLUMINATION   | Church         | 250 / 750   | Relic gold income +50%                               |
 | FAITH          | Church         | 250 / 750   | Monks/Elite Monks +25% DEF                           |
@@ -857,7 +880,7 @@ Technologies are structured as data records. Each technology expresses its effec
 | SIEGE_ENG      | University     | 250 / 750   | Unlocks Imperial Age siege units                     |
 | ARCHITECTURE   | University     | 250 / 750   | All buildings +5% DEF                                |
 | CHEMISTRY      | University     | 250 / 750   | Unlocks Hand Cannoneers and Bombard Cannons          |
-| BALLISTICS     | University     | 300 / 900   | Siege units with range > 1 gain +25% ATK             |
+| BALLISTICS     | University     | 300 / 900   | Siege units with base `attack_range` > 1 gain +25% ATK. "Range" here refers to the unit's fixed `attack_range` field in its record, not a terrain- or ability-modified value |
 
 ---
 

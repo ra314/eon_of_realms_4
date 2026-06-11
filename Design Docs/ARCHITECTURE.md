@@ -107,7 +107,7 @@ aok-engine/src/
 │   ├── conversion.rs     # resolve_conversion(), conversion_chance()
 │   ├── merge.rs          # merge_eligible(), merge_result()
 │   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age(); see §8.11
-│   ├── building.rs       # placement_valid(), capture_connected_buildings(), castle_training_offer(), refresh_market_offer(), market_training_pool()
+│   ├── building.rs       # placement_valid(), capture_connected_buildings(), castle_training_offer(), refresh_market_offer()
 │   ├── scoring.rs        # calculate_empire_points()
 │   └── ai/
 │       ├── mod.rs
@@ -148,15 +148,20 @@ aok-gdext/src/
 
 ```rust
 pub struct GameData {
-    pub terrain:     HashMap<TerrainType, TerrainRecord>,
-    pub units:       HashMap<UnitKind, UnitRecord>,
-    pub buildings:   HashMap<BuildingKind, BuildingRecord>,
-    pub techs:       HashMap<TechId, TechRecord>,
-    pub civs:        HashMap<CivId, CivRecord>,
-    pub hero_powers: HashMap<CivId, Vec<HeroPowerRecord>>,  // index = power slot (0..3)
-    pub age_advance: [AgeAdvanceRecord; 3],                 // Dark→Feudal, Feudal→Castle, Castle→Imperial
-    pub ruin_units:  [UnitKind; 4],                         // indexed by Age (0 = Dark)
-    pub events:      Vec<RandomEventRecord>,
+    pub terrain:      HashMap<TerrainType, TerrainRecord>,
+    pub units:        HashMap<UnitKind, UnitRecord>,
+    pub buildings:    HashMap<BuildingKind, BuildingRecord>,
+    pub techs:        HashMap<TechId, TechRecord>,
+    pub civs:         HashMap<CivId, CivRecord>,
+    pub hero_powers:  HashMap<CivId, Vec<HeroPowerRecord>>,  // index = power slot (0..3)
+    pub age_advance:  [AgeAdvanceRecord; 3],                 // Dark→Feudal, Feudal→Castle, Castle→Imperial
+    pub ruin_units:   [UnitKind; 4],                         // indexed by Age (0 = Dark)
+    pub events:       Vec<RandomEventRecord>,
+    pub market_pools: [Vec<UnitKind>; 4],                    // indexed by Age (0 = Dark); precomputed at
+                                                              // load time. Each pool lists all units eligible
+                                                              // for Market offers at that age (non-TC/Castle/
+                                                              // Market/Church/Port building rosters + mercenaries).
+                                                              // Static per age; never rebuilt at runtime.
 }
 ```
 
@@ -200,9 +205,9 @@ bitflags! {
 ```rust
 pub struct UnitRecord {
     pub speed:              u8,
-    pub attack_range:       u8,
+    pub attack_range:       u8,    // fixed base range from the unit record; never derived at runtime
     pub attack_stat:        u32,   // 0 for heroes (stat is age-dependent; see CivRecord)
-    pub defense_stat:       u32,
+    pub defense_stat:       u32,   // 0 for heroes (stat is age-dependent; see CivRecord)
     pub cost_food:          u32,   // base food training cost (heroes: always 750)
     pub cost_gold:          u32,   // base gold training cost (heroes: always 750)
     pub sight:              u8,
@@ -269,17 +274,34 @@ pub struct TechRecord {
 }
 
 pub enum TechEffect {
-    UnitStatPct  { target: UnitTargetPredicate, stat: StatKind, pct: i32 },
-    IncomePct    { target: IncomeTargetPredicate, pct: i32 },
-    FlatIncome   { target: IncomeTargetPredicate, amount: i32 },
-    CostFlat     { target: CostTargetPredicate, food_delta: i32, gold_delta: i32 },
-    BuildCostPct { pct: i32 },
+    UnitStatPct     { target: UnitTargetPredicate, stat: StatKind, pct: i32 },
+    BuildingStatPct { target: BuildingTargetPredicate, stat: StatKind, pct: i32 },
+    // Used by: HOARDINGS (Castle +35% DEF), MASONRY/ARCHITECTURE (all buildings +5% DEF),
+    //          MURDER_HOLES (Tower +25% DEF), TOWN_WATCH/TOWN_PATROL (TC DEF and sight),
+    //          SANCITY/ATONEMENT/FAITH (Monks — targeted as units via UnitStatPct).
+    IncomePct       { target: IncomeTargetPredicate, pct: i32 },
+    FlatIncome      { target: IncomeTargetPredicate, amount: i32 },
+    CostFlat        { target: CostTargetPredicate, food_delta: i32, gold_delta: i32 },
+    BuildCostPct    { pct: i32 },
     TradeRateImprovement,
-    SightBonus   { target: SightTargetPredicate, delta: u8 },
-    UnlockUnit   { unit: UnitKind },
+    SightBonus      { target: SightTargetPredicate, delta: u8 },
+    UnlockUnit      { unit: UnitKind },
     SpiesEffect,          // special case: handled by vision system (see §19.3)
 }
-```
+
+/// Predicate scoping which units a CostFlat or UnitStatPct tech effect applies to.
+pub enum CostTargetPredicate {
+    Category    (UnitCategory),   // all units of the given category
+    IsMercenary,                  // all units with UnitRecord.is_mercenary = true
+                                  // (used by MERCHANTS: all mercenaries −25 gold)
+    SpecificUnit (UnitKind),
+}
+
+/// Predicate scoping which buildings a BuildingStatPct effect applies to.
+pub enum BuildingTargetPredicate {
+    SpecificKind (BuildingKind),  // e.g. HOARDINGS targets Castle only
+    All,                          // e.g. MASONRY and ARCHITECTURE target all buildings
+}
 
 No system code ever matches on `TechId`. The engine reads `TechEffect` variants and routes them to the appropriate subsystem. Adding a technology that fits an existing `TechEffect` variant requires zero engine changes. Techs that modify type-advantage matchups (FLAMING_ARROWS, SAPPERS, BOMBARDMENT) are expressed as `UnitStatPct` entries with the appropriate delta; see §7.3.
 
@@ -296,9 +318,9 @@ pub struct HeroPowerRecord {
 pub enum PowerCondition {
     Always,
     HasVisibleEnemies,
-    HasAdjOrDiagEnemies,
-    HasAdjacentFriendlies,
-    HasOctFriendlies,
+    HasAdjOrDiagEnemies,       // at least one enemy in the 8 immediately surrounding tiles (range-1, all directions)
+    HasAdjacentFriendlies,     // at least one friendly in the 4 cardinal tiles
+    HasAdjDiagFriendlies,      // at least one friendly in the 8 immediately surrounding tiles (range-1, all directions)
     HasVisibleFriendlyRanged,
     IsOnTownCenter,
     HasVisibleFriendlies,
@@ -323,8 +345,8 @@ pub enum PowerScope {
     AllFriendly,
     VisibleFriendly,
     VisibleFriendlyRanged,
-    OctFriendly,               // 8-tile adjacency, hero excluded (e.g. Genghis's Nomadic Travel)
-    AdjOrDiagEnemy,
+    AdjDiagFriendly,              // the 8 immediately surrounding friendly units, hero excluded (e.g. Genghis's Nomadic Travel)
+    AdjOrDiagEnemy,               // the 8 immediately surrounding enemy units
     VisibleEnemy,
 }
 ```
@@ -448,7 +470,13 @@ pub struct MapState {
     pub pickups:          HashMap<TilePos, PickupKind>,        // Goat, Coin (one-time, consumed on use)
     pub resource_tiles:   HashMap<TilePos, ResourceTileKind>,  // Wheat, GoldDeposit (permanent)
     pub fish:             HashSet<TilePos>,                    // experimental
-    pub white_flag_tiles: HashSet<TilePos>,                    // former TC tiles; original owner not retained
+    pub white_flag_tiles: HashMap<TilePos, BuildingId>,        // former TC tile → the BuildingId of the TC
+                                                               // that originally stood there. Retained after
+                                                               // TC destruction so that capture_connected_buildings
+                                                               // can identify the correct neutral complex by
+                                                               // matching connected_tc_id, rather than relying
+                                                               // on adjacency BFS (which is ambiguous when two
+                                                               // nearby TCs have both been destroyed).
 }
 
 pub enum PickupKind { Goat, Coin }
@@ -505,7 +533,9 @@ Commands are `Serialize + Deserialize`. They are the unit of the action log and 
 
 ### 6.2 Validation
 
-`validate_command(state, data, cmd) -> Result<(), CommandError>` is a pure function that checks all preconditions before any mutation occurs. It must be called before `apply_command`. Validation is exhaustive: it covers ownership, action availability, range checks, tech prerequisites, resource sufficiency, placement constraints, and ability eligibility. Validation never mutates state.
+`validate_command(state, data, cmd) -> Result<(), CommandError>` is a pure function that checks all preconditions before any mutation occurs. Validation is exhaustive: it covers ownership, action availability, range checks, tech prerequisites, resource sufficiency, placement constraints, and ability eligibility. Validation never mutates state.
+
+**Double-call contract:** `validate_command` is called twice per player command by design. The first call is made by the caller (the Godot frontend for UI queries, or the network layer for online games) and is advisory — it gates what the UI surfaces to the player. The second call is made inside `apply_command` itself and is the authoritative check; if it fails, `apply_command` returns an error and no mutation occurs. The re-validation inside `apply_command` must never be removed as a performance optimisation. This ensures that bugs in the calling layer (e.g. the frontend presenting a stale reachability result) cannot corrupt state.
 
 The Godot frontend calls the validation path before showing any action as available in the UI, ensuring the UI cannot surface illegal actions.
 
@@ -521,7 +551,7 @@ pub fn apply_command(
 
 This is the **only function that produces a new `GameState`**. It:
 
-1. Re-validates the command (for `EngineCommand::Player`; double-check, as validation may also be called separately for UI queries). `EngineCommand::Internal` steps are engine-generated and are not subject to player-command validation.
+1. **Re-validates the command** (for `EngineCommand::Player`). This is intentional: `validate_command` is called twice per player command by design — once by the caller (frontend UI query or network layer) and once here. The re-validation inside `apply_command` is the **authoritative check**; the earlier call is advisory only and must not be removed as a performance optimisation. `EngineCommand::Internal` steps are engine-generated and are not subject to player-command validation.
 2. Applies all state mutations
 3. Produces a `Vec<GameEvent>` (audio cues, message log entries, visibility updates)
 4. Appends the `EngineCommand` and its PRNG snapshot to the action log as an `ActionEntry`
@@ -560,16 +590,20 @@ All sources of stat modification are expressed as a single enum:
 
 ```rust
 pub enum ModifierSource {
-    TerrainDef       { pct: i32 },           // from occupying tile's defense_boost
-    TerrainRange     { delta: i32 },          // from occupying or target tile's range_boost
-    AbilityMatchup   { pct: i32 },            // ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR,
+    TerrainDef        { pct: i32 },           // from occupying tile's defense_boost (units only)
+    BuildingOccupied  { pct: i32 },           // unit standing on a building tile: uses building.defense_boost
+                                               // instead of terrain DEF (mutually exclusive with TerrainDef)
+    TerrainRange      { delta: i32 },          // from occupying or target tile's range_boost
+    AbilityMatchup    { pct: i32 },            // ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR,
                                                // PLAINS_CHARGE, DESERT_CHARGE, WOODSMAN
-    TypeAdvantage    { pct: i32 },            // cavalry vs. infantry, siege vs. building, etc.
-    TechBonus        { pct: i32 },            // from a researched TechEffect::UnitStatPct
-    HeroPowerBonus   { pct: i32 },            // from a HeroPowerEffect active this turn
-    VeteranBonus     { ribbons: u8 },         // each ribbon contributes +15%
-    FrenzyOverride,                           // FRENZY: substitute hp=100 for effective_atk calc
-    VolleyBonus      { pct: i32 },            // VOLLEY: +33% if own hp > 50
+    TypeAdvantage     { pct: i32 },            // cavalry vs. infantry, siege vs. building, etc.
+    TechBonus         { pct: i32 },            // from a researched TechEffect::UnitStatPct
+    BuildingTechBonus { pct: i32 },            // from a researched TechEffect::BuildingStatPct (buildings only)
+    AdjacentTower     { count: u8 },           // town buildings: +25% DEF per cardinally-adjacent allied Tower
+    HeroPowerBonus    { pct: i32 },            // from a HeroPowerEffect active this turn
+    VeteranBonus      { ribbons: u8 },         // each ribbon contributes +15%
+    FrenzyOverride,                            // FRENZY: substitute hp=100 for effective_atk calc
+    VolleyBonus       { pct: i32 },            // VOLLEY: +33% if own hp > 50
 }
 ```
 
@@ -585,26 +619,42 @@ pub fn effective_atk(
     hp_override: Option<u32>,              // used for counterattack recalculation post-damage
 ) -> u32
 
-/// Returns the effective defense stat for a unit at its current tile, against a
+/// Returns the effective defense stat for a unit or building at its current tile, against a
 /// specific opponent. The opponent is required for matchup-based DEF modifiers
 /// (ANTI_CAVALRY +83% DEF vs Cavalry, SCARES_HORSES +33% DEF vs horses,
 /// CAUSES_FEAR -25% DEF imposed by the opponent).
+///
+/// **Building DEF rules:**
+/// Buildings do not benefit from terrain modifiers. Instead, a building's effective DEF is:
+///   `base_def × (1 + Σ pct_modifiers)`
+/// where pct_modifiers include:
+/// - `BuildingStatPct` tech effects targeting that building (e.g. HOARDINGS, MASONRY, ARCHITECTURE,
+///   MURDER_HOLES, TOWN_WATCH, TOWN_PATROL)
+/// - For town buildings specifically: +25% DEF per cardinally-adjacent allied Tower
+///   (`TOWER_ADJACENT_DEF_BOOST = 0.25`). This bonus stacks additively with tech bonuses.
+/// Buildings are never affected by ability matchup modifiers (ANTI_CAVALRY, SCARES_HORSES,
+/// CAUSES_FEAR, WOODSMAN) or terrain DEF bonuses.
+///
+/// **Unit DEF rules (when the unit is standing on a building tile):**
+/// A unit standing on a building tile uses the building's `defense_boost` value as its terrain
+/// modifier instead of the tile's terrain DEF bonus. All other unit DEF modifiers (abilities,
+/// tech, StatMods, veterans) apply normally.
 pub fn effective_def(
     state:    &GameState,
     data:     &GameData,
-    unit_id:  UnitId,
+    target:   &AttackTarget,   // AttackTarget::Unit or AttackTarget::Building
     opponent: Option<&AttackTarget>,
 ) -> u32
 ```
 
-Both functions call `collect_modifiers(...)` → `ModifierSource` list, then:
+Both ATK functions call `collect_modifiers(...)` → `ModifierSource` list, then:
 
 ```
-effective_stat = base_stat × current_hp / MAX_HP    (HP decay for ATK only)
+effective_stat = base_stat × current_hp / MAX_HP    (HP decay for ATK only; DEF does not decay with HP)
 effective_stat = effective_stat × (1 + Σ pct_modifiers / 100)
 ```
 
-The `base_stat` is `UnitRecord.attack_stat` / `UnitRecord.defense_stat` for ordinary units. For units with `is_hero = true`, both fields are 0 in `UnitRecord`; their base ATK and DEF are instead read from `CivRecord.hero_age_stats[current_age]` (see §19.2). This is the only place hero base stats enter the calculation.
+The `base_stat` is `UnitRecord.attack_stat` / `UnitRecord.defense_stat` for ordinary units. For units with `is_hero = true`, both fields are 0 in `UnitRecord`; their base ATK and DEF are instead read from `CivRecord.hero_age_stats[current_age]` (see §19.2). For buildings, `base_stat` is `BuildingRecord.defense_stat`.
 
 All arithmetic is integer. Percentage sums are accumulated as `i32`, and only the final multiplication and division are performed in a determined order to avoid intermediate overflow. Negative total modifiers are clamped so the result is never below 1.
 
@@ -737,14 +787,18 @@ Damage formula uses integer arithmetic throughout. The division `(atk / (2 × de
 
 ```rust
 pub struct HeroPrecompute {
-    pub vis_en_units:     Vec<UnitId>,
-    pub vis_fr_units:     Vec<UnitId>,
-    pub vis_fr_rgd_units: Vec<UnitId>,
-    pub oct_en_units:     Vec<UnitId>,    // 8-tile adjacency
-    pub oct_fr_units:     Vec<UnitId>,
-    pub adj_fr_units:     Vec<UnitId>,    // 4-tile cardinal adjacency
-    pub is_on_tc:         bool,
+    pub vis_en_units:      Vec<UnitId>,   // enemy units within the hero's sight range
+    pub vis_fr_units:      Vec<UnitId>,   // friendly units within the hero's sight range
+    pub vis_fr_rgd_units:  Vec<UnitId>,   // friendly ranged units (attack_range ≥ 2) within sight
+    pub adj_diag_en_units: Vec<UnitId>,   // enemy units in the 8 tiles immediately surrounding the hero (range-1 adjacency, all directions)
+    pub adj_diag_fr_units: Vec<UnitId>,   // friendly units in the 8 tiles immediately surrounding the hero
+    pub adj_fr_units:      Vec<UnitId>,   // friendly units in the 4 cardinal tiles immediately adjacent to the hero
+    pub is_on_tc:          bool,
 }
+// Note: "adj_diag" means the 8 orthogonally- and diagonally-adjacent tiles at range 1,
+// NOT units within an 8-tile radius. This matches the PowerCondition::HasAdjOrDiagEnemies /
+// HasAdjDiagFriendlies and PowerScope::AdjOrDiagEnemy / AdjDiagFriendly semantics used
+// in hero power records.
 
 pub fn precompute_hero_context(state: &GameState, hero_id: UnitId) -> HeroPrecompute
 
@@ -924,15 +978,20 @@ pub struct MarketOffer {
 
 #### Pool construction
 
+The candidate pool for Market offers is **static per age** and is precomputed once at startup, stored in `GameData`:
+
 ```rust
-pub fn market_training_pool(
-    state:  &GameState,
-    data:   &GameData,
-    owner:  PlayerId,
-) -> Vec<UnitKind>
+pub struct GameData {
+    // ... existing fields ...
+    pub market_pools: [Vec<UnitKind>; 4],  // indexed by Age (0 = Dark); computed at load time
+}
 ```
 
-The pool collects all units that any building — excluding Town Center, Castle, Market, Church, and Port — would produce at the player's current age (using `BuildingRecord.unit_roster`). Mercenary units (those with `UnitRecord.is_mercenary = true`) are included via the Market's own roster; they are not in a separate pool.
+`market_pools` is populated by `GameData::load`: for each age, it collects all units that any building — excluding Town Center, Castle, Market, Church, and Port — would produce at that age (using `BuildingRecord.unit_roster`). Mercenary units (`UnitRecord.is_mercenary = true`) are appended from the Market's own roster. The resulting pool is deduplicated and sorted for deterministic indexing.
+
+The pool is fully determined by the data files, never by runtime state. It does not vary by player, civilization, or which buildings have been constructed. Rebuilding it at runtime (per-turn or on age-up) would always produce the same result; computing it once at load time and reading a slice from `GameData` is strictly correct and requires no runtime allocation.
+
+`refresh_market_offer` samples from `data.market_pools[player.age as usize]` directly.
 
 #### Offer refresh
 
@@ -1114,7 +1173,7 @@ pub fn replay_to_turn(
 ) -> GameState
 ```
 
-This is O(N²) over the command count in the worst case (each backward step may re-execute from the seed). This cost is accepted for now; a benchmark validates it for realistic match lengths (see §26.4).
+This is O(N²) over the command count in the worst case (each backward step may re-execute from the seed). This cost is accepted as a deliberate design decision. **Caching `GameState` snapshots at regular intervals to speed up backward scrubbing is explicitly out of scope**: it would require a second serialization path running in parallel with the action log, complicate the save model, and increase memory pressure — costs that are not justified given realistic match lengths. The benchmark in §26.4 validates that the O(N²) re-execution time is acceptable in practice, and that benchmark is the only guard on this property. If it is ever violated, the correct fix is to reduce command count or optimise `apply_command`, not to introduce snapshot caching.
 
 ### 11.3 Branching Replay
 
@@ -1507,13 +1566,20 @@ impl ResourceCost {
 
 ```rust
 pub struct BuildingInstance {
-    pub id:           BuildingId,
-    pub kind:         BuildingKind,
-    pub owner:        PlayerId,
-    pub hp:           u32,          // 0..=100; 0 = destroyed
-    pub pos:          TilePos,      // top-left tile for 2×2 buildings
-    pub held_relics:  u8,           // count of relics currently stored here (Church only)
-    pub market_offer: Option<MarketOffer>,  // Some only for MARKET buildings; refreshed each turn
+    pub id:              BuildingId,
+    pub kind:            BuildingKind,
+    pub owner:           PlayerId,
+    pub hp:              u32,          // 0..=100; 0 = destroyed
+    pub pos:             TilePos,      // top-left tile for 2×2 buildings
+    pub held_relics:     u8,           // count of relics currently stored here (Church only)
+    pub market_offer:    Option<MarketOffer>,  // Some only for MARKET buildings; refreshed each turn
+    pub connected_tc_id: Option<BuildingId>,  // for is_town_building = true buildings: the Town Center
+                                              // this building was placed adjacent to. Set at construction
+                                              // time; set to None when the owning TC is destroyed and the
+                                              // building becomes neutral. Used by capture_connected_buildings
+                                              // to identify the correct complex without relying on BFS
+                                              // over ownership (which breaks if two nearby TCs have both
+                                              // been destroyed and left neutral buildings adjacent to each other).
 }
 
 pub struct MarketOffer {
@@ -1578,16 +1644,15 @@ fn capture_connected_buildings(
 
 The algorithm:
 
-1. Identify the set of `is_town_building = true` buildings that were owned by the destroyed Town Center's player and are cardinally adjacent to the TC's tile.
-2. BFS outward: for each such building, collect any additional `is_town_building = true` buildings adjacent to it that share the same original owner. Repeat until no new buildings are added. This constructs the connected town complex.
-3. All buildings in the connected set have their owner set to `None` (neutral).
-4. If a new Town Center of a different player is subsequently built on or adjacent to any tile in that complex (handled in the `BuildBuilding` apply path), ownership of all buildings in the connected set transfers to the new Town Center's owner.
+1. Scan all `BuildingInstance`s whose `connected_tc_id == Some(destroyed_tc_id)`. This is the complete connected town complex — no BFS over ownership is needed, and the result is unambiguous even when neutral buildings from multiple previously destroyed TCs are adjacent to each other.
+2. All buildings in that set have their owner set to `None` (neutral) and their `connected_tc_id` set to `None`.
+3. If a new Town Center of a different player is subsequently built adjacent to any tile in that complex (handled in the `BuildBuilding` apply path), ownership of all still-neutral buildings whose `connected_tc_id` was `None` and whose tile is reachable in the complex transfers to the new Town Center's owner. At that point their `connected_tc_id` is set to the new TC's `BuildingId`.
 
-**White flag state:** When a Town Center is destroyed, its former tile is marked with a `WhiteFlag` special tile state in `MapState`. The white flag tile:
-- Counts as an existing Town Center for the purposes of the 7-tile TC placement distance rule (no new TC may be placed within 7 tiles of a white flag).
+**White flag state:** When a Town Center is destroyed, its former tile is added to `MapState.white_flag_tiles: HashMap<TilePos, BuildingId>`, mapping the tile position to the destroyed TC's `BuildingId`. The white flag tile:
+- Counts as an existing Town Center for the purposes of the 7-tile TC placement distance rule (no new TC may be placed within 7 tiles of a white flag tile).
 - Produces no income and cannot be repaired or owned.
-- Disappears when all buildings in the connected town complex are destroyed. If the TC had no connected town buildings at the time of destruction, the white flag disappears immediately.
-- The white flag tile is stored in `MapState` as a `HashSet<TilePos>` (`white_flag_tiles`).
+- Disappears when all buildings that had `connected_tc_id == Some(destroyed_tc_id)` are destroyed. If the TC had no connected town buildings at the time of destruction, the white flag entry is removed immediately.
+- The stored `BuildingId` in `white_flag_tiles` is used to check the disappearance condition without rescanning adjacency.
 
 **Neutral building rules (between TC destruction and new TC construction):**
 - Neutral town buildings produce no income for any player.
@@ -1694,7 +1759,10 @@ pub struct StartingUnit {
     pub player_id: PlayerId,
     pub kind:      UnitKind,
     pub pos:       TilePos,
-    pub hp:        u32,   // default 50 per §7.6 unless overridden
+    pub hp:        u32,   // starting HP for this unit. The conventional default is 50 (per §7.6),
+                          // but scenario designers may set any value in [1, 100]. The engine does
+                          // not clamp or override this field; it is the scenario author's
+                          // responsibility to set a value appropriate for the mission.
 }
 ```
 

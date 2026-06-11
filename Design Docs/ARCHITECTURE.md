@@ -864,7 +864,7 @@ Income is the sum of: all building `food_income` and `gold_income` values (scale
 When the `NAVAL` experiment flag is enabled, Fishing Boat income is also included: for each friendly `UnitInstance` whose `UnitRecord.abilities` includes `FISHING_NET` and whose current tile is in `MapState.fish`, **150 food** is added to the player's income. This income is scaled by the Fishing Boat's own `current_hp / 100` (consistent with §5.8), contributing to both the total income sum and the unit cap calculation.
 
 The unit cap is recomputed after income is applied:
-`unit_cap = max(7, total_eod_resources / 100)` where `total_eod_resources` is the total food + gold income per turn (pre-tax, all sources).
+`unit_cap = min(7, total_eod_resources / 100)` where `total_eod_resources` is the total food + gold income per turn (pre-tax, all sources).
 
 ### 8.6 Research System (`systems/tech.rs`)
 

@@ -348,7 +348,7 @@ The following hard caps are enforced per player at all times:
 | Town Center | 4                                                                      | Always fixed at 4 maximum                      |
 | Castle      | Equal to the number of the player's Town Centers                       | Dynamic; scales as TCs are built               |
 | Port        | Equal to the Castle cap (i.e. equal to the number of Town Centers)     | Experimental; subject to change                |
-| Unit        | `max(7, floor(total_eod_resources / 100))`                             | See details below                              |
+| Unit        | `min(7, floor(total_eod_resources / 100))`                             | See details below                              |
 
 **Unit cap details:**  
 `total_eod_resources` is the total food and gold produced per day (end-of-day income, summed across all producing buildings, relics, and active modifiers). The unit cap grows naturally as a player's economy expands.

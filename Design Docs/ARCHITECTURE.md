@@ -1,7 +1,7 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
 **Version:** 1.3  
-**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding); deterministic ID counters (next_unit_id / next_building_id) added to GameState with alloc_unit_id / alloc_building_id helpers  
+**Status:** Draft — Updated: internal command type, append-only save + re-execution scrubbing (OutcomeDelta removed), effective_def opponent parameter, hero base stats + conditional first strike, TTL stat mods, movement passability flags, engine-side campaign objectives, victory conditions aligned to manual, scoring accumulators, cost-underflow clamp, pickup/resource-tile split, separate AI PRNG, required_tech removed, ZoC removed, per-unit hp_max removed; WOODSMAN_BONUS terrain flag, BuildingRecord defense/cost/sight fields, unit cost fields, Castle dynamic roster, Market random offer mechanic, ruin outcome logging detail, civ_specials MatchConfig flag, divergences #10 (relic income) and #11 (stat rounding); deterministic ID counters (next_unit_id / next_building_id) added to GameState with alloc_unit_id / alloc_building_id helpers; action_log removed from GameState — it is now held separately alongside GameState, passed into apply_command, and owned by GameEngine and SaveFile  
 **Companion documents:** `REQUIREMENTS.md` v0.71, `BACKGROUND.md`
 
 ---
@@ -362,7 +362,7 @@ Features gated by experiment flags (currently only `NAVAL`) are excluded from `G
 
 ### 5.1 GameState
 
-`GameState` is the single root of all mutable match state. It must be `Serialize + Deserialize` (via serde) in its entirety. Every field that affects deterministic game resolution must live here.
+`GameState` is the single root of all mutable match state. It must be `Serialize + Deserialize` (via serde) in its entirety. Every field that affects deterministic game resolution must live here. The `ActionLog` is explicitly **not** a field of `GameState`; it is held alongside `GameState` by `GameEngine` (§13.1) and `SaveFile` (§10.3), so that serializing `GameState` never re-serializes match history — see §10.2.
 
 ```rust
 pub struct GameState {
@@ -379,7 +379,6 @@ pub struct GameState {
     pub next_building_id:      u32,          // monotonic counter; advanced by alloc_building_id()
     pub pending_research:      Vec<PendingResearch>,     // cost paid; effect applies next turn
     pub wonder_timers:         BTreeMap<PlayerId, WonderTimer>,
-    pub action_log:            ActionLog,
     pub message_log:           Vec<MessageLogEntry>,
 }
 ```
@@ -563,7 +562,8 @@ The Godot frontend calls the validation path before showing any action as availa
 ```rust
 pub fn apply_command(
     state: GameState,
-    data: &GameData,
+    log:   &mut ActionLog,
+    data:  &GameData,
     input: &EngineCommand,
 ) -> Result<(GameState, Vec<GameEvent>), CommandError>
 ```
@@ -573,7 +573,7 @@ This is the **only function that produces a new `GameState`**. It:
 1. **Re-validates the command** (for `EngineCommand::Player`). This is intentional: `validate_command` is called twice per player command by design — once by the caller (frontend UI query or network layer) and once here. The re-validation inside `apply_command` is the **authoritative check**; the earlier call is advisory only and must not be removed as a performance optimisation. `EngineCommand::Internal` steps are engine-generated and are not subject to player-command validation.
 2. Applies all state mutations
 3. Produces a `Vec<GameEvent>` (audio cues, message log entries, visibility updates)
-4. Appends the `EngineCommand` and its PRNG snapshot to the action log as an `ActionEntry`
+4. Appends the `EngineCommand` and its PRNG snapshot to `log` as an `ActionEntry`
 5. Appends that same `ActionEntry` to the save file via the registered I/O callback (append-only; the engine itself performs no I/O and never re-serializes full state per command — see §10.2)
 6. Returns the new `(GameState, Vec<GameEvent>)`
 
@@ -1262,7 +1262,7 @@ Each player's `VisibilityMap` is excluded from the `StateHash` and is not serial
 
 ### 13.1 Design
 
-The `aok-gdext` crate exposes a single Godot class, `GameEngine`, that holds a `Box<GameState>` and a `Arc<GameData>`. All Godot interaction routes through this class.
+The `aok-gdext` crate exposes a single Godot class, `GameEngine`, that holds a `Box<GameState>`, a `ActionLog`, and an `Arc<GameData>`. The `ActionLog` is owned here — separate from `GameState` — so that `GameState` serialization never includes the append-only log (see §10.2). All Godot interaction routes through this class.
 
 The boundary contract: **no Godot type crosses into `aok-engine`; no `aok-engine` type with Godot dependencies crosses out**. Communication uses `PackedByteArray` (serialized with bincode) for complex structs and primitive types for simple values.
 
@@ -2057,8 +2057,8 @@ fn replay_is_deterministic() {
     let mut state = initial_state.clone();
     let mut log = ActionLog::new(initial_state.clone());
     for cmd in &commands {
-        let (new_state, _events) = apply_command(state, &data, cmd).unwrap();
-        log.record(cmd.clone(), &new_state.prng);
+        // apply_command takes &mut log and appends the ActionEntry internally
+        let (new_state, _events) = apply_command(state, &mut log, &data, cmd).unwrap();
         state = new_state;
     }
     let final_state_a = state;

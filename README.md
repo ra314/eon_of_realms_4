@@ -17,7 +17,7 @@ This is an unofficial fan project, not affiliated with or endorsed by Microsoft,
 - **Technology:** about 60 techs across four ages, with research costs and effects.
 - **Ruins and random events** on the map.
 - **Victory conditions** for standard games, scenarios and campaigns.
-- **Multiplayer:** online play with one player acting as host, plus local hotseat.
+- **Multiplayer:** online play with one player acting as host, plus local hotseat. Casual only; there is no anti-cheat.
 - **Replays and saves:** one serialised state format is used for saves, multiplayer auto-saves and replays.
 - **Experimental naval mode** (optional).
 

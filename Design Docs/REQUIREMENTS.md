@@ -26,6 +26,7 @@
 16. [Non-Functional Requirements](#16-non-functional-requirements)
 17. [Experimental Mode: Naval Units](#17-experimental-mode-naval-units)
 18. [Divergences from the Original Game](#18-divergences-from-the-original-game)
+19. [Open Questions](#19-open-questions)
 
 ---
 
@@ -84,7 +85,17 @@ Discounts and upcharges are symmetric flat deltas applied to both food and gold:
 | Town Buildings | ±50 / ±50           |
 | Castles        | ±100 / ±100         |
 
-An item in the **Discounted** list has the delta subtracted; in the **High-priced** list, added. Items in neither list use base cost.
+An item in a civ's **Discounted** list has the delta subtracted; in its **High-priced** list, added. Other items use base cost. Siege Units are Scorpions, Onagers, and Bombard Cannons; Town Buildings are those with `is_town_building` (§5.1).
+
+| Civilization | Discounted                                                                                     | High-priced                                                                     |
+|--------------|------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
+| Britons      | ARCHERY_RANGE, CHURCH, CROSSBOWMEN, ARBALESTERS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS | CAMELS, HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS                                 |
+| Franks       | STABLE, CASTLE, KNIGHTS, CAVALIERS, PALADINS, MONKS                                            | CAMELS, HORSE_ARCHERS, SCORPIONS                                                |
+| Mongols      | STABLE, BLACKSMITH, SCOUT_CAVALRY, LIGHT_CAVALRY, HORSE_ARCHERS                                | KNIGHTS, CAVALIERS, PALADINS, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS         |
+| Saracens     | STABLE, MARKET, LIGHT_CAVALRY, HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS                         | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS |
+| Japanese     | MILL, MINE, SPEARMEN, PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                       | CAMELS, KNIGHTS, CAVALIERS, PALADINS                                            |
+
+Source: MANUAL.md, Civilizations. Whether elite/heavy variants inherit these is open (§19).
 
 #### Resource Bonuses
 - **Farming** (Franks, Japanese): Mill and Farm food income 50 → 55/turn.
@@ -110,7 +121,7 @@ Only techs whose `min_age` matches the player's **current age** count toward the
 
 ### 3.3 Effects on Advance
 - New buildings, units, and techs become available.
-- Existing units auto-upgrade to their age-equivalent variant.
+- A unit with a `promoted_unit` becomes that unit once the player reaches the promoted unit's `age` (§7.3). Example: Archers (Feudal) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over.
 - Hero ATK/DEF update to new age values (§8.2).
 - Starting a scenario in a later age grants all prior-age techs automatically.
 
@@ -138,35 +149,35 @@ All terrain is defined by data records. No terrain-specific logic is hardcoded.
 | `buildings_allowed` | flags  | Building categories permitted                  |
 | `specials`          | flags  | Special movement/combat rules                  |
 
-**Special flags:** `NAVAL_ONLY`, `SIEGE_BLOCKED`, `CAVALRY_BLOCKED`, `PLAINS_CHARGE_BONUS`, `DESERT_CHARGE_BONUS`, `WOODSMAN_BONUS`.
+**Special flags:** `NAVAL_ONLY`, `SIEGE_BLOCKED`, `CAVALRY_BLOCKED`, `PLAINS_CHARGE_BONUS`, `DESERT_CHARGE_BONUS`, `WOODSMAN_BONUS`, `ROUGH` (SCOUT units pay at most 2 to enter).
 
 **Full terrain table:**
 
-| Type            | Speed | Sight | DEF% | Range | Sight+ | Special flags                  |
-|-----------------|-------|-------|------|-------|--------|--------------------------------|
-| OCEAN           | 1     | 2     | 0    | 0     | 0      | NAVAL_ONLY                     |
-| RIVER           | 1     | 2     | 0    | 0     | 0      | NAVAL_ONLY                     |
-| ROAD            | 1     | 2     | 0    | 0     | 0      | —                              |
-| PLAINS          | 2     | 2     | 0    | 0     | 0      | PLAINS_CHARGE_BONUS            |
-| PLAINS_ROAD     | 1     | 2     | 0    | 0     | 0      | PLAINS_CHARGE_BONUS            |
-| DESERT          | 2     | 2     | 0    | 0     | 0      | DESERT_CHARGE_BONUS            |
-| DESERT_ROAD     | 1     | 2     | 0    | 0     | 0      | DESERT_CHARGE_BONUS            |
-| DESERT_HILLS    | 3     | 2     | 20   | +1    | +2     | —                              |
-| BRIDGE          | 2     | 2     | 40   | 0     | 0      | —                              |
-| HILLS           | 3     | 2     | 20   | +1    | +2     | —                              |
-| HILLS_ROAD      | 1     | 2     | 20   | +1    | +2     | —                              |
-| FOREST          | 3     | 3     | 20   | −1    | 0      | WOODSMAN_BONUS                 |
-| FORD            | 3     | 2     | 20   | 0     | 0      | SIEGE_BLOCKED                  |
-| SWAMP           | 3     | 3     | 20   | −1    | 0      | SIEGE_BLOCKED, CAVALRY_BLOCKED |
-| MOUNTAIN        | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED                  |
-| DESERT_MOUNTAIN | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED                  |
-| MOUNTAIN_ROAD   | 1     | 3     | 40   | +1    | +4     | —                              |
+| Type            | Speed | Sight | DEF% | Range | Sight+ | Special flags                         |
+|-----------------|-------|-------|------|-------|--------|---------------------------------------|
+| OCEAN           | 1     | 2     | 0    | 0     | 0      | NAVAL_ONLY                            |
+| RIVER           | 1     | 2     | 0    | 0     | 0      | NAVAL_ONLY                            |
+| ROAD            | 1     | 2     | 0    | 0     | 0      | —                                     |
+| PLAINS          | 2     | 2     | 0    | 0     | 0      | PLAINS_CHARGE_BONUS                   |
+| PLAINS_ROAD     | 1     | 2     | 0    | 0     | 0      | PLAINS_CHARGE_BONUS                   |
+| DESERT          | 2     | 2     | 0    | 0     | 0      | DESERT_CHARGE_BONUS                   |
+| DESERT_ROAD     | 1     | 2     | 0    | 0     | 0      | DESERT_CHARGE_BONUS                   |
+| DESERT_HILLS    | 3     | 2     | 20   | +1    | +2     | ROUGH                                 |
+| BRIDGE          | 2     | 2     | 40   | 0     | 0      | —                                     |
+| HILLS           | 3     | 2     | 20   | +1    | +2     | ROUGH                                 |
+| HILLS_ROAD      | 1     | 2     | 20   | +1    | +2     | —                                     |
+| FOREST          | 3     | 3     | 20   | −1    | 0      | WOODSMAN_BONUS, ROUGH                 |
+| FORD            | 3     | 2     | 20   | 0     | 0      | SIEGE_BLOCKED, ROUGH                  |
+| SWAMP           | 3     | 3     | 20   | −1    | 0      | SIEGE_BLOCKED, CAVALRY_BLOCKED, ROUGH |
+| MOUNTAIN        | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED, ROUGH                  |
+| DESERT_MOUNTAIN | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED, ROUGH                  |
+| MOUNTAIN_ROAD   | 1     | 3     | 40   | +1    | +4     | —                                     |
 
 ### 4.3 Visibility
 - **Blackmap:** Never-seen tiles; terrain and units both hidden.
 - **Fog of War:** Previously-seen tiles; terrain visible, units/buildings hidden.
 
-Sight is computed via each unit's `sight` stat and tile `sight_cost`. Recomputed at the start of each player's turn. Both blackmap and fog of war are independently togglable per scenario.
+Sight is computed via each unit's `sight` stat and tile `sight_cost`. Recomputed at the start of each player's turn and after every action that moves, adds, or removes a friendly unit or building. Both blackmap and fog of war are independently togglable per scenario.
 
 ### 4.4 Map Pickups
 Goats (+100 Food) and Coin Piles (+100 Gold) trigger when a unit **stops** on their tile — not when passing through. Same trigger mechanic as Ruins (§12.2).
@@ -274,6 +285,9 @@ In addition to the constraints in §5.4:
 ### 5.4b Building Movement Cost Override
 Any tile containing a building costs **1 movement point** to enter, regardless of underlying terrain.
 
+### 5.4c Construction
+A new building appears at **50 HP** and is non-operational until the start of its owner's next turn: it cannot train, research, trade, or produce income. It becomes operational before that turn's income is collected.
+
 ### 5.5 Tower Placement Rules
 Towers may only be placed on the four diagonal tiles adjacent to the player's Town Center.
 
@@ -289,6 +303,8 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 **Mill-Farm capture:** When a Mill is destroyed, surrounding Farms become neutral. Building a new Mill on the same wheat tile transfers adjacent Farms to the new Mill's owner.
 
 **Relic in a neutral Church:** The relic remains in place and may be recovered by any Monk.
+
+**Tower defense:** Each Tower gives +25% DEF to every town building in its complex that is cardinally adjacent to it.
 
 ### 5.7 Building & Unit Caps
 
@@ -320,6 +336,9 @@ The Market presents a randomly refreshed offer of 3 units.
 **Selection:** 3 units sampled without replacement from the pool using the game PRNG.
 
 **Cost surcharge:** Non-mercenary units purchased via the Market cost an additional +50 gold. Mercenary units (§7.2) are exempt. Cost path: §6.4.
+
+### 5.10 Repair
+A unit with `BUILD` repairs a friendly building to 100 HP in one action. The cost scales with missing HP; formula TBD (§19).
 
 ---
 
@@ -363,11 +382,24 @@ receive_amount = 100
 
 ### 6.4 Cost Modifiers
 
+Percentage reductions apply first, then flat deltas:
+
 ```
-final_cost = base_cost + civilization_flat_delta − tech_flat_reduction − hero_power_flat_reduction
+discounted = base_cost × (100 − pct_reduction) / 100
+final_cost = max(0, discounted + civilization_flat_delta + market_surcharge
+                    − tech_flat_reduction − hero_power_flat_reduction − civ_research_discount)
 ```
 
-`civilization_flat_delta` is the signed category delta from §2.2; 0 for unlisted items. Each resource is clamped to 0. Market surcharge: §5.9.
+| Term                        | Source                                                         |
+|-----------------------------|----------------------------------------------------------------|
+| `pct_reduction`             | Buildings only: WHEELBARROW, HAND_CART, TREAD_CRANE (10% each) |
+| `civilization_flat_delta`   | §2.2; 0 for unlisted items                                     |
+| `market_surcharge`          | +50 gold for non-mercenaries bought at a Market (§5.9)         |
+| `tech_flat_reduction`       | CONSCRIPTION, HUSBANDRY, TOURNAMENTS, MECH_GUILD, MERCHANTS, GOOD_HUNTING |
+| `hero_power_flat_reduction` | Warrior Code, Recruit for the Cause, Patron of the Arts (§8.3) |
+| `civ_research_discount`     | Mongols, research only: 15 / 15 (§2.2)                         |
+
+Computed per resource; integer division floors.
 
 ---
 
@@ -399,6 +431,7 @@ Viking Berserkers / Elite, Chinese Chu Ko Nu / Elite, Persian War Elephants / El
 | Field           | Notes                                                                                     |
 |-----------------|-------------------------------------------------------------------------------------------|
 | `name`          | Canonical identifier (enum)                                                               |
+| `age`           | Age the unit first becomes available (§5.2a, §5.3); used by age-scoped techs and promotion |
 | `speed`         | Base move points/turn                                                                     |
 | `attack_range`  | Tiles (1 = melee). Fixed base range; never derived at runtime                             |
 | `attack_stat`   | Base ATK (0 for heroes — age-dependent; see §8.2)                                         |
@@ -421,7 +454,7 @@ Max HP is a global constant (100) — not stored per unit.
 | Ability            | Effect                                                                              |
 |--------------------|-------------------------------------------------------------------------------------|
 | ANTI_CAVALRY       | +83% ATK and DEF vs. Cavalry; grants FIRST_STRIKE against Cavalry                  |
-| BUILDINGS_ONLY     | May only attack buildings; suppresses counterattacks against non-building attackers |
+| BUILDINGS_ONLY     | May only attack buildings; therefore never counterattacks (§9.1)                    |
 | BUILD              | May build and repair buildings                                                      |
 | CAUSES_FEAR        | Opponent suffers −25% ATK and DEF                                                   |
 | CONVERT            | May attempt to convert enemy units (not heroes); 20% base (§10.3)                  |
@@ -440,7 +473,7 @@ Max HP is a global constant (100) — not stored per unit.
 | RELIC_CAPTURE      | May pick up relics and carry them to a Church                                      |
 | RAPID_FIRE         | After defender counterattacks, attacker deals a second hit                         |
 | SCARES_HORSES      | +33% ATK and DEF vs. `is_horse = true` units                                       |
-| SCOUT              | Mountains, Forest, Hills, Swamps, and Fords cost only 2 move points                |
+| SCOUT              | Pays at most 2 move points to enter `ROUGH` tiles (§4.2)                           |
 | SEASONED_VETERAN   | Earns veteran ribbons at 2/4/6 battles instead of 3/6/9                            |
 | SKIRMISH           | Gains FIRST_STRIKE against all melee (range = 1) attackers                         |
 | TRANSPORT          | Carries up to 2 land units across water tiles (§15.1)                              |
@@ -549,7 +582,9 @@ Each hero power is a data record with:
 - **Condition:** Predicate over precomputed spatial context.
 - **Effect:** Typed delta (HP, ATK%, DEF%, move, range, resources, training/research cost).
 - **Scope:** Affected entity set (self, adjacent friendly, visible friendly, adjacent enemy, etc.).
-- **Duration:** Current turn only, unless stated otherwise.
+- **Duration:** Until the end of the current turn. HP and resource effects apply once, at activation.
+
+**Activation:** A hero may activate one power per turn. Activation uses the hero's action: the hero may move first, but cannot attack or use another ability that turn. Every power is activated, including those with condition None. The affected units are fixed at activation.
 
 ### 8.2 Hero Combat Stats & Growth
 Stats update automatically on age advance:
@@ -621,7 +656,8 @@ Stats update automatically on age advance:
 ## 9. Combat Resolution
 
 ### 9.1 Attack Eligibility
-- A unit may attack if it has an unused action and is not in its inactive training period (§7.6).
+- A unit may attack if it has an unused action and is not in its inactive training period (§7.6). Each unit has one action per turn: attack, ability use, hero power, build, repair, or merge.
+- Buildings never attack or counterattack.
 - A unit may move and then attack unless it has `NO_MOVE_AND_ATTACK`.
 - Melee units (range 1): cardinal targets only (no diagonals).
 - Ranged units: any cell within effective range.
@@ -800,7 +836,7 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | FLAMING_ARROWS | Archery Range  | 300 / 900  | Ranged vs BUILDING modifier removed (see §9.5)                                                      |
 | SAPPERS        | Castle         | 300 / 900  | Infantry vs BUILDING modifier becomes +0.50 (see §9.5)                                              |
 | HOARDINGS      | Castle         | 250 / 750  | Castle +35% DEF                                                                                     |
-| SPIES          | Castle         | 300 / 900  | All enemy TC complexes and Towers permanently sighted (§15.3)                                       |
+| SPIES          | Castle         | 300 / 900  | All enemy TC complexes and Towers permanently sighted (§15.2)                                       |
 | GUILDS         | Market         | 300 / 900  | Gold income +5%; improves trade rate                                                                |
 | ATONEMENT      | Church         | 250 / 750  | Monks/Elite Monks +5% heal amount                                                                   |
 | PRINTING       | Church         | 250 / 750  | Monks/Elite Monks +5% conversion                                                                    |
@@ -817,14 +853,14 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 ## 12. Random Events & Ruins
 
 ### 12.1 Random Events
-When enabled, an event may trigger at the start of any turn. Effects apply to the active player only. Birth Boon ignores the unit cap.
+When enabled, every player receives one random event at the start of each of their turns, rolled independently per player. Effects apply to that player only. Birth Boon ignores the unit cap.
 
 | Event             | Effect                                 |
 |-------------------|----------------------------------------|
 | Gold Rush         | This turn's gold production +25%       |
 | Plentiful Harvest | This turn's food production +25%       |
 | Birth Boon        | Gain one Villager on every Town Center |
-| Plague            | All units lose 5 HP                    |
+| Plague            | All units lose 5 HP; units at 0 HP die |
 
 ### 12.2 Ruin Effects
 Triggered when a unit **stops** on a Ruin tile (not when passing through). The tile is consumed on resolution. One of five outcomes selected with equal probability. All outcomes are logged to the message log.
@@ -850,7 +886,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). The t
 ### 13.1 Campaign Mode
 - Five campaigns (one per civilization), 5–6 missions each.
 - Campaign 1 (Franks / Joan of Arc) is the introductory tutorial.
-- Mission, dialog, and objective data are external data files; adding a campaign requires no engine changes.
+- Mission, dialog, and objective data are external data files. Adding a campaign requires no engine changes unless it needs a new objective type.
 - Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status, AI personalities, and whether hero respawning is enabled.
 
 ### 13.2 Single Scenario (Freeplay) Mode
@@ -874,7 +910,7 @@ Three difficulties (Easy, Medium, Hard) × three personalities:
 |-------------|---------------------------------------------|
 | Attila      | Aggressive; prioritises military expansion  |
 | Turtle      | Defensive; fortifies before engaging        |
-| (Medium)    | Balanced aggression and economy             |
+| Ave         | Balanced aggression and economy             |
 
 ### 13.4 Scoring & Empire Points
 Points awarded on mission and scenario completion, plus optional objective bonuses.
@@ -911,7 +947,10 @@ The timer resets **only** if the Wonder is completely destroyed. Damage without 
 - **Reconnection:** Client may rejoin and request the current authoritative state snapshot from the host.
 
 ### 14.3 Save States in Multiplayer
-State is auto-saved at the end of each turn (§16.6). The host's machine is the authoritative save. All players can resume by rejoining the host's lobby.
+State is auto-saved after every action (§16.6). The host's machine is the authoritative save. All players can resume by rejoining the host's lobby.
+
+### 14.4 Limitations
+Multiplayer is for casual play, not competition. There is no anti-cheat: every client holds the full game state, so fog of war and blackmap can be bypassed by inspecting client memory.
 
 ---
 
@@ -925,10 +964,7 @@ State is auto-saved at the end of each turn (§16.6). The host's machine is the 
 - If the transport is destroyed, all embarked units are destroyed instantly.
 - The transport is the only valid attack target; carried units cannot be singled out.
 
-### 15.2 BUILDINGS_ONLY Counterattack Suppression
-`BUILDINGS_ONLY` units (Battering Rams, Siege Rams) never counterattack a unit, so they do not need `NO_COUNTERATTACK`.
-
-### 15.3 SPIES Technology Visibility
+### 15.2 SPIES Technology Visibility
 Permanently and dynamically reveals (recomputed each turn from current map state):
 - All enemy Town Center complexes (TC tile + all cardinally adjacent town buildings).
 - All enemy-owned Towers.
@@ -949,7 +985,7 @@ Buildings constructed after SPIES was researched are included from the following
 - All game rules, pathfinding, and combat must be testable via Rust unit tests with no Godot instance.
 - Integer-only arithmetic throughout (no floating point).
 - PRNG is seeded; seed is serialized with game state.
-- **Performance targets:** Full turn resolution < 16 ms; pathfinding on 200×200 map < 5 ms.
+- **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. AI turn time has no target yet.
 
 ### 16.3 Data-Driven Design
 Adding new civilizations, units, terrain, techs, or abilities requires only a new data record — no engine code changes. All stat modifications resolve through a single unified modifier stack; no parallel calculation paths.
@@ -1029,7 +1065,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 |----|------------------------|--------------------------------------------------------|----------------------------------------------------------------------------------|-------|
 | 1  | Unit merging           | Not present                                            | Same-kind, same-player, both below 100 HP, cardinally adjacent units may merge   | §7.9  |
 | 2  | Merge battle history   | N/A                                                    | Surviving unit's `battles_entered` is the health-weighted average of both        | §7.9  |
-| 3  | SPIES visibility       | Static reveal at research time; new buildings excluded | Dynamic; recomputed each turn; buildings built after research are included        | §15.3 |
+| 3  | SPIES visibility       | Static reveal at research time; new buildings excluded | Dynamic; recomputed each turn; buildings built after research are included        | §15.2 |
 | 4  | Monk conversion range  | Range 1 (cardinal adjacency only)                      | Manhattan distance ≤ 2                                                           | §10.3 |
 | 5  | Monk conversion chance | Different original percentages                         | CONVERT 20% base; IMPROVED_CONVERT 30% base; FERVOR +5%; PRINTING +5%           | §10.3 |
 | 6  | Naval warfare          | Not present                                            | Full naval system as opt-in experiment flag                                      | §17   |
@@ -1038,3 +1074,19 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn                                          | 200 gold/turn (balance improvement)                                              | §10.2 |
 | 11 | Stat rounding          | Rounded to nearest multiple of 5                       | Floored to nearest integer; no rounding to 5                                     | §9.3  |
+
+---
+
+## 19. Open Questions
+
+To verify against the original game (emulator) or decide.
+
+| #  | Question                                                                                                                                  | Current assumption                     |
+|----|-------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
+| 1  | Repair cost formula (§5.10).                                                                                                              | Proportional to missing HP             |
+| 2  | Do Archers change stats in the Castle Age (§3.3)?                                                                                         | No; they promote at Imperial           |
+| 3  | Do elite/heavy variants (ELITE_PIKEMEN, HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_MONKS, HEAVY_SCORPIONS, SIEGE_RAMS) inherit civ deltas (§2.2)? | No                                     |
+| 4  | Tower DEF bonus (§5.6): +25% per adjacent Tower, or +25% flat for one or more?                                                           | Per Tower                              |
+| 5  | Random events (§12.1): independent per player, or guaranteed different across players in the same round?                                 | Independent                            |
+| 6  | Does a new building produce income at the start of the owner's next turn (§5.4c)?                                                        | Yes, at 50% (50 HP)                    |
+| 7  | Several base costs in `Discounts/Unit Discount Research.csv` differ from §7.5 (e.g. Camels 210/60 vs 200/50, Champions 250/85 vs 235/70). Which is correct? | §7.5                                   |

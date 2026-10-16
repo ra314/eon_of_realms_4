@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.71 | **Status:** Draft
+**Version:** 0.72 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.4, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.5, `BACKGROUND.md`
 
 ---
 
@@ -45,6 +45,10 @@ PC clone of *Age of Empires: The Age of Kings* (Nintendo DS, 2006, Backbone Ente
 - Map size: up to 200×200 (original DS: ≤50×50).
 
 **Out of scope (initial version):** end-user modding tooling; audio assets (hooks defined but unused until assets are sourced).
+
+### 1.3 Terminology
+- **Turn:** one player's action phase.
+- **Round:** one turn for every non-eliminated player, in turn order. The original game and the UI call a round a **day**; durations in days (§13.6) are rounds.
 
 ---
 
@@ -251,17 +255,6 @@ The Castle's offer is assembled dynamically each time it is queried. It always c
 
 When `civ_specials` is off: the single civ special is replaced by all five civilizations' special units for the current age.
 
-### 5.9 Market Training Mechanic
-The Market presents a randomly refreshed offer of 3 units.
-
-**Refresh triggers:** Start of the owning player's turn; on age advance. Purchasing a unit does not refresh the remaining slots.
-
-**Pool construction:** All units producible at the player's current age from any building except Town Center, Castle, Market, Church, and Port — plus the six mercenary types from the Market's own roster (§5.2a). The pool is static per age (precomputed at startup).
-
-**Selection:** 3 units sampled without replacement from the pool using the game PRNG.
-
-**Cost surcharge:** Non-mercenary units purchased via the Market cost an additional +50 gold. Mercenary units (§7.2) are exempt. See §6.4 for the cost calculation path.
-
 ### 5.4 Building Placement Constraints
 1. A player with zero Town Centers may only place a Town Center.
 2. Target tile's `buildings_allowed` must permit the building category.
@@ -317,6 +310,17 @@ income = base_income × (current_hp / 100)
 
 Applies without exception, including the Wonder.
 
+### 5.9 Market Training Mechanic
+The Market presents a randomly refreshed offer of 3 units.
+
+**Refresh triggers:** Start of the owning player's turn; on age advance. Purchasing a unit does not refresh the remaining slots.
+
+**Pool construction:** All units producible at the player's current age from any building except Town Center, Castle, Market, Church, and Port — plus the six mercenary types from the Market's own roster (§5.2a). The pool is static per age (precomputed at startup).
+
+**Selection:** 3 units sampled without replacement from the pool using the game PRNG.
+
+**Cost surcharge:** Non-mercenary units purchased via the Market cost an additional +50 gold. Mercenary units (§7.2) are exempt. Cost path: §6.4.
+
 ---
 
 ## 6. Resources & Economy
@@ -357,17 +361,13 @@ receive_amount = 100
 | 3            | 175  | 100     |            |
 | 4            | 150  | 100     | NAVAL only |
 
-`trade_improvements` is tracked as a `u8` count on `PlayerState`.
-
 ### 6.4 Cost Modifiers
 
 ```
 final_cost = base_cost + civilization_flat_delta − tech_flat_reduction − hero_power_flat_reduction
 ```
 
-`civilization_flat_delta` is a signed flat adjustment from the civ's discount/upcharge table using the category-specific delta from §2.2. Items not listed have delta 0. Subtraction is saturating — per-resource result is clamped to 0.
-
-**Market surcharge:** Non-mercenary units purchased via the Market cost +50 gold over normal training cost. Mercenaries (§7.2) are exempt.
+`civilization_flat_delta` is the signed category delta from §2.2; 0 for unlisted items. Each resource is clamped to 0. Market surcharge: §5.9.
 
 ---
 
@@ -437,6 +437,7 @@ Max HP is a global constant (100) — not stored per unit.
 | NO_COUNTERATTACK   | May not counterattack when attacked                                                 |
 | NO_MOVE_AND_ATTACK | May not move and attack in the same turn                                            |
 | PLAINS_CHARGE      | +33% ATK attacking units on Plains terrain lacking PLAINS_CHARGE                   |
+| RELIC_CAPTURE      | May pick up relics and carry them to a Church                                      |
 | RAPID_FIRE         | After defender counterattacks, attacker deals a second hit                         |
 | SCARES_HORSES      | +33% ATK and DEF vs. `is_horse = true` units                                       |
 | SCOUT              | Mountains, Forest, Hills, Swamps, and Fords cost only 2 move points                |
@@ -447,17 +448,16 @@ Max HP is a global constant (100) — not stored per unit.
 | VOLLEY             | +33% ATK when own HP > 50                                                          |
 | WOODSMAN           | +33% ATK and DEF in Forest terrain                                                 |
 | ZEAL               | Heals +20 HP after any battle against a unit (not buildings)                       |
-| RELIC_CAPTURE      | May pick up relics and carry them to a Church                                      |
 
 ### 7.5 Unit Data Table
 
 | Unit                        | Speed | Range | ATK | DEF | Sight | Cost (F/G) | is_horse | Abilities                                         | Promotes To                 |
 |-----------------------------|-------|-------|-----|-----|-------|------------|----------|---------------------------------------------------|-----------------------------|
-| JOAN_OF_ARC                 | 7     | 1     | —   | 0   | 7     | 750/750    | No       | HERO_POWERS                                       | —                           |
-| MINAMOTO_YOSHITSUNE         | 7     | 1     | —   | 0   | 7     | 750/750    | No       | HERO_POWERS, ANTI_CAVALRY                         | —                           |
-| GENGHIS_KHAN                | 10    | 2     | —   | 0   | 7     | 750/750    | No       | HERO_POWERS, FIRST_STRIKE                         | —                           |
-| SALADIN                     | 10    | 1     | —   | 0   | 7     | 750/750    | No       | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES         | —                           |
-| RICHARD_THE_LIONHEART       | 10    | 1     | —   | 0   | 7     | 750/750    | Yes      | HERO_POWERS, PLAINS_CHARGE                        | —                           |
+| JOAN_OF_ARC                 | 7     | 1     | —   | —   | 7     | 750/750    | No       | HERO_POWERS                                       | —                           |
+| MINAMOTO_YOSHITSUNE         | 7     | 1     | —   | —   | 7     | 750/750    | No       | HERO_POWERS, ANTI_CAVALRY                         | —                           |
+| GENGHIS_KHAN                | 10    | 2     | —   | —   | 7     | 750/750    | No       | HERO_POWERS, FIRST_STRIKE                         | —                           |
+| SALADIN                     | 10    | 1     | —   | —   | 7     | 750/750    | No       | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES         | —                           |
+| RICHARD_THE_LIONHEART       | 10    | 1     | —   | —   | 7     | 750/750    | Yes      | HERO_POWERS, PLAINS_CHARGE                        | —                           |
 | VILLAGER                    | 7     | 1     | 50  | 50  | 7     | 100/100    | No       | BUILD                                             | —                           |
 | MILITIA                     | 7     | 1     | 100 | 100 | 7     | 75/25      | No       | —                                                 | MEN_AT_ARMS                 |
 | SCOUT_CAVALRY               | 12    | 1     | 100 | 100 | 10    | 120/30     | Yes      | SCOUT                                             | —                           |
@@ -490,18 +490,18 @@ Max HP is a global constant (100) — not stored per unit.
 | MAMELUKES                   | 10    | 1     | 250 | 200 | 7     | 225/55     | No       | DESERT_CHARGE, SCARES_HORSES                      | ELITE_MAMELUKES             |
 | DOUBLE_HANDED_SWORDSMEN     | 7     | 1     | 250 | 250 | 7     | 175/50     | No       | —                                                 | —                           |
 | ELITE_PIKEMEN               | 7     | 1     | 200 | 250 | 7     | 215/60     | No       | ANTI_CAVALRY                                      | —                           |
-| CHAMPIONS                   | 7     | 1     | 300 | 300 | 7     | 235/70     | No       | —                                                 | — (req ARENA)               |
+| CHAMPIONS                   | 7     | 1     | 300 | 300 | 7     | 235/70     | No       | —                                                 | —                           |
 | ELITE_ARCHERS               | 7     | 3     | 200 | 200 | 7     | 190/75     | No       | —                                                 | —                           |
 | ARBALESTERS                 | 7     | 3     | 250 | 225 | 7     | 165/60     | No       | NO_MOVE_AND_ATTACK                                | —                           |
 | EXPERT_SKIRMISHERS          | 7     | 2     | 190 | 190 | 7     | 145/55     | No       | SKIRMISH                                          | —                           |
 | HEAVY_HORSE_ARCHERS         | 10    | 2     | 200 | 200 | 7     | 165/60     | No       | —                                                 | —                           |
-| HAND_CANNONEERS             | 7     | 3     | 300 | 225 | 7     | 190/75     | No       | NO_MOVE_AND_ATTACK                                | — (req CHEMISTRY)           |
+| HAND_CANNONEERS             | 7     | 3     | 300 | 225 | 7     | 190/75     | No       | NO_MOVE_AND_ATTACK                                | —                           |
 | CAVALIERS                   | 10    | 1     | 250 | 250 | 7     | 245/50     | Yes      | PLAINS_CHARGE                                     | —                           |
 | HEAVY_CAMELS                | 10    | 1     | 250 | 250 | 7     | 260/55     | No       | DESERT_CHARGE, SCARES_HORSES                      | —                           |
-| PALADINS                    | 10    | 1     | 300 | 300 | 7     | 315/65     | Yes      | PLAINS_CHARGE                                     | — (req SQUIRES)             |
-| BOMBARD_CANNONS             | 7     | 3     | 325 | 325 | 7     | 70/235     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | — (req CHEMISTRY)           |
-| HEAVY_SCORPIONS             | 7     | 3     | 400 | 300 | 7     | 80/250     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | — (req SIEGE_ENG)           |
-| SIEGE_RAMS                  | 7     | 1     | 500 | 375 | 7     | 70/230     | No       | NO_COUNTERATTACK, BUILDINGS_ONLY                  | — (req SIEGE_ENG)           |
+| PALADINS                    | 10    | 1     | 300 | 300 | 7     | 315/65     | Yes      | PLAINS_CHARGE                                     | —                           |
+| BOMBARD_CANNONS             | 7     | 3     | 325 | 325 | 7     | 70/235     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                           |
+| HEAVY_SCORPIONS             | 7     | 3     | 400 | 300 | 7     | 80/250     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                           |
+| SIEGE_RAMS                  | 7     | 1     | 500 | 375 | 7     | 70/230     | No       | NO_COUNTERATTACK, BUILDINGS_ONLY                  | —                           |
 | TREBUCHET                   | 7     | 3     | 375 | 350 | 7     | 75/255     | No       | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK | —                           |
 | ELITE_MONKS                 | 9     | 1     | 50  | 200 | 7     | 60/205     | No       | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE   | —                           |
 | ELITE_VIKING_BERSERKERS     | 7     | 1     | 250 | 250 | 7     | 220/90     | No       | FRENZY                                            | —                           |
@@ -511,10 +511,10 @@ Max HP is a global constant (100) — not stored per unit.
 | ELITE_CELTIC_WOAD_RAIDERS   | 7     | 1     | 250 | 250 | 7     | 260/100    | No       | CAUSES_FEAR                                       | —                           |
 | ELITE_KNIGHTS_TEMPLAR       | 10    | 1     | 250 | 250 | 7     | 285/85     | Yes      | ZEAL, PLAINS_CHARGE                               | —                           |
 
-Hero ATK/DEF are age-dependent; see §8.2. Unit unlocking is not stored on the unit record — it is expressed solely via the unlocking tech's `UnlockUnit` effect (e.g. ARENA unlocks Champions, CHEMISTRY unlocks Hand Cannoneers and Bombard Cannons).
+Hero ATK/DEF: §8.2. Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers, Bombard Cannons; SIEGE_ENG → Siege Rams, Heavy Scorpions.
 
 ### 7.6 Newly Trained Unit Status
-All units (including heroes retrained at a Church) enter the map at **50 HP** and are **inactive for the remainder of the turn they are trained**. They may not move, attack, or use abilities until the next turn. Being attacked during this period does not change this.
+All units, including heroes retrained at a Church, enter the map at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this.
 
 ### 7.7 Veteran Status
 - `battles_entered` is tracked per unit; ribbon count is always derived, never stored: `ribbons = min(battles_entered / threshold, 3)`.
@@ -563,8 +563,6 @@ Stats update automatically on age advance:
 | Richard the Lionheart | 200 / 280    | 250 / 320      | 300 / 360      | 350 / 400        |
 
 *Genghis Khan's stats do not increase between Castle and Imperial Age.*
-
-Heroes enter play at 50 HP, inactive on the turn trained (§7.6).
 
 ### 8.3 Hero Power Reference
 
@@ -615,7 +613,7 @@ Heroes enter play at 50 HP, inactive on the turn trained (§7.6).
 
 ### 8.4 Hero Respawn Rules
 - Retrained at any friendly Church for **750 food / 750 gold**.
-- Enters at 50 HP, inactive for the remainder of the training turn (§7.6).
+- Enters per §7.6.
 - **Disabled during campaign missions.**
 
 ---
@@ -649,7 +647,7 @@ Damage dealt to the defender:
 health_lost = (attacker_effective_atk / (2 × defender_effective_def)) × 100
 ```
 
-Result clamped to `[0, defender.current_hp]`. All arithmetic is integer; computed as `(atk × 100) / (2 × def)`.
+Computed as `(atk × 100) / (2 × def)` and clamped to `[0, defender.current_hp]`. All arithmetic is integer; division floors. Stats are not rounded to multiples of 5.
 
 ### 9.4 Battle Resolution Sequence
 
@@ -696,11 +694,7 @@ Naval units have no type-based bonus or penalty. Unlisted combinations default t
 | SAPPERS        | All infantry   | INFANTRY vs BUILDING   | +0.50               |
 | BOMBARDMENT    | Battleships    | BATTLESHIP vs BUILDING | +0.50               |
 
-`BALLISTICS` gives ranged siege (base `attack_range` > 1) a flat +25% ATK, additive with the type-advantage modifier.
-
-### 9.6 Unit vs. Building Combat
-- `UNITS_ONLY`: cannot attack buildings.
-- `BUILDINGS_ONLY`: cannot attack units; counterattacks against non-building attackers are suppressed (§15.2).
+`BALLISTICS` gives ranged siege (base `attack_range` > 1; terrain and hero range bonuses ignored) +25% ATK, additive with the type-advantage modifier.
 
 ---
 
@@ -804,7 +798,7 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | ARENA          | Barracks       | 250 / 750  | Unlocks Champions                                                                                   |
 | SQUIRES        | Stable         | 250 / 750  | Unlocks Paladins                                                                                    |
 | FLAMING_ARROWS | Archery Range  | 300 / 900  | Ranged vs BUILDING modifier removed (see §9.5)                                                      |
-| SAPPERS        | Castle         | 300 / 900  | All Infantry +50% ATK vs. buildings (see §9.5)                                                      |
+| SAPPERS        | Castle         | 300 / 900  | Infantry vs BUILDING modifier becomes +0.50 (see §9.5)                                              |
 | HOARDINGS      | Castle         | 250 / 750  | Castle +35% DEF                                                                                     |
 | SPIES          | Castle         | 300 / 900  | All enemy TC complexes and Towers permanently sighted (§15.3)                                       |
 | GUILDS         | Market         | 300 / 900  | Gold income +5%; improves trade rate                                                                |
@@ -816,7 +810,7 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | SIEGE_ENG      | University     | 250 / 750  | Unlocks Imperial Age siege units                                                                    |
 | ARCHITECTURE   | University     | 250 / 750  | All buildings +5% DEF                                                                               |
 | CHEMISTRY      | University     | 250 / 750  | Unlocks Hand Cannoneers and Bombard Cannons                                                         |
-| BALLISTICS     | University     | 300 / 900  | Ranged siege (base `attack_range` > 1) +25% ATK. Uses fixed `attack_range` field, not derived value |
+| BALLISTICS     | University     | 300 / 900  | Ranged siege +25% ATK (see §9.5)                                                                    |
 
 ---
 
@@ -932,7 +926,7 @@ State is auto-saved at the end of each turn (§16.6). The host's machine is the 
 - The transport is the only valid attack target; carried units cannot be singled out.
 
 ### 15.2 BUILDINGS_ONLY Counterattack Suppression
-`BUILDINGS_ONLY` units (Battering Rams, Siege Rams) may only attack buildings. When attacked by a non-building unit, counterattack is suppressed — `BUILDINGS_ONLY` inherently prevents counterattack against all non-building targets. No separate `NO_COUNTERATTACK` flag is required.
+`BUILDINGS_ONLY` units (Battering Rams, Siege Rams) never counterattack a unit, so they do not need `NO_COUNTERATTACK`.
 
 ### 15.3 SPIES Technology Visibility
 Permanently and dynamically reveals (recomputed each turn from current map state):
@@ -972,7 +966,7 @@ Adding new civilizations, units, terrain, techs, or abilities requires only a ne
 
 ### 16.6 Save & Load
 
-**Auto-save:** Continuous; no manual save required. Saves at the end of each player's turn, updated in real-time during a turn. Must support loading from mid-turn (recovering partially completed actions).
+**Auto-save:** Written after every action; no manual save. Loading restores the exact mid-turn state.
 
 **Single-player saves:** Serialized game state + campaign progression + unlocked maps + current Empire Points.
 
@@ -980,7 +974,7 @@ Adding new civilizations, units, terrain, techs, or abilities requires only a ne
 
 ### 16.7 Action Log & Replays
 - Every action is written to a structured log (player ID, turn, action type, targets, resolution), updated in real-time alongside auto-save.
-- Completed and in-progress matches can be replayed from the seed state. The replay viewer provides a bird's-eye view (fog/blackmap bypassed) and supports scrubbing forward and backward.
+- Completed and in-progress matches can be replayed from the seed state. The replay viewer provides a bird's-eye view (fog/blackmap bypassed) and supports scrubbing forward and backward. From any replay point the player may branch into a live session (§18 #9).
 
 ### 16.8 Message Log
 Persistent on-screen log, scrollable and clearable. Records: start-of-turn income summaries, off-screen attacks on friendly units/buildings, tech research completions, ruin exploration results (including failure messages), and random event details.
@@ -1043,4 +1037,4 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn                                          | 200 gold/turn (balance improvement)                                              | §10.2 |
-| 11 | Stat rounding          | Rounded to nearest multiple of 5                       | Floored to nearest integer; no rounding to 5                                     | §16.3 |
+| 11 | Stat rounding          | Rounded to nearest multiple of 5                       | Floored to nearest integer; no rounding to 5                                     | §9.3  |

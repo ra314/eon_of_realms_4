@@ -53,8 +53,8 @@ Key principles:
 
 ## Roadmap
 
-1. ✅ Requirements document (v0.71)
-2. Architecture document (v1.4, draft)
+1. ✅ Requirements document (v0.72)
+2. Architecture document (v1.5, draft)
 3. Backend implementation in Rust, correctness first, with no Godot integration
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system

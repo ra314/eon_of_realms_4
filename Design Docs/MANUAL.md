@@ -1,7 +1,3 @@
-Transcribe this document to markdown. 
-Any lines that wrap around in the image, must be on the same line in the markdown file. Only use new lines for paragraph separation.
-Here are the first two pages transcribed. Follow the style of this transcription. Ignore any pages before the pages that have already been transcribed. Only transcribe the pages that occur afterwards.
-
 # INTRODUCTION
 
 To get you started, follow these steps to get into the game:

@@ -48,7 +48,7 @@ Key principles:
 | [`Design Docs/ARCHITECTURE.md`](Design%20Docs/ARCHITECTURE.md) | Crate and module layout, state model, command pipeline, modifier stack, event system, serialisation, replays, networking, the Godot boundary, AI module, PRNG and testing strategy. |
 | [`Design Docs/BACKGROUND.md`](Design%20Docs/BACKGROUND.md) | Project history, technology choices, development plan, and the data carried over from an earlier attempt. |
 | [`Design Docs/MANUAL.md`](Design%20Docs/MANUAL.md) | The original game's manual, used as a reference for controls and rules. |
-| [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: AI system, end-to-end test suite, and automated validation against the original game. |
+| [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, and automated validation against the original game. |
 | `Design Docs/Discounts/` | Research tables for technology, unit and building cost discounts. |
 
 ## Roadmap

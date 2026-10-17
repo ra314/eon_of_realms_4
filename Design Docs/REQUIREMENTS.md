@@ -1090,4 +1090,4 @@ To verify against the original game (emulator) or decide.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Several unit costs in §7.5 disagree between the earlier Rust data and `Discounts/Unit Discount Research.csv`; CSV values are used for now. To be resolved from ROM data (TODO.txt #4). | CSV values where available |
+| 1 | Several unit costs in §7.5 disagree between the earlier Rust data and `Discounts/Unit Discount Research.csv`; CSV values are used for now. To be resolved from ROM data (TODO.txt §1.1). | CSV values where available |

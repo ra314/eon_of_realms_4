@@ -95,7 +95,7 @@ An item in a civ's **Discounted** list has the delta subtracted; in its **High-p
 | Saracens     | STABLE, MARKET, LIGHT_CAVALRY, HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS                         | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS |
 | Japanese     | MILL, MINE, SPEARMEN, PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                       | CAMELS, KNIGHTS, CAVALIERS, PALADINS                                            |
 
-Source: MANUAL.md, Civilizations. Whether elite/heavy variants inherit these is open (§19).
+Source: MANUAL.md, Civilizations. Upgraded variants of a listed unit take the same delta: ELITE_PIKEMEN (from PIKEMEN), HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_MONKS, HEAVY_SCORPIONS. The manual does not list them; see §18 #12.
 
 #### Resource Bonuses
 - **Farming** (Franks, Japanese): Mill and Farm food income 50 → 55/turn.
@@ -304,7 +304,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Relic in a neutral Church:** The relic remains in place and may be recovered by any Monk.
 
-**Tower defense:** Each Tower gives +25% DEF to every town building in its complex that is cardinally adjacent to it.
+**Tower defense:** Each Tower gives +25% DEF to every town building in its complex that is cardinally adjacent to it. Towers sit on the TC's diagonals and town buildings on its cardinals, so a town building touches at most two Towers (+50%).
 
 ### 5.7 Building & Unit Caps
 
@@ -338,7 +338,13 @@ The Market presents a randomly refreshed offer of 3 units.
 **Cost surcharge:** Non-mercenary units purchased via the Market cost an additional +50 gold. Mercenary units (§7.2) are exempt. Cost path: §6.4.
 
 ### 5.10 Repair
-A unit with `BUILD` repairs a friendly building to 100 HP in one action. The cost scales with missing HP; formula TBD (§19).
+A unit with `BUILD` repairs a friendly building to 100 HP in one action. Cost per resource, linear in missing HP and rounded up:
+
+```
+repair_cost = ceil(build_cost × (100 − current_hp) / 100)
+```
+
+`build_cost` is the building's construction cost for that player (§6.4).
 
 ---
 
@@ -1074,6 +1080,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn                                          | 200 gold/turn (balance improvement)                                              | §10.2 |
 | 11 | Stat rounding          | Rounded to nearest multiple of 5                       | Floored to nearest integer; no rounding to 5                                     | §9.3  |
+| 12 | Upgraded-variant prices | Unverified (manual lists base units only)              | Elite/heavy variants of listed units take the base unit's civ delta            | §2.2  |
 
 ---
 
@@ -1081,12 +1088,6 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 
 To verify against the original game (emulator) or decide.
 
-| #  | Question                                                                                                                                  | Current assumption                     |
-|----|-------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
-| 1  | Repair cost formula (§5.10).                                                                                                              | Proportional to missing HP             |
-| 2  | Do Archers change stats in the Castle Age (§3.3)?                                                                                         | No; they promote at Imperial           |
-| 3  | Do elite/heavy variants (ELITE_PIKEMEN, HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_MONKS, HEAVY_SCORPIONS, SIEGE_RAMS) inherit civ deltas (§2.2)? | No                                     |
-| 4  | Tower DEF bonus (§5.6): +25% per adjacent Tower, or +25% flat for one or more?                                                           | Per Tower                              |
-| 5  | Random events (§12.1): independent per player, or guaranteed different across players in the same round?                                 | Independent                            |
-| 6  | Does a new building produce income at the start of the owner's next turn (§5.4c)?                                                        | Yes, at 50% (50 HP)                    |
-| 7  | Several base costs in `Discounts/Unit Discount Research.csv` differ from §7.5 (e.g. Camels 210/60 vs 200/50, Champions 250/85 vs 235/70). Which is correct? | §7.5                                   |
+| # | Question                                                                                                   | Current assumption |
+|---|------------------------------------------------------------------------------------------------------------|--------------------|
+| 1 | Several costs in `Discounts/Unit Discount Research.csv` differ from §7.5 (Camels, Horse Archers, Bombard Cannons, and the Imperial infantry/cavalry). Which is correct? | §7.5 |

@@ -1454,7 +1454,7 @@ Other neutral-building rules: REQUIREMENTS.md §5.6.
 
 ### 19.3 Villager Repair
 
-`RepairBuilding` requires `BUILD`, consumes the unit's action, sets the building to 100 HP, and charges `repair_cost(missing_hp)` (formula open; REQUIREMENTS.md §19).
+`RepairBuilding` requires `BUILD`, consumes the unit's action, sets the building to 100 HP, and charges `ceil(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource (REQUIREMENTS.md §5.10).
 
 ---
 
@@ -1737,9 +1737,13 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
         (target: Unit(CAVALIERS),  food_delta:  -10, gold_delta:  -10),
         (target: Unit(PALADINS),   food_delta:  -10, gold_delta:  -10),
         (target: Unit(MONKS),      food_delta:  -10, gold_delta:  -10),
+        (target: Unit(ELITE_MONKS),food_delta:  -10, gold_delta:  -10),
         (target: Unit(CAMELS),        food_delta: 10, gold_delta: 10),
+        (target: Unit(HEAVY_CAMELS),  food_delta: 10, gold_delta: 10),
         (target: Unit(HORSE_ARCHERS), food_delta: 10, gold_delta: 10),
-        (target: Unit(SCORPIONS),     food_delta: 20, gold_delta: 20),
+        (target: Unit(HEAVY_HORSE_ARCHERS), food_delta: 10, gold_delta: 10),
+        (target: Unit(SCORPIONS),       food_delta: 20, gold_delta: 20),
+        (target: Unit(HEAVY_SCORPIONS), food_delta: 20, gold_delta: 20),
     ],
     resource_bonus: FarmIncomeFlat(amount: 55),
 )

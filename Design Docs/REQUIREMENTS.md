@@ -1090,5 +1090,4 @@ To verify against the original game (emulator) or decide.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Camels and Horse Archers cost 210/60 and 135/60 (`Discounts/Unit Discount Research.csv`). The earlier data had 200/50 and 125/50; no tech or civ rule explains the −10. | CSV values |
-| 2 | Costs in §7.5 not covered by the CSV may be understated. The earlier data appears to have been recorded after the Castle Age cost techs (−15/−15; −35 for Bombard Cannons, which adds a siege discount), likely from a later-age start, which grants prior-age techs (§3.3). Check ELITE_PIKEMEN, HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_ARCHERS, EXPERT_SKIRMISHERS, HAND_CANNONEERS, SIEGE_RAMS, HEAVY_SCORPIONS, and Castle Age units not in the CSV, in a game where CONSCRIPTION, HUSBANDRY, TOURNAMENTS, and MECH_GUILD are not researched, as a civ with no delta on the unit. | §7.5 values |
+| 1 | Several unit costs in §7.5 disagree between the earlier Rust data and `Discounts/Unit Discount Research.csv`; CSV values are used for now. To be resolved from ROM data (TODO.txt #4). | CSV values where available |

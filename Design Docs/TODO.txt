@@ -1,3 +1,16 @@
 1. AI system
 2. E2E testing suite.
 3. Automated validation against the NDS game.
+4. Extract true unit costs from the decompiled ROM.
+   Unit costs in REQUIREMENTS.md §7.5 come from two sources that disagree:
+   the earlier Rust implementation, and in-game notes in
+   Discounts/Unit Discount Research.csv. Several units differ by 10-35 food/gold
+   (see REQUIREMENTS.md §19). The Rust data was probably recorded after the
+   Castle Age cost techs (CONSCRIPTION, HUSBANDRY, TOURNAMENTS, MECH_GUILD) were
+   researched, which lowers costs by 15/15.
+   To do:
+   - Read every unit's base food/gold cost from the ROM's unit data table.
+   - Update REQUIREMENTS.md §7.5 (and §17.2 for naval units) with those values.
+   - While in the ROM, confirm the civ discount/upcharge deltas (§2.2), including
+     whether elite/heavy variants take them (§18 #12).
+   - Remove the resolved rows from REQUIREMENTS.md §19.

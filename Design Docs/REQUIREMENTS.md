@@ -95,7 +95,7 @@ An item in a civ's **Discounted** list has the delta subtracted; in its **High-p
 | Saracens     | STABLE, MARKET, LIGHT_CAVALRY, HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS                         | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS |
 | Japanese     | MILL, MINE, SPEARMEN, PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                       | CAMELS, KNIGHTS, CAVALIERS, PALADINS                                            |
 
-Source: MANUAL.md, Civilizations. Upgraded variants of a listed unit take the same delta: ELITE_PIKEMEN (from PIKEMEN), HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_MONKS, HEAVY_SCORPIONS. The manual does not list them; see §18 #12.
+Source: MANUAL.md, Civilizations. Upgraded variants of a listed unit take the same delta: ELITE_PIKEMEN (from PIKEMEN), HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_MONKS, HEAVY_SCORPIONS. The manual does not list them. (DIVERGENCE §18 #12)
 
 #### Resource Bonuses
 - **Farming** (Franks, Japanese): Mill and Farm food income 50 → 55/turn.
@@ -130,7 +130,7 @@ Only techs whose `min_age` matches the player's **current age** count toward the
 ## 4. Map & Grid
 
 ### 4.1 Grid Specifications
-- Discrete rectangular tile grid; max 200×200.
+- Discrete rectangular tile grid; max 200×200. (DIVERGENCE §18 #8)
 - Each cell holds at most one unit and at most one building.
 - Top-down overhead camera.
 
@@ -566,11 +566,11 @@ All units, including heroes retrained at a Church, enter the map at **50 HP** an
 - Two units can never occupy the same tile simultaneously.
 
 ### 7.9 Unit Merging
-Two same-kind units owned by the same player (not just the same team), both below 100 HP and cardinally adjacent, may merge. Not present in the original game; see §18.
+Two same-kind units owned by the same player (not just the same team), both below 100 HP and cardinally adjacent, may merge. (DIVERGENCE §18 #1)
 
 **Mechanic:** The player moves the initiator adjacent to the target, then selects Merge. The initiator is removed; the target gains HP (capped at 100). The target's `has_acted` is set to true.
 
-**`battles_entered` after merge (health-weighted average):**
+**`battles_entered` after merge (health-weighted average):** (DIVERGENCE §18 #2)
 
 ```
 new_battles = floor(
@@ -689,7 +689,7 @@ Damage dealt to the defender:
 health_lost = (attacker_effective_atk / (2 × defender_effective_def)) × 100
 ```
 
-Computed as `(atk × 100) / (2 × def)` and clamped to `[0, defender.current_hp]`. All arithmetic is integer; division floors. Stats are not rounded to multiples of 5.
+Computed as `(atk × 100) / (2 × def)` and clamped to `[0, defender.current_hp]`. All arithmetic is integer; division floors. Stats are not rounded to multiples of 5. (DIVERGENCE §18 #11)
 
 ### 9.4 Battle Resolution Sequence
 
@@ -752,17 +752,17 @@ Monks trained at Church (Castle Age+). Values stack additively with tech modifie
 ### 10.2 Relics
 - Static map objects; picked up by any Monk moving onto their tile.
 - Dropped on the carrier's tile if the Monk is killed.
-- Held in a Church: **+200 gold/turn** (divergence from original; see §18).
+- Held in a Church: **+200 gold/turn**. (DIVERGENCE §18 #10)
 - `ILLUMINATION` tech: increases relic income to **300 gold/turn**.
 
 ### 10.3 Conversion
-**Range:** Manhattan distance ≤ 2 (divergence from original; see §18).
+**Range:** Manhattan distance ≤ 2. (DIVERGENCE §18 #4)
 
-**Chance (additive):**
+**Chance (additive):** (DIVERGENCE §18 #5)
 - `CONVERT`: 20% base; +5% FERVOR; +5% PRINTING → max 30%.
 - `IMPROVED_CONVERT`: 30% base; +5% FERVOR; +5% PRINTING → max 40%.
 
-A successfully converted unit joins the player's faction at full HP, retaining all `battles_entered` and derived ribbons (divergence; see §18).
+A successfully converted unit joins the player's faction at full HP, retaining all `battles_entered` and derived ribbons. (DIVERGENCE §18 #7)
 
 ---
 
@@ -975,7 +975,7 @@ Permanently and dynamically reveals (recomputed each turn from current map state
 - All enemy Town Center complexes (TC tile + all cardinally adjacent town buildings).
 - All enemy-owned Towers.
 
-Buildings constructed after SPIES was researched are included from the following turn. Does not reveal enemy units or standalone non-town buildings outside TC complexes. Divergence from original; see §18.
+Buildings constructed after SPIES was researched are included from the following turn. Does not reveal enemy units or standalone non-town buildings outside TC complexes. (DIVERGENCE §18 #3)
 
 ---
 
@@ -1016,7 +1016,7 @@ Adding new civilizations, units, terrain, techs, or abilities requires only a ne
 
 ### 16.7 Action Log & Replays
 - Every action is written to a structured log (player ID, turn, action type, targets, resolution), updated in real-time alongside auto-save.
-- Completed and in-progress matches can be replayed from the seed state. The replay viewer provides a bird's-eye view (fog/blackmap bypassed) and supports scrubbing forward and backward. From any replay point the player may branch into a live session (§18 #9).
+- Completed and in-progress matches can be replayed from the seed state. The replay viewer provides a bird's-eye view (fog/blackmap bypassed) and supports scrubbing forward and backward. From any replay point the player may branch into a live session. (DIVERGENCE §18 #9)
 
 ### 16.8 Message Log
 Persistent on-screen log, scrollable and clearable. Records: start-of-turn income summaries, off-screen attacks on friendly units/buildings, tech research completions, ruin exploration results (including failure messages), and random event details.
@@ -1026,7 +1026,7 @@ Persistent on-screen log, scrollable and clearable. Records: start-of-turn incom
 ## 17. Experimental Mode: Naval Units
 
 ### 17.1 Experiment Flag
-When `NAVAL` is disabled, all Ports, ships, fish tiles, and naval technologies are excluded. Base mechanics are unaffected.
+When `NAVAL` is disabled, all Ports, ships, fish tiles, and naval technologies are excluded. Base mechanics are unaffected. (DIVERGENCE §18 #6)
 
 ### 17.2 Naval Unit Catalogue
 
@@ -1065,7 +1065,7 @@ Naval units traverse Ocean and River tiles only; trained at a Port.
 
 ## 18. Divergences from the Original Game
 
-Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nintendo DS, 2006).
+Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nintendo DS, 2006). Everything not listed here should match the original. Each rule that diverges is tagged `(DIVERGENCE §18 #n)` where it is defined; search for `DIVERGENCE` to find them all.
 
 | #  | Topic                  | Original                                               | This implementation                                                              | See   |
 |----|------------------------|--------------------------------------------------------|----------------------------------------------------------------------------------|-------|

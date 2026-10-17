@@ -64,7 +64,7 @@ These are non-negotiable and must be reflected in the architecture document:
 
 ## 5. Data Source: Prior Rust Implementation
 
-The following game data was extracted from the prior Rust implementation. It is canonical (matches the original NDS game) except for the deliberate divergences in `REQUIREMENTS.md §18` and the suspected unit-cost errors noted below.
+The following game data was extracted from the prior Rust implementation. It is meant to match the original NDS game. Intentional differences are tagged `DIVERGENCE` and listed in `REQUIREMENTS.md §18`; some unit costs are suspected to be wrong (see below).
 
 - **Tile data** — 17 terrain types with `speed_cost`, `sight_cost`, `defense_boost`, `range_boost`, `sight_boost`, `terrain_id`, `buildings_allowed`, and special rules. Now in `REQUIREMENTS.md §4.2`.
 - **Unit data** — ~70 units with `speed`, `attack_range`, `attack_stat`, `is_horse`, `abilities`, `promoted_unit_name`, `required_tech`. Now in `REQUIREMENTS.md §7.5`.

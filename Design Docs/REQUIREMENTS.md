@@ -507,11 +507,11 @@ Max HP is a global constant (100) — not stored per unit.
 | SPEARMEN                    | 7     | 1     | 100 | 150 | 7     | 115/40     | No       | ANTI_CAVALRY                                      | PIKEMEN                     |
 | CROSSBOWMEN                 | 7     | 3     | 200 | 175 | 7     | 125/50     | No       | NO_MOVE_AND_ATTACK                                | ARBALESTERS                 |
 | ELITE_SKIRMISHERS           | 7     | 2     | 150 | 150 | 7     | 125/50     | No       | SKIRMISH                                          | EXPERT_SKIRMISHERS          |
-| HORSE_ARCHERS               | 10    | 2     | 150 | 150 | 7     | 125/50     | No       | —                                                 | HEAVY_HORSE_ARCHERS         |
+| HORSE_ARCHERS               | 10    | 2     | 150 | 150 | 7     | 135/60     | No       | —                                                 | HEAVY_HORSE_ARCHERS         |
 | LONGSWORDSMEN               | 7     | 1     | 200 | 200 | 7     | 130/45     | No       | —                                                 | DOUBLE_HANDED_SWORDSMEN     |
 | PIKEMEN                     | 7     | 1     | 150 | 200 | 7     | 160/55     | No       | ANTI_CAVALRY                                      | ELITE_PIKEMEN               |
 | KNIGHTS                     | 10    | 1     | 200 | 200 | 7     | 190/45     | Yes      | PLAINS_CHARGE                                     | CAVALIERS                   |
-| CAMELS                      | 10    | 1     | 200 | 200 | 7     | 200/50     | No       | DESERT_CHARGE, SCARES_HORSES                      | HEAVY_CAMELS                |
+| CAMELS                      | 10    | 1     | 200 | 200 | 7     | 210/60     | No       | DESERT_CHARGE, SCARES_HORSES                      | HEAVY_CAMELS                |
 | SCORPIONS                   | 7     | 3     | 350 | 250 | 7     | 65/190     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                           |
 | BATTERING_RAMS              | 7     | 1     | 400 | 325 | 7     | 50/155     | No       | NO_COUNTERATTACK, BUILDINGS_ONLY                  | —                           |
 | ONAGERS                     | 7     | 3     | 275 | 275 | 7     | 60/180     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                           |
@@ -527,18 +527,18 @@ Max HP is a global constant (100) — not stored per unit.
 | LONGBOWMEN                  | 7     | 3     | 225 | 150 | 7     | 185/80     | No       | VOLLEY                                            | ELITE_LONGBOWMEN            |
 | MANGUDAI                    | 10    | 2     | 150 | 150 | 7     | 190/80     | No       | FIRST_STRIKE                                      | ELITE_MANGUDAI              |
 | MAMELUKES                   | 10    | 1     | 250 | 200 | 7     | 225/55     | No       | DESERT_CHARGE, SCARES_HORSES                      | ELITE_MAMELUKES             |
-| DOUBLE_HANDED_SWORDSMEN     | 7     | 1     | 250 | 250 | 7     | 175/50     | No       | —                                                 | —                           |
+| DOUBLE_HANDED_SWORDSMEN     | 7     | 1     | 250 | 250 | 7     | 190/65     | No       | —                                                 | —                           |
 | ELITE_PIKEMEN               | 7     | 1     | 200 | 250 | 7     | 215/60     | No       | ANTI_CAVALRY                                      | —                           |
-| CHAMPIONS                   | 7     | 1     | 300 | 300 | 7     | 235/70     | No       | —                                                 | —                           |
+| CHAMPIONS                   | 7     | 1     | 300 | 300 | 7     | 250/85     | No       | —                                                 | —                           |
 | ELITE_ARCHERS               | 7     | 3     | 200 | 200 | 7     | 190/75     | No       | —                                                 | —                           |
-| ARBALESTERS                 | 7     | 3     | 250 | 225 | 7     | 165/60     | No       | NO_MOVE_AND_ATTACK                                | —                           |
+| ARBALESTERS                 | 7     | 3     | 250 | 225 | 7     | 180/75     | No       | NO_MOVE_AND_ATTACK                                | —                           |
 | EXPERT_SKIRMISHERS          | 7     | 2     | 190 | 190 | 7     | 145/55     | No       | SKIRMISH                                          | —                           |
 | HEAVY_HORSE_ARCHERS         | 10    | 2     | 200 | 200 | 7     | 165/60     | No       | —                                                 | —                           |
 | HAND_CANNONEERS             | 7     | 3     | 300 | 225 | 7     | 190/75     | No       | NO_MOVE_AND_ATTACK                                | —                           |
-| CAVALIERS                   | 10    | 1     | 250 | 250 | 7     | 245/50     | Yes      | PLAINS_CHARGE                                     | —                           |
+| CAVALIERS                   | 10    | 1     | 250 | 250 | 7     | 260/65     | Yes      | PLAINS_CHARGE                                     | —                           |
 | HEAVY_CAMELS                | 10    | 1     | 250 | 250 | 7     | 260/55     | No       | DESERT_CHARGE, SCARES_HORSES                      | —                           |
-| PALADINS                    | 10    | 1     | 300 | 300 | 7     | 315/65     | Yes      | PLAINS_CHARGE                                     | —                           |
-| BOMBARD_CANNONS             | 7     | 3     | 325 | 325 | 7     | 70/235     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                           |
+| PALADINS                    | 10    | 1     | 300 | 300 | 7     | 330/80     | Yes      | PLAINS_CHARGE                                     | —                           |
+| BOMBARD_CANNONS             | 7     | 3     | 325 | 325 | 7     | 105/270    | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                           |
 | HEAVY_SCORPIONS             | 7     | 3     | 400 | 300 | 7     | 80/250     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                           |
 | SIEGE_RAMS                  | 7     | 1     | 500 | 375 | 7     | 70/230     | No       | NO_COUNTERATTACK, BUILDINGS_ONLY                  | —                           |
 | TREBUCHET                   | 7     | 3     | 375 | 350 | 7     | 75/255     | No       | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK | —                           |
@@ -1088,6 +1088,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 
 To verify against the original game (emulator) or decide.
 
-| # | Question                                                                                                   | Current assumption |
-|---|------------------------------------------------------------------------------------------------------------|--------------------|
-| 1 | Several costs in `Discounts/Unit Discount Research.csv` differ from §7.5 (Camels, Horse Archers, Bombard Cannons, and the Imperial infantry/cavalry). Which is correct? | §7.5 |
+| # | Question | Current assumption |
+|---|----------|--------------------|
+| 1 | Camels and Horse Archers cost 210/60 and 135/60 (`Discounts/Unit Discount Research.csv`). The earlier data had 200/50 and 125/50; no tech or civ rule explains the −10. | CSV values |
+| 2 | Costs in §7.5 not covered by the CSV may be understated. The earlier data appears to have been recorded after the Castle Age cost techs (−15/−15; −35 for Bombard Cannons, which adds a siege discount), likely from a later-age start, which grants prior-age techs (§3.3). Check ELITE_PIKEMEN, HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_ARCHERS, EXPERT_SKIRMISHERS, HAND_CANNONEERS, SIEGE_RAMS, HEAVY_SCORPIONS, and Castle Age units not in the CSV, in a game where CONSCRIPTION, HUSBANDRY, TOURNAMENTS, and MECH_GUILD are not researched, as a civ with no delta on the unit. | §7.5 values |

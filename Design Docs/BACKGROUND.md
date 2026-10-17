@@ -64,16 +64,16 @@ These are non-negotiable and must be reflected in the architecture document:
 
 ## 5. Data Source: Prior Rust Implementation
 
-The following game data was extracted from the prior Rust implementation and is canonical:
+The following game data was extracted from the prior Rust implementation. It is canonical except where noted below.
 
-- **Tile data** — 17 terrain types with `speed_cost`, `sight_cost`, `defense_boost`, `range_boost`, `sight_boost`, `terrain_id`, `buildings_allowed`, and special rules. Fully listed in `REQUIREMENTS.md §4.2`.
-- **Unit data** — ~70 units with `speed`, `attack_range`, `attack_stat`, `is_horse`, `abilities`, `promoted_unit_name`, `required_tech`. Fully listed in `REQUIREMENTS.md §5.4`.
-- **Building data** — 16 buildings with income, defense boost, age availability, `is_town_building`, and per-age production rosters. Fully listed in `REQUIREMENTS.md §8.2`.
-- **Tech data** — ~60 technologies across 4 ages with costs and effects. Fully listed in `REQUIREMENTS.md §11.3`.
-- **Age advancement data** — tech thresholds and food/gold costs. In `REQUIREMENTS.md §10.2`.
-- **Hero power conditions** — expressed as precomputed spatial predicates (`vis_en_units`, `oct_fr_units`, `adj_fr_units`, `is_on_tc`, `vis_fr_rgd_units`). In `REQUIREMENTS.md §6`.
+- **Tile data** — 17 terrain types with `speed_cost`, `sight_cost`, `defense_boost`, `range_boost`, `sight_boost`, `terrain_id`, `buildings_allowed`, and special rules. Now in `REQUIREMENTS.md §4.2`.
+- **Unit data** — ~70 units with `speed`, `attack_range`, `attack_stat`, `is_horse`, `abilities`, `promoted_unit_name`, `required_tech`. Now in `REQUIREMENTS.md §7.5`.
+- **Building data** — 16 buildings with income, defense boost, age availability, `is_town_building`, and per-age production rosters. Now in `REQUIREMENTS.md §5.1`–`§5.2a`.
+- **Tech data** — ~60 technologies across 4 ages with costs and effects. Now in `REQUIREMENTS.md §11.2`.
+- **Age advancement data** — tech thresholds and food/gold costs. Now in `REQUIREMENTS.md §3.2`.
+- **Hero power conditions** — expressed as precomputed spatial predicates (`vis_en_units`, `oct_fr_units`, `adj_fr_units`, `is_on_tc`, `vis_fr_rgd_units`). Now `PowerCondition` in `ARCHITECTURE.md §4.2` and `HeroPrecompute` in §8.4; rules in `REQUIREMENTS.md §8`.
 
-**Data not yet ported** (defense stats, HP, and sight values per unit are not present in the proto data and remain open questions — see `REQUIREMENTS.md §24`).
+**Data added since** (absent from the proto data): per-unit defense and sight (`REQUIREMENTS.md §7.5`); max HP is a global constant of 100 (§7.3). Some ported unit costs appear to include Castle Age cost-tech discounts; see `REQUIREMENTS.md §19`.
 
 ---
 

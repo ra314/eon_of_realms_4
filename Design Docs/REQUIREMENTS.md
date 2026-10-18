@@ -317,18 +317,21 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 | Town Center | 4 (fixed)                                  |
 | Castle      | Equal to player's current TC count         |
 | Port        | Equal to Castle cap (Experimental, §17)    |
-| Unit        | `min(7, floor(total_eod_resources / 100))` |
+| Unit        | `clamp(7 + trunc((income − 600) / 125), 7, max_cap)` |
 
-`total_eod_resources` = total food + gold income per turn across all sources.
+`income` = the player's food income + gold income per turn (§6.2). `max_cap` = 40, or 30 when the game has 4 players. So the cap is 7 below 725 income and rises by one per further 125. A scenario may fix a player's cap instead. Every unit counts, including Villagers, Monks and heroes.
 
 ### 5.8 Income Scaling with Building HP
-All income-producing buildings (including Fishing Boats) scale income proportionally:
+All income-producing buildings (including Fishing Boats) scale income with HP, then round up to a multiple of 5:
 
 ```
-income = base_income × (current_hp / 100)
+b      = base_income
+b      = b + floor(b × type_pct / 100)       // Mines: ADV_MINING / SHAFT_MINING; Farms and Mills: none in the shipped data
+b      = b + floor(b × resource_pct / 100)   // food or gold income techs and civ bonus (§2.2, §11.2), summed as points
+income = round_up_to_5(floor(b × current_hp / 100))
 ```
 
-Applies without exception, including the Wonder.
+Applies without exception, including the Wonder. Unfinished or inactive buildings (§5.4c, §5.6) produce 0. Only Town Centers and Wonders (food and gold), Farms and Mills (food), Mines (gold) and relics (§10.2) produce income. Example: a full-HP Mine with ADV_MINING and +5% gold: 150 → 172 → 180.
 
 ### 5.9 Market Training Mechanic
 The Market presents a randomly refreshed offer of 3 units.
@@ -342,13 +345,13 @@ The Market presents a randomly refreshed offer of 3 units.
 **Cost surcharge:** Non-mercenary units purchased via the Market cost an additional +50 gold. Mercenary units (§7.2) are exempt. Cost path: §6.4.
 
 ### 5.10 Repair
-A unit with `BUILD` repairs a friendly building to 100 HP in one action. Cost per resource, linear in missing HP and rounded up:
+A unit with `BUILD` standing on a completed friendly building repairs it to 100 HP in one action. Cost per resource, linear in missing HP and rounded down:
 
 ```
-repair_cost = ceil(build_cost × (100 − current_hp) / 100)
+repair_cost = floor(build_cost × (100 − current_hp) / 100)
 ```
 
-`build_cost` is the building's construction cost for that player (§6.4).
+`build_cost` is the building's current construction price for that player (§6.4): base cost plus civ delta, minus tech reductions and any active Warrior Code / Recruit for the Cause discount. The player must afford both resources.
 
 ---
 
@@ -373,43 +376,58 @@ repair_cost = ceil(build_cost × (100 − current_hp) / 100)
 - Income is reported via message log each turn.
 
 ### 6.3 Resource Trading
-Town Centers support food ↔ gold trading. The Market improves the trade rate via TRADING / BANKING / GUILDS (and OPEN_PORTS when NAVAL is enabled, §17.5).
+Town Centers support food ↔ gold trading. Owning a completed, active Market improves the rate once (however many Markets), and so does each of TRADING / BANKING / GUILDS (and OPEN_PORTS when NAVAL is enabled, §17.5). Both directions use the same rate; there is no fee.
 
 **Trade rate formula:**
 
 ```
-give_amount = 250 − (25 × num_trade_improvements)
+give_amount = 250 − (25 × num_trade_improvements)      // per 100 received
 receive_amount = 100
 ```
 
-| Improvements | Give | Receive | Notes      |
-|--------------|------|---------|------------|
-| 0            | 250  | 100     |            |
-| 1            | 225  | 100     |            |
-| 2            | 200  | 100     |            |
-| 3            | 175  | 100     |            |
-| 4            | 150  | 100     | NAVAL only |
+For other amounts the price is `floor(rate × amount / 256)` with `rate = 640 − 64 × num_trade_improvements`.
+
+| Improvements          | Give | Receive | Notes      |
+|-----------------------|------|---------|------------|
+| 0 (no Market)         | 250  | 100     |            |
+| 1 (Market)            | 225  | 100     |            |
+| 2 (+ TRADING)         | 200  | 100     |            |
+| 3 (+ BANKING)         | 175  | 100     |            |
+| 4 (+ GUILDS)          | 150  | 100     |            |
+| 5 (+ OPEN_PORTS)      | 125  | 100     | NAVAL only |
 
 ### 6.4 Cost Modifiers
 
-Percentage reductions apply first, then flat deltas:
+There are no percentage cost reductions. Every modifier is a flat amount, computed per resource:
 
 ```
-discounted = base_cost × (100 − pct_reduction) / 100
-final_cost = max(0, discounted + civilization_flat_delta + market_surcharge
-                    − tech_flat_reduction − hero_power_flat_reduction − civ_research_discount)
+unit / building:  final_cost = base_cost + civilization_flat_delta + market_surcharge
+                               − tech_flat_reduction − hero_power_flat_reduction
+research:         final_cost = max(0, base_cost − civ_research_discount − hero_power_research_discount)
 ```
 
-| Term                        | Source                                                         |
-|-----------------------------|----------------------------------------------------------------|
-| `pct_reduction`             | Buildings only: WHEELBARROW, HAND_CART, TREAD_CRANE (10% each) |
-| `civilization_flat_delta`   | §2.2; 0 for unlisted items                                     |
-| `market_surcharge`          | +50 gold for non-mercenaries bought at a Market (§5.9)         |
-| `tech_flat_reduction`       | CONSCRIPTION, HUSBANDRY, TOURNAMENTS, MECH_GUILD, MERCHANTS, GOOD_HUNTING |
-| `hero_power_flat_reduction` | Warrior Code, Recruit for the Cause, Patron of the Arts (§8.3) |
-| `civ_research_discount`     | Mongols, research only: 15 / 15 (§2.2)                         |
+| Term                           | Source                                                                         |
+|--------------------------------|--------------------------------------------------------------------------------|
+| `base_cost`                    | §7.5, §5.2, §11.2                                                              |
+| `civilization_flat_delta`      | §2.2; 0 for unlisted items                                                     |
+| `market_surcharge`             | Gold only, for every unit hired at a Market: 50, or 25 with MERCHANTS (§5.9)   |
+| `tech_flat_reduction`          | CONSCRIPTION (INF), HUSBANDRY (CAV), TOURNAMENTS (RGD), MECH_GUILD (SIEGE): 15 / 15 each; WHEELBARROW, HAND_CART, TREAD_CRANE: table below, each; GOOD_HUNTING (§17) |
+| `hero_power_flat_reduction`    | Warrior Code, Recruit for the Cause: 20 / 20 (§8.3)                            |
+| `civ_research_discount`        | Mongols: 15 / 15 (§2.2)                                                        |
+| `hero_power_research_discount` | Patron of the Arts: 50 / 50 (§8.3)                                             |
 
-Computed per resource; integer division floors.
+Building cost reduction of WHEELBARROW, HAND_CART and TREAD_CRANE (food / gold, per tech):
+
+| Buildings                                                                          | Reduction  |
+|------------------------------------------------------------------------------------|------------|
+| TOWN_CENTER, CASTLE                                                                | 60 / 40    |
+| BARRACKS, STABLE, ARCHERY_RANGE, MARKET, BLACKSMITH, UNIVERSITY, SIEGE_WORKSHOP, CHURCH, MINE | 35 / 25 |
+| TOWER                                                                              | 20 / 10    |
+| MILL                                                                               | 10 / 10    |
+| FARM                                                                               | 10 / 5     |
+| WONDER                                                                             | 300 / 200  |
+
+Unit and building costs are not clamped at 0 in the original; research costs are. The price is computed for the player whose turn it is. Age advancement costs (§3.2) take no modifiers.
 
 ---
 
@@ -434,9 +452,7 @@ The combat category (`unit_type`, §7.3) of every unit is the Type column of §7
 **Mercenaries** — accessible only via the Market's random offer (§5.9); no surcharge on purchase:
 Viking Berserkers / Elite, Chinese Chu Ko Nu / Elite, Persian War Elephants / Elite, Turkish Janissaries / Elite, Celtic Woad Raiders / Elite, Knights Templar / Elite.
 
-**Horse units** (for abilities and techs affecting mounted units): Scout Cavalry, Light Cavalry, Knights, Knights Templar, Cavaliers, Paladins, Elite Knights Templar, Richard the Lionheart.
-
-**Ranged siege units** (for abilities and techs affecting ranged siege): Scorpions, Onagers, Trebuchet, Bombard Cannons, Heavy Scorpions.
+**Ranged siege units** (BALLISTICS): Scorpions, Onagers, Trebuchet, Bombard Cannons, Heavy Scorpions.
 
 ### 7.3 Unit Record Fields
 
@@ -465,34 +481,34 @@ Max HP is a global constant (100) — not stored per unit.
 
 | Ability            | Effect                                                                              |
 |--------------------|-------------------------------------------------------------------------------------|
-| ANTI_CAVALRY       | +83% ATK and DEF vs. Cavalry; grants FIRST_STRIKE against Cavalry                  |
+| ANTI_CAVALRY       | +83% ATK and DEF vs. CAV units; first strike against CAV attackers (§9.4)          |
 | BUILDINGS_ONLY     | May only attack buildings; therefore never counterattacks (§9.1)                    |
 | BUILD              | May build and repair buildings                                                      |
-| CAUSES_FEAR        | Opponent suffers −25% ATK and DEF                                                   |
-| CONVERT            | May attempt to convert enemy units (not heroes); 20% base (§10.3)                  |
-| DESERT_CHARGE      | +33% ATK attacking units on Desert terrain lacking DESERT_CHARGE                   |
-| FIRST_STRIKE       | Always strikes first; ties = simultaneous exchange (§9.4)                          |
+| CAUSES_FEAR        | Opposing units suffer −25% DEF; any striker (buildings included) suffers −25% ATK against this unit |
+| CONVERT            | May attempt to convert enemy units (not heroes); chance per §10.3                  |
+| DESERT_CHARGE      | +33% ATK on its own attack strike (not on counters) vs. a unit standing on DESERT or DESERT_ROAD that lacks DESERT_CHARGE |
+| FIRST_STRIKE       | First strike over units without FIRST_STRIKE (§9.4); when both have it, the attacker strikes first |
 | FISHING_NET        | Can gather Fish resource tiles (Experimental, §17)                                 |
-| FRENZY             | ATK and counterattack calculated at full HP (100) regardless of actual HP          |
-| HEAL               | Heals a friendly unit for 20% HP per use                                           |
+| FRENZY             | Every strike (attack and counter) is computed as if at full HP (100); no ATK/DEF bonus |
+| HEAL               | Heals an adjacent friendly unit for 20 HP per use (§10.1)                          |
 | HERO_POWERS        | Has conditional hero powers (§8)                                                   |
-| IMPROVED_CONVERT   | CONVERT with 30% base chance (§10.3)                                               |
-| IMPROVED_HEAL      | Heals 30% HP per use                                                               |
+| IMPROVED_CONVERT   | CONVERT at the Elite Monk base rate (§10.3)                                        |
+| IMPROVED_HEAL      | Heals 30 HP per use (§10.1)                                                        |
 | MIN_RANGE_2        | Cannot attack adjacent targets                                                     |
 | NO_COUNTERATTACK   | May not counterattack when attacked                                                 |
 | NO_MOVE_AND_ATTACK | May not move and attack in the same turn                                            |
-| PLAINS_CHARGE      | +33% ATK attacking units on Plains terrain lacking PLAINS_CHARGE                   |
+| PLAINS_CHARGE      | +33% ATK on its own attack strike (not on counters) vs. a unit standing on PLAINS or PLAINS_ROAD that lacks PLAINS_CHARGE |
 | RELIC_CAPTURE      | May pick up relics and carry them to a Church                                      |
-| RAPID_FIRE         | After defender counterattacks, attacker deals a second hit                         |
-| SCARES_HORSES      | +33% ATK and DEF vs. `is_horse = true` units                                       |
-| SCOUT              | Pays at most 2 move points to enter `ROUGH` tiles (§4.2)                           |
+| RAPID_FIRE         | Strikes a second time: after the counter, or straight after the first strike if there is no counter; lost if the defender strikes first (§9.4) |
+| SCARES_HORSES      | +33% ATK and DEF vs. units with PLAINS_CHARGE                                      |
+| SCOUT              | Move cost on `ROUGH` tiles is 2 (§4.2)                                             |
 | SEASONED_VETERAN   | Earns veteran ribbons at 2/4/6 battles instead of 3/6/9                            |
-| SKIRMISH           | Gains FIRST_STRIKE against all melee (range = 1) attackers                         |
+| SKIRMISH           | First strike over range-1 attackers that lack FIRST_STRIKE (§9.4); no ATK/DEF bonus |
 | TRANSPORT          | Carries up to 2 land units across water tiles (§15.1)                              |
 | UNITS_ONLY         | May only attack units, not buildings                                               |
-| VOLLEY             | +33% ATK when own HP > 50                                                          |
-| WOODSMAN           | +33% ATK and DEF in Forest terrain                                                 |
-| ZEAL               | Heals +20 HP after any battle against a unit (not buildings)                       |
+| VOLLEY             | +33% ATK while own HP ≥ 50 (HP at the start of the battle)                         |
+| WOODSMAN           | +33% ATK and DEF when the defending unit stands on FOREST: the target when attacking, itself when countering |
+| ZEAL               | Heals +15 HP after a battle (§9.4 step 5)                                          |
 
 ### 7.5 Unit Data Table
 
@@ -680,8 +696,9 @@ Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle
 - A unit may attack if it has an unused action and is not in its inactive training period (§7.6). Each unit has one action per turn: attack, ability use, hero power, build, repair, or merge.
 - Buildings never attack or counterattack.
 - A unit may move and then attack unless it has `NO_MOVE_AND_ATTACK`.
-- Melee units (range 1): cardinal targets only (no diagonals).
-- Ranged units: any cell within effective range.
+- A unit can target a cell at Manhattan distance ≤ its effective range: base `attack_range` + the range modifier of the tile it stands on (§4.2) + hero range bonuses (§8.3). Range 1 therefore means cardinal targets only.
+- `MIN_RANGE_2` units cannot target distance 1. Targets must be enemy, alive and on a tile visible to the striker's owner.
+- A melee (range 1) CAV or SIEGE unit cannot attack a unit on a tile it could not enter (e.g. CAV into Swamp). This does not stop it counterattacking.
 - **Naval targeting restriction:** Naval units may only be targeted by ranged units (range ≥ 2) or other naval units.
 
 ### 9.2 Pre-Battle Preview
@@ -692,44 +709,71 @@ Before committing to an attack, the player sees:
 - Option to cancel with no action cost.
 
 ### 9.3 Damage Formula
-Effective ATK scales with HP:
+Each strike first computes the striker's effective ATK and the target's effective DEF from the modifier stack (§9.4):
 
 ```
-effective_atk = base_atk × (current_hp / max_hp)
+effective_stat = round_half_up(base_stat × (100 + total_pct) / 100)     (negative results become 0)
 ```
 
-Damage dealt to the defender:
+Damage dealt by one strike:
 
 ```
-health_lost = (attacker_effective_atk / (2 × defender_effective_def)) × 100
+damage = max(1, floor(effective_atk × striker_hp / (2 × effective_def)))
 ```
 
-Computed as `(atk × 100) / (2 × def)` and clamped to `[0, defender.current_hp]`. All arithmetic is integer; division floors. Stats are not rounded to multiples of 5. (DIVERGENCE §18 #11)
+`striker_hp` is the striker's HP at that point of the battle (0–100; max HP is always 100). A striker with `FRENZY` uses 100. A striker at 0 HP deals 0 damage. At full HP this is `(atk × 100) / (2 × def)`. DEF does not scale with HP.
+
+Damage is not clamped to the target's HP. The target's HP is floored at 0 after the battle instead. All arithmetic is integer; the damage division floors. Stats are not rounded to multiples of 5. (DIVERGENCE §18 #11)
 
 ### 9.4 Battle Resolution Sequence
+HP values are tracked locally during the battle and written back at the end.
 
 ```
-1. Compute attacker effective_atk and defender effective_def
-2. Resolve FIRST_STRIKE ordering
-3. Attacker deals damage to defender
-4. If defender survives and counterattack is not suppressed:
-   a. Recompute defender effective_atk using post-damage HP
-   b. Defender deals damage to attacker
-5. If attacker has RAPID_FIRE: attacker deals a second hit
-6. Apply ZEAL post-battle healing if applicable
-7. Remove units at 0 HP from the map
+1. canCounter = defender is a unit
+                and defender can target the attacker (range, MIN_RANGE_2, UNITS_ONLY / BUILDINGS_ONLY; §9.1)
+                and defender lacks NO_COUNTERATTACK
+2. If not canCounter:
+       attacker strikes (attacker's pre-battle HP)
+       if attacker has RAPID_FIRE: attacker strikes again (pre-battle HP)
+3. Else if the defender has first strike over the attacker and the attacker has none over the defender:
+       defender strikes (defender's pre-battle HP)
+       if attacker HP >= 0: attacker strikes back (attacker's reduced HP)
+       (no RAPID_FIRE second hit in this case)
+4. Else:
+       attacker strikes (attacker's pre-battle HP)
+       if defender HP >= 0: defender counterattacks (defender's reduced HP)
+       if attacker HP >= 0 and attacker has RAPID_FIRE: attacker strikes again (attacker's HP after the counter)
+5. ZEAL: +15 HP (capped at 100) to a surviving ZEAL defender that is a unit, and to a surviving ZEAL attacker if canCounter was true
+6. Floor HP at 0; remove units at 0 HP from the map
+7. Both participants' battles_entered += 1 (§7.7)
 8. Emit AudioEvent and MessageLog entry
 ```
 
-**FIRST_STRIKE ordering:** A unit strikes first if it has `FIRST_STRIKE` unconditionally, or conditionally (`ANTI_CAVALRY` vs Cavalry; `SKIRMISH` vs melee attackers). Attacker goes first unless the defender has first strike and the attacker does not. If both have it, neither has the advantage (simultaneous exchange).
+The RAPID_FIRE second hit is made even if the defender is already at 0 HP.
 
-**Modifier stack** (additive, then multiplied against base): terrain DEF%, ability multipliers, hero power ATK/DEF mods, tech bonuses, veteran bonus (+15% per ribbon).
+**First strike:** unit A has first strike over unit B if A has `FIRST_STRIKE` and B does not; or A has `SKIRMISH`, B's range is 1 and B lacks `FIRST_STRIKE`; or A has `ANTI_CAVALRY` and B is CAV. Only the defender's first strike changes the order. If both have first strike over each other, the attacker strikes first.
+
+**Modifier stack:** each stat uses one percentage total, summed as plain integers and applied once (§9.3).
+
+ATK % of the striker:
+- type advantage (§9.5);
+- ability bonuses (§7.4) and the target's `CAUSES_FEAR` (−25, which also applies to a building striker);
+- research bonuses for the striker's category and type, plus research bonuses vs buildings when the target is a building;
+- veteran bonus (+15 per ribbon, §7.7);
+- hero power ATK bonuses, only if positive (§8.1);
+- random-event omen (§12.1).
+
+DEF % of the target:
+- 0 in total when the striker is not a combat unit (e.g. a Villager);
+- otherwise: type advantage from the target's side, only when the striker is a unit (§9.5); ability bonuses (§7.4); research; veteran bonus; hero power DEF bonuses, only if positive; random-event omen;
+- units only, and only when the target's owner is **not** the player whose turn it is: the location bonus. This is the terrain DEF% of the target's tile, replaced by the DEF% of a completed building on that tile (any owner) when that value is above 0. A unit of the active player that is countered gets no terrain or building DEF;
+- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6), and the Town Center's own bonus for TCs and town buildings next to a TC (§19).
 
 ### 9.5 Attack Advantages & Matchup Modifiers
 
-```
-effective_atk = atk × (1 + modifier)
-```
+The modifier is added to the striker's ATK % (§9.4); here it is written as a fraction. Attacker Type is the striker's `unit_type`; Target Type is the target's, or BUILDING for any building.
+
+The same table gives DEF: a unit adds the modifier for (its own type vs the striker's type) to its DEF %, when the striker is a unit. For example, a CAV unit gets +33% ATK and +33% DEF against INF and RGD units, on attack and on counter. Buildings get no type DEF bonus, and building strikers no type ATK bonus.
 
 | Attacker Type | Target Type | Modifier |
 |---------------|-------------|----------|
@@ -741,17 +785,17 @@ effective_atk = atk × (1 + modifier)
 | INFANTRY      | BUILDING    | +0.33    |
 | SIEGE         | BUILDING    | +0.50    |
 
-Naval units have no type-based bonus or penalty. Unlisted combinations default to 0.
+Naval units have no type-based bonus or penalty. Unlisted combinations default to 0. Source: ROM type table; INF includes Villagers, Monks, Joan and Minamoto; RGD includes all horse archers, Mangudai and Genghis; CAV includes Camels, Mamelukes, War Elephants, Saladin and Richard (§7.5).
 
 **Tech overrides:**
 
 | Tech           | Affected Units | Matchup Changed        | New Modifier        |
 |----------------|----------------|------------------------|---------------------|
-| FLAMING_ARROWS | All ranged     | RANGED vs BUILDING     | 0 (penalty removed) |
-| SAPPERS        | All infantry   | INFANTRY vs BUILDING   | +0.50               |
+| FLAMING_ARROWS | All ranged     | RANGED vs BUILDING     | 0 (+0.50 research bonus vs buildings cancels the −0.50) |
+| SAPPERS        | All infantry   | INFANTRY vs BUILDING   | +0.50 (+0.17 research bonus vs buildings) |
 | BOMBARDMENT    | Battleships    | BATTLESHIP vs BUILDING | +0.50               |
 
-`BALLISTICS` gives ranged siege (base `attack_range` > 1; terrain and hero range bonuses ignored) +25% ATK, additive with the type-advantage modifier.
+`BALLISTICS` gives Onagers, Scorpions, Heavy Scorpions, Bombard Cannons and Trebuchets +25% ATK, additive with the type-advantage modifier.
 
 ---
 
@@ -1111,3 +1155,6 @@ To verify against the original game (emulator) or decide.
 |---|----------|--------------------|
 | 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in (this decides whether Joan's Castle and Imperial forms are ever used). | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
 | 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
+| 3 | NOT FOUND in the ROM: rounding of stats to multiples of 5 (§18 #11). Combat stats are rounded to the nearest integer; only income and relic gold are rounded up to a multiple of 5 (§5.8, §10.2). Is divergence #11 real? | §9.3: no rounding to 5 |
+| 4 | The original computes effective ATK/DEF in 32-bit float (`(100 + pct) / 100 × base`, then + 0.5 and truncate). This gives a result 1 lower than exact integer round-half-up in some .5 cases (e.g. base 25, +6% → 26, not 27). Emulate the float steps, or keep integer-only arithmetic (§16.2)? | §9.3: exact integer round-half-up |
+| 5 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |

@@ -34,9 +34,9 @@ from §19 Open Questions.
 1.2 Formulas
   [x] Damage (§9.3): (atk x 100) / (2 x def); ATK scales with HP, DEF does
       not; clamping.
-  [ ] Rounding: the original reportedly rounds stats to multiples of 5
+  [x] Rounding: the original reportedly rounds stats to multiples of 5
       (§18 #11). Find where and how.
-      NOT FOUND in the ROM (§19 #3).
+      Not in the ROM; divergence #11 removed, stats are never rounded to 5.
   [x] Modifier stacking (§9.4): percentages additive before multiplying;
       veteran +15% per ribbon; building DEF replaces terrain DEF.
   [x] First-strike ordering and battle sequence (§9.4), incl. RAPID_FIRE,
@@ -82,9 +82,8 @@ from §19 Open Questions.
 Confirms each divergence is real.
   [x] Relic income: 100 gold/turn (#10).
   [x] Conversion range: 1, cardinal only (#4).
-  [ ] Original conversion chances (#5).
-      Formula found and adopted in §10.3 (row #5 removed); Monk / Elite Monk
-      base rates still missing (§19 #9).
+  [x] Original conversion chances (#5).
+      Adopted in §10.3 (row #5 removed); base 20 Monk / 40 Elite Monk.
   [x] SPIES: static reveal at research time (#3).
   [x] Converted units lose ribbons / battle history (#7).
 

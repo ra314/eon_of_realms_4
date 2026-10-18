@@ -742,7 +742,7 @@ damage = max(1, floor(effective_atk × striker_hp / (2 × effective_def)))
 
 `striker_hp` is the striker's HP at that point of the battle (0–100; max HP is always 100). A striker with `FRENZY` uses 100. A striker at 0 HP deals 0 damage. At full HP this is `(atk × 100) / (2 × def)`. DEF does not scale with HP.
 
-Damage is not clamped to the target's HP. The target's HP is floored at 0 after the battle instead. All arithmetic is integer; the damage division floors. Stats are not rounded to multiples of 5. (DIVERGENCE §18 #11)
+Damage is not clamped to the target's HP. The target's HP is floored at 0 after the battle instead. All arithmetic is integer; the damage division floors. Stats are never rounded to multiples of 5 (the original does not do this; only income and relic gold round to 5, §5.8, §10.2).
 
 ### 9.4 Battle Resolution Sequence
 HP values are tracked locally during the battle and written back at the end.
@@ -852,13 +852,13 @@ A Monk heals once per turn, using its action. The target must be a friendly unit
 ```
 chance = base + floor(base × tech_pct / 100)       // tech_pct: +10 FERVOR, +10 PRINTING
        + 15 if the target is at distance 1
-       − 20 if the target is an Imperial Age unit
-       − 10 if the target is a Champion, Paladin, Trebuchet or Hand Cannoneer
+       − 20 if the target's age set (§7.3) includes the Imperial Age
+       − 10 if the target is a Champion, Paladin, Trebuchet or Hand Cannoneer (also the War Wolf bonus unit)
        + 15 if the Monk carries a relic
 success if PRNG % 100 < chance                      // roll fixed when the order is issued
 ```
 
-`base` is the converting unit's `convert_rate`: `CONVERT` (Monk) and `IMPROVED_CONVERT` (Elite Monk) have different values. These values have not been extracted from the ROM yet (§19); until then Monk 20 and Elite Monk 30 are used.
+`base` is the converting unit's `convert_rate`: 20 for Monks (`CONVERT`), 40 for Elite Monks (`IMPROVED_CONVERT`). Each tech adds 10% of base: Monk 20 → 22 → 24, Elite Monk 40 → 44 → 48. The age set includes every age bit the unit has ever had, so a unit promoted into an Imperial form counts, as does any unit available in all ages (e.g. Villagers, Scout Cavalry). Source: `ROM Findings/monks.md`.
 
 A successfully converted unit joins the player's faction at full HP, retaining all `battles_entered` and derived ribbons. (DIVERGENCE §18 #7) It is done for the turn and acts on its new owner's next turn. From then on it uses its new owner's research and civ bonuses. Conversion ignores the unit cap; a carried relic changes sides with the unit.
 
@@ -1190,7 +1190,6 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
-| 11 | Stat rounding          | Rounded to nearest multiple of 5 (not found in the ROM, §19) | Rounded to the nearest integer; no rounding to 5                           | §9.3  |
 | 12 | Upgraded-variant prices | Only explicitly listed variants get a civ delta (§2.2) | Same as the original (see §19)                                                  | §2.2  |
 
 ---
@@ -1203,11 +1202,10 @@ To verify against the original game (emulator) or decide.
 |---|----------|--------------------|
 | 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in (this decides whether Joan's Castle and Imperial forms are ever used). | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
 | 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
-| 3 | NOT FOUND in the ROM: rounding of stats to multiples of 5 (§18 #11). Combat stats are rounded to the nearest integer; only income and relic gold are rounded up to a multiple of 5 (§5.8, §10.2). Is divergence #11 real? | §9.3: no rounding to 5 |
-| 4 | The original computes effective ATK/DEF in 32-bit float (`(100 + pct) / 100 × base`, then + 0.5 and truncate). This gives a result 1 lower than exact integer round-half-up in some .5 cases (e.g. base 25, +6% → 26, not 27). Emulate the float steps, or keep integer-only arithmetic (§16.2)? | §9.3: exact integer round-half-up |
-| 5 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
-| 6 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
-| 7 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
-| 8 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
-| 9 | Conversion (§10.3): the base `convert_rate` of Monks and Elite Monks is not in the ROM findings yet, and "Imperial Age unit" (−20) is not defined further (unit available only in the Imperial Age, or any unit while its owner is in the Imperial Age?). The chance modifiers come from earlier notes; only the range was re-checked against the code. Heroes also carry `convert_rate = 45` and a separate conversion check (range 1, cardinal; once per target per turn) whose attempt code was not traced. | Monk 20, Elite Monk 30; −20 for units available only in the Imperial Age; heroes cannot convert |
-| 10 | Divergence rows §18 #4 (conversion range) and #12 (variant prices) now match the original. Retire them? | Rows kept, marked "same as the original" |
+| 3 | The original computes effective ATK/DEF in 32-bit float (`(100 + pct) / 100 × base`, then + 0.5 and truncate). This gives a result 1 lower than exact integer round-half-up in some .5 cases (e.g. base 25, +6% → 26, not 27). Emulate the float steps, or keep integer-only arithmetic (§16.2)? | §9.3: exact integer round-half-up |
+| 4 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
+| 5 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
+| 6 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
+| 7 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
+| 8 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |
+| 9 | Divergence rows §18 #4 (conversion range) and #12 (variant prices) now match the original. Retire them? | Rows kept, marked "same as the original" |

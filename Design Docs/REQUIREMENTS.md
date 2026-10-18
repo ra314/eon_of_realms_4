@@ -644,13 +644,13 @@ Each hero has four per-age forms with stored stats (`heroes.csv`). A hero change
 
 | Hero                  | Dark ATK/DEF | Feudal ATK/DEF | Castle ATK/DEF | Imperial ATK/DEF |
 |-----------------------|--------------|----------------|----------------|------------------|
-| Joan of Arc           | 200 / 350    | 250 / 400      | 250 / 400 *    | 250 / 400 *      |
+| Joan of Arc           | 200 / 350    | 250 / 400      | 300 / 450 *    | 350 / 500 *      |
 | Minamoto Yoshitsune   | 160 / 315    | 200 / 360      | 240 / 405      | 280 / 450        |
 | Genghis Khan          | 140 / 245    | 175 / 280      | 210 / 315      | 245 / 350        |
 | Saladin               | 180 / 280    | 225 / 320      | 270 / 360      | 315 / 400        |
 | Richard the Lionheart | 200 / 280    | 250 / 320      | 300 / 360      | 350 / 400        |
 
-\* Joan's Feudal form is flagged as available only in the Imperial Age, so the promotion rule (§3.3) turns her Dark form into it at Feudal and she never promotes again. Her stored Castle (300 / 450) and Imperial (350 / 500) forms are unreachable by promotion.
+\* In the original, Joan's Feudal, Castle and Imperial forms are all tagged with the Imperial Age only, so the promotion rule (§3.3) turns her Dark form into the Feudal one and she stays at 250 / 400 for the rest of the game. This implementation tags each form with its own age, so Joan promotes every age like the other heroes. (DIVERGENCE §18 #13)
 
 Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; how these costs are used is open (§19).
 
@@ -843,7 +843,7 @@ A Monk heals once per turn, using its action. The target must be a friendly unit
 - A relic carried by a Monk earns nothing but gives that Monk +15 conversion chance (§10.3).
 
 ### 10.3 Conversion
-**Range:** Manhattan distance ≤ 2. (DIVERGENCE §18 #4)
+**Range:** Manhattan distance ≤ 2.
 
 **Targets:** an enemy unit (not same team) that is alive, on a tile visible to the Monk's team, and not trained this turn. Heroes, Monks, Elite Monks, the six mercenaries, the five civ special units and their elite forms cannot be converted (`unconvertible` in `units.csv`). A Monk makes one conversion attempt per turn, using its action.
 
@@ -860,7 +860,7 @@ success if PRNG % 100 < chance                      // roll fixed when the order
 
 `base` is the converting unit's `convert_rate`: 20 for Monks (`CONVERT`), 40 for Elite Monks (`IMPROVED_CONVERT`). Each tech adds 10% of base: Monk 20 → 22 → 24, Elite Monk 40 → 44 → 48. The age set includes every age bit the unit has ever had, so a unit promoted into an Imperial form counts, as does any unit available in all ages (e.g. Villagers, Scout Cavalry). Source: `ROM Findings/monks.md`.
 
-A successfully converted unit joins the player's faction at full HP, retaining all `battles_entered` and derived ribbons. (DIVERGENCE §18 #7) It is done for the turn and acts on its new owner's next turn. From then on it uses its new owner's research and civ bonuses. Conversion ignores the unit cap; a carried relic changes sides with the unit.
+A successfully converted unit joins the player's faction keeping its current HP, `battles_entered` and derived ribbons. It is done for the turn and acts on its new owner's next turn. From then on it uses its new owner's research and civ bonuses. Conversion ignores the unit cap; a carried relic changes sides with the unit.
 
 ---
 
@@ -1184,13 +1184,11 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 1  | Unit merging           | Not present                                            | Same-kind, same-player, both below 100 HP, cardinally adjacent units may merge   | §7.9  |
 | 2  | Merge battle history   | N/A                                                    | Surviving unit's `battles_entered` is the health-weighted average of both        | §7.9  |
 | 3  | SPIES visibility       | Live vision of the 3×3 tiles around every enemy TC, kept up to date; TCs placed after the research are included at placement; no other buildings | Dynamic; recomputed each turn; TC complexes and all enemy Towers; buildings built after research are included from the following turn | §15.2 |
-| 4  | Monk conversion range  | Manhattan distance ≤ 2 (+15% chance at distance 1)     | Manhattan distance ≤ 2 (same as the original; see §19)                           | §10.3 |
 | 6  | Naval warfare          | Not present                                            | Full naval system as opt-in experiment flag                                      | §17   |
-| 7  | Converted unit HP      | Keeps its current HP, `battles_entered` and ribbons    | Joins at full HP; retains `battles_entered` and derived ribbons                  | §10.3 |
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
-| 12 | Upgraded-variant prices | Only explicitly listed variants get a civ delta (§2.2) | Same as the original (see §19)                                                  | §2.2  |
+| 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Each form tagged with its own age; Joan promotes every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 
 ---
 
@@ -1200,7 +1198,7 @@ To verify against the original game (emulator) or decide.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in (this decides whether Joan's Castle and Imperial forms are ever used). | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
+| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in. | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
 | 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
 | 3 | The original computes effective ATK/DEF in 32-bit float (`(100 + pct) / 100 × base`, then + 0.5 and truncate). This gives a result 1 lower than exact integer round-half-up in some .5 cases (e.g. base 25, +6% → 26, not 27). Emulate the float steps, or keep integer-only arithmetic (§16.2)? | §9.3: exact integer round-half-up |
 | 4 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
@@ -1208,4 +1206,3 @@ To verify against the original game (emulator) or decide.
 | 6 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
 | 7 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
 | 8 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |
-| 9 | Divergence rows §18 #4 (conversion range) and #12 (variant prices) now match the original. Retire them? | Rows kept, marked "same as the original" |

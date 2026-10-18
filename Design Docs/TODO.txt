@@ -36,6 +36,7 @@ from §19 Open Questions.
       not; clamping.
   [ ] Rounding: the original reportedly rounds stats to multiples of 5
       (§18 #11). Find where and how.
+      NOT FOUND in the ROM (§19 #3).
   [x] Modifier stacking (§9.4): percentages additive before multiplying;
       veteran +15% per ribbon; building DEF replaces terrain DEF.
   [x] First-strike ordering and battle sequence (§9.4), incl. RAPID_FIRE,
@@ -79,11 +80,13 @@ from §19 Open Questions.
 
 1.5 "Original" column of the divergence table (§18)
 Confirms each divergence is real.
-  [ ] Relic income: 100 gold/turn (#10).
-  [ ] Conversion range: 1, cardinal only (#4).
+  [x] Relic income: 100 gold/turn (#10).
+  [x] Conversion range: 1, cardinal only (#4).
   [ ] Original conversion chances (#5).
-  [ ] SPIES: static reveal at research time (#3).
-  [ ] Converted units lose ribbons / battle history (#7).
+      Formula found and adopted in §10.3 (row #5 removed); Monk / Elite Monk
+      base rates still missing (§19 #9).
+  [x] SPIES: static reveal at research time (#3).
+  [x] Converted units lose ribbons / battle history (#7).
 
 
 2. AI system

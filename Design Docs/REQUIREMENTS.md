@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.72 | **Status:** Draft
+**Version:** 0.73 | **Status:** Draft
 
 **Companion documents:** `ARCHITECTURE.md` v1.5, `BACKGROUND.md`
 
@@ -837,17 +837,30 @@ A Monk heals once per turn, using its action. The target must be a friendly unit
 ### 10.2 Relics
 - Static map objects; picked up by any Monk moving onto their tile.
 - Dropped on the carrier's tile if the Monk is killed.
-- Held in a Church: **+200 gold/turn**. (DIVERGENCE §18 #10)
-- `ILLUMINATION` tech: increases relic income to **300 gold/turn**.
+- Held in an own Church: **+200 gold/turn** per relic. (DIVERGENCE §18 #10)
+- `ILLUMINATION` tech: +50% relic gold, i.e. **300 gold/turn** per relic.
+- Relic gold is summed over all housed relics, then rounded up to a multiple of 5. It is not scaled by the Church's HP and not affected by gold income techs or civ bonuses (§5.8).
+- A relic carried by a Monk earns nothing but gives that Monk +15 conversion chance (§10.3).
 
 ### 10.3 Conversion
 **Range:** Manhattan distance ≤ 2. (DIVERGENCE §18 #4)
 
-**Chance (additive):** (DIVERGENCE §18 #5)
-- `CONVERT`: 20% base; +5% FERVOR; +5% PRINTING → max 30%.
-- `IMPROVED_CONVERT`: 30% base; +5% FERVOR; +5% PRINTING → max 40%.
+**Targets:** an enemy unit (not same team) that is alive, on a tile visible to the Monk's team, and not trained this turn. Heroes, Monks, Elite Monks, the six mercenaries, the five civ special units and their elite forms cannot be converted (`unconvertible` in `units.csv`). A Monk makes one conversion attempt per turn, using its action.
 
-A successfully converted unit joins the player's faction at full HP, retaining all `battles_entered` and derived ribbons. (DIVERGENCE §18 #7)
+**Chance** (original formula):
+
+```
+chance = base + floor(base × tech_pct / 100)       // tech_pct: +10 FERVOR, +10 PRINTING
+       + 15 if the target is at distance 1
+       − 20 if the target is an Imperial Age unit
+       − 10 if the target is a Champion, Paladin, Trebuchet or Hand Cannoneer
+       + 15 if the Monk carries a relic
+success if PRNG % 100 < chance                      // roll fixed when the order is issued
+```
+
+`base` is the converting unit's `convert_rate`: `CONVERT` (Monk) and `IMPROVED_CONVERT` (Elite Monk) have different values. These values have not been extracted from the ROM yet (§19); until then Monk 20 and Elite Monk 30 are used.
+
+A successfully converted unit joins the player's faction at full HP, retaining all `battles_entered` and derived ribbons. (DIVERGENCE §18 #7) It is done for the turn and acts on its new owner's next turn. From then on it uses its new owner's research and civ bonuses. Conversion ignores the unit cap; a carried relic changes sides with the unit.
 
 ---
 
@@ -1170,16 +1183,15 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 |----|------------------------|--------------------------------------------------------|----------------------------------------------------------------------------------|-------|
 | 1  | Unit merging           | Not present                                            | Same-kind, same-player, both below 100 HP, cardinally adjacent units may merge   | §7.9  |
 | 2  | Merge battle history   | N/A                                                    | Surviving unit's `battles_entered` is the health-weighted average of both        | §7.9  |
-| 3  | SPIES visibility       | Static reveal at research time; new buildings excluded | Dynamic; recomputed each turn; buildings built after research are included        | §15.2 |
-| 4  | Monk conversion range  | Range 1 (cardinal adjacency only)                      | Manhattan distance ≤ 2                                                           | §10.3 |
-| 5  | Monk conversion chance | Different original percentages                         | CONVERT 20% base; IMPROVED_CONVERT 30% base; FERVOR +5%; PRINTING +5%           | §10.3 |
+| 3  | SPIES visibility       | Live vision of the 3×3 tiles around every enemy TC, kept up to date; TCs placed after the research are included at placement; no other buildings | Dynamic; recomputed each turn; TC complexes and all enemy Towers; buildings built after research are included from the following turn | §15.2 |
+| 4  | Monk conversion range  | Manhattan distance ≤ 2 (+15% chance at distance 1)     | Manhattan distance ≤ 2 (same as the original; see §19)                           | §10.3 |
 | 6  | Naval warfare          | Not present                                            | Full naval system as opt-in experiment flag                                      | §17   |
-| 7  | Converted unit ribbons | May lose ribbons/battle history                        | Conversion fully retains `battles_entered` and derived ribbons                   | §10.3 |
+| 7  | Converted unit HP      | Keeps its current HP, `battles_entered` and ribbons    | Joins at full HP; retains `battles_entered` and derived ribbons                  | §10.3 |
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
-| 10 | Relic income           | 100 gold/turn                                          | 200 gold/turn (balance improvement)                                              | §10.2 |
-| 11 | Stat rounding          | Rounded to nearest multiple of 5                       | Floored to nearest integer; no rounding to 5                                     | §9.3  |
-| 12 | Upgraded-variant prices | Unverified (manual lists base units only)              | Elite/heavy variants of listed units take the base unit's civ delta            | §2.2  |
+| 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
+| 11 | Stat rounding          | Rounded to nearest multiple of 5 (not found in the ROM, §19) | Rounded to the nearest integer; no rounding to 5                           | §9.3  |
+| 12 | Upgraded-variant prices | Only explicitly listed variants get a civ delta (§2.2) | Same as the original (see §19)                                                  | §2.2  |
 
 ---
 
@@ -1197,3 +1209,5 @@ To verify against the original game (emulator) or decide.
 | 6 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 7 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
 | 8 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
+| 9 | Conversion (§10.3): the base `convert_rate` of Monks and Elite Monks is not in the ROM findings yet, and "Imperial Age unit" (−20) is not defined further (unit available only in the Imperial Age, or any unit while its owner is in the Imperial Age?). The chance modifiers come from earlier notes; only the range was re-checked against the code. Heroes also carry `convert_rate = 45` and a separate conversion check (range 1, cardinal; once per target per turn) whose attempt code was not traced. | Monk 20, Elite Monk 30; −20 for units available only in the Imperial Age; heroes cannot convert |
+| 10 | Divergence rows §18 #4 (conversion range) and #12 (variant prices) now match the original. Retire them? | Rows kept, marked "same as the original" |

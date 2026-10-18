@@ -120,7 +120,7 @@ Only techs whose `min_age` matches the player's **current age** count toward the
 
 ### 3.3 Effects on Advance
 - New buildings, units, and techs become available.
-- A unit with a `promoted_unit` becomes that unit once the player reaches the promoted unit's `age` (§7.3). Example: Archers (Feudal) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over.
+- Promotion: on advancing to age N, each unit with a `promoted_unit` becomes that unit if its own `age` set (§7.3) contains age N−1 but not age N. Promotion is instant and free, at most one step per advance, and the next step is tested against the new unit's ages. Example: Archers (Feudal and Castle) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over; ATK, DEF, range, move, sight and abilities become the new unit's. Units placed by a scenario that starts in a later age are promoted the same way, age by age.
 - Hero ATK/DEF update to new age values (§8.2).
 - Starting a scenario in a later age grants all prior-age techs automatically.
 
@@ -231,23 +231,22 @@ Max HP is a global constant (100) shared by all units and buildings — not stor
 Source: `buildings.csv`. \* Towers are town buildings placed diagonally to a TC (§5.5); all other town buildings are placed orthogonally.
 
 ### 5.2a Per-Building Unit Roster
-Units newly available at each age; remain available in all subsequent ages.
+Units each building can train in each age. A unit listed in one age is not automatically available in later ones. `{TECH}` = also needs that tech (§7.5).
 
-**TOWN_CENTER:** Dark — VILLAGER
+| Building       | Dark          | Feudal                      | Castle                                                | Imperial                                                                    |
+|----------------|---------------|-----------------------------|-------------------------------------------------------|-----------------------------------------------------------------------------|
+| TOWN_CENTER    | VILLAGER      | VILLAGER                    | VILLAGER                                              | VILLAGER                                                                    |
+| BARRACKS       | MILITIA       | MEN_AT_ARMS, SPEARMEN       | LONGSWORDSMEN, PIKEMEN                                | DOUBLE_HANDED_SWORDSMEN, CHAMPIONS {ARENA}, ELITE_PIKEMEN                   |
+| STABLE         | SCOUT_CAVALRY | SCOUT_CAVALRY, LIGHT_CAVALRY | SCOUT_CAVALRY, KNIGHTS, CAMELS                       | SCOUT_CAVALRY, CAVALIERS, PALADINS {SQUIRES}, HEAVY_CAMELS                  |
+| ARCHERY_RANGE  | —             | ARCHERS, SKIRMISHERS        | ARCHERS, CROSSBOWMEN, ELITE_SKIRMISHERS, HORSE_ARCHERS | ELITE_ARCHERS, ARBALESTERS, EXPERT_SKIRMISHERS, HEAVY_HORSE_ARCHERS, HAND_CANNONEERS {CHEMISTRY} |
+| SIEGE_WORKSHOP | —             | —                           | SCORPIONS, BATTERING_RAMS, ONAGERS                    | SCORPIONS, HEAVY_SCORPIONS {SIEGE_ENG}, BATTERING_RAMS, SIEGE_RAMS {SIEGE_ENG}, ONAGERS, BOMBARD_CANNONS {SIEGE_ENG + CHEMISTRY} |
+| CHURCH         | —             | —                           | MONKS                                                 | ELITE_MONKS                                                                 |
+| CASTLE         | —             | —                           | see §5.3a                                             | see §5.3a                                                                   |
+| MARKET         | —             | hire offers (§5.9)          | hire offers (§5.9)                                    | hire offers (§5.9)                                                          |
 
-**BARRACKS:** Dark — MILITIA; Feudal — MEN_AT_ARMS, SPEARMEN; Castle — LONGSWORDSMEN, PIKEMEN; Imperial — DOUBLE_HANDED_SWORDSMEN, ELITE_PIKEMEN, CHAMPIONS
+Source: ROM training lists and unit age masks. Blacksmith, University, Mill, Farm, Mine, Tower and Wonder train nothing. Heroes are in no training list.
 
-**STABLE:** Dark — SCOUT_CAVALRY; Feudal — LIGHT_CAVALRY; Castle — KNIGHTS, CAMELS; Imperial — CAVALIERS, HEAVY_CAMELS, PALADINS
-
-**ARCHERY_RANGE:** Feudal — ARCHERS, SKIRMISHERS; Castle — ELITE_SKIRMISHERS, HORSE_ARCHERS, CROSSBOWMEN; Imperial — ELITE_ARCHERS, EXPERT_SKIRMISHERS, HEAVY_HORSE_ARCHERS, ARBALESTERS, HAND_CANNONEERS
-
-**SIEGE_WORKSHOP:** Castle — BATTERING_RAMS, SCORPIONS, ONAGERS; Imperial — SIEGE_RAMS, HEAVY_SCORPIONS, BOMBARD_CANNONS
-
-**CHURCH:** Castle — MONKS; Imperial — ELITE_MONKS
-
-**CASTLE:** Dynamic roster — see §5.3a.
-
-**MARKET** (mercenary pool only — see §5.9): Castle — VIKING_BERSERKERS, CHINESE_CHU_KO_NU, PERSIAN_WAR_ELEPHANTS, TURKISH_JANISSARIES, CELTIC_WOAD_RAIDERS, KNIGHTS_TEMPLAR; Imperial — elite variants of each.
+The original also has eight bonus units that stay locked until unlocked in the player profile (§19).
 
 **PORT** (Experimental, §17): Dark — FISHING_BOAT, TRANSPORT_BOAT; Feudal — SAILING_SHIP; Castle — BATTLE_SHIP
 
@@ -262,9 +261,9 @@ Units newly available at each age; remain available in all subsequent ages.
 | Saracens | Mamelukes       | Elite Mamelukes       |
 
 ### 5.3a Castle Training Mechanic
-The Castle's offer is assembled dynamically each time it is queried. It always contains exactly:
+The Castle's offer is assembled dynamically each time it is queried. It contains:
 1. **Age-appropriate sword unit:** Castle Age → LONGSWORDSMEN; Imperial Age → DOUBLE_HANDED_SWORDSMEN.
-2. **Trebuchet** (always included from Castle Age onwards).
+2. **Trebuchet:** Imperial Age only, after SIEGE_ENG.
 3. **Civilization special unit** for the current age (see §5.3 table).
 
 When `civ_specials` is off: the single civ special is replaced by all five civilizations' special units for the current age.
@@ -273,15 +272,17 @@ When `civ_specials` is off: the single civ special is replaced by all five civil
 1. A player with zero Town Centers may only place a Town Center.
 2. Target tile's `buildings_allowed` must permit the building category.
 3. Building must be available at the player's current age.
-4. `is_town_building = true` buildings must be cardinally adjacent to an existing friendly TC.
+4. `is_town_building = true` buildings must be cardinally adjacent to an own completed TC (Towers: diagonally, §5.5). Every other building except a TC needs at least one own completed TC somewhere.
 5. Standalone buildings (Castle, Wonder, Mill, Mine, Farm, Port) do not require TC adjacency.
 6. Castles and Wonders occupy a 2×2 footprint; all four tiles must be clear and eligible.
 7. Mills must be placed on wheat resource tiles; Mines on gold deposit tiles.
-8. Farms may only be placed cardinally adjacent to a Mill.
+8. Farms may only be placed cardinally adjacent to an own completed Mill.
+9. A building is placed on the builder's own tile (Castles and Wonders: on a chosen anchor).
 
 ### 5.4a Town Center Placement Constraints
 In addition to the constraints in §5.4:
-- Minimum 7 tiles from any existing TC or white-flag tile (Manhattan distance, inclusive on both ends).
+- Manhattan distance ≥ 6 from every live TC of any player.
+- Manhattan distance ≥ 6 from every white-flag tile, or exactly on one (§5.6).
 - May not be placed on Wheat, Gold Deposit, or Relic tiles.
 - May be placed on Ruin, Coin, or Goat tiles; if so, the consumable effect resolves first, then the building is placed.
 
@@ -289,7 +290,9 @@ In addition to the constraints in §5.4:
 Any tile containing a building costs **1 movement point** to enter, regardless of underlying terrain.
 
 ### 5.4c Construction
-A new building appears at **50 HP** and is non-operational until the start of its owner's next turn: it cannot train, research, trade, or produce income. It becomes operational before that turn's income is collected.
+A new building appears at **50 HP**, unfinished. The full cost is paid at placement. An unfinished building cannot train, research, trade, or produce income.
+
+At the start of its owner's next turn, before income is collected, the building is completed if a Villager is still standing on it (any footprint tile for 2×2): it gains +50 HP (capped at 100) and earns income that same turn. If no Villager is on it, it stays unfinished. A Villager standing on it can then complete it with **Finish Building** (one action, any later turn: +50 HP, capped at 100); it earns from the next turn start. Damage taken while unfinished is kept.
 
 ### 5.5 Tower Placement Rules
 Towers may only be placed on the four diagonal tiles adjacent to the player's Town Center.
@@ -297,26 +300,29 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 ### 5.6 Town Layout, Capture, and Neutral Building Rules
 - The Town Center is the anchor hub. Town Buildings extend cardinally from it; Towers occupy its four diagonals. Multiple TCs may be built; each is an independent hub.
 
-**Capture:** Destroying an enemy TC sets all connected town buildings to neutral and places a white flag on the former TC tile. Building a new TC adjacent to a neutral complex transfers ownership of all connected neutral buildings.
+**Capture:** When a TC is destroyed, the owner's town buildings (including Towers) on the 8 tiles around it become **inactive**: still owned, but they produce nothing and cannot train. If any building was affected, a white flag is placed on the TC tile. When any player completes a new TC on the flag tile, every inactive town building on the 8 tiles around it passes to that player and becomes active again; HP is unchanged. A unit of any other player (allies included) standing on a captured building is killed. Mines, Mills, Farms, Castles and Wonders are never deactivated or captured this way. Rebuilding your own TC on your own flag reactivates your buildings.
 
-**White flag tile:** Blocks new TC construction within 7 tiles. Disappears when all buildings in its former complex are destroyed, or immediately if the TC had no connected town buildings at destruction.
+**White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). Disappears when all buildings in its former complex are destroyed, or immediately if the TC had no connected town buildings at destruction.
 
-**Neutral buildings:** Produce no income, cannot be repaired, can be attacked and destroyed by any player.
+**Inactive (neutral) buildings:** Produce no income, cannot be repaired, can be attacked and destroyed by any player.
 
-**Mill-Farm capture:** When a Mill is destroyed, surrounding Farms become neutral. Building a new Mill on the same wheat tile transfers adjacent Farms to the new Mill's owner.
+**Mill-Farm capture:** When a Mill is destroyed, the Farms on the 8 tiles around it become inactive. Completing a new Mill on the same wheat tile transfers the inactive Farms cardinally adjacent to it to the new Mill's owner, by the same rules as TC capture.
 
 **Relic in a neutral Church:** The relic remains in place and may be recovered by any Monk.
 
-**Tower defense:** Each Tower gives +25% DEF to every town building in its complex that is cardinally adjacent to it. Towers sit on the TC's diagonals and town buildings on its cardinals, so a town building touches at most two Towers (+50%).
+**Tower defense:** Each completed, active Tower gives +25% DEF to every building cardinally adjacent to it, whatever the owner of either. There is no cap. Towers sit on the TC's diagonals and town buildings on its cardinals, so in normal play a building touches at most two Towers (+50%).
 
 ### 5.7 Building & Unit Caps
 
 | Cap         | Value / Formula                            |
 |-------------|--------------------------------------------|
-| Town Center | 4 (fixed)                                  |
-| Castle      | Equal to player's current TC count         |
+| Town Center | 4; 3 in a 4-player game                    |
+| Castle      | Player's number of completed TCs           |
+| Wonder      | 1                                          |
 | Port        | Equal to Castle cap (Experimental, §17)    |
 | Unit        | `clamp(7 + trunc((income − 600) / 125), 7, max_cap)` |
+
+Other buildings have no cap. A scenario may override any cap. Unfinished buildings count toward their cap. Losing TCs never removes existing Castles.
 
 `income` = the player's food income + gold income per turn (§6.2). `max_cap` = 40, or 30 when the game has 4 players. So the cap is 7 below 725 income and rises by one per further 125. A scenario may fix a player's cap instead. Every unit counts, including Villagers, Monks and heroes.
 
@@ -333,15 +339,21 @@ income = round_up_to_5(floor(b × current_hp / 100))
 Applies without exception, including the Wonder. Unfinished or inactive buildings (§5.4c, §5.6) produce 0. Only Town Centers and Wonders (food and gold), Farms and Mills (food), Mines (gold) and relics (§10.2) produce income. Example: a full-HP Mine with ADV_MINING and +5% gold: 150 → 172 → 180.
 
 ### 5.9 Market Training Mechanic
-The Market presents a randomly refreshed offer of 3 units.
+From the Feudal Age, each Market presents a randomly refreshed offer of 3 units.
 
-**Refresh triggers:** Start of the owning player's turn; on age advance. Purchasing a unit does not refresh the remaining slots.
+**Refresh triggers:** At the end of the owner's turn (so every turn brings a new offer); on age advance; when the Market becomes active again (§5.6); on loading a save. Purchasing a unit does not refresh the remaining slots.
 
-**Pool construction:** All units producible at the player's current age from any building except Town Center, Castle, Market, Church, and Port — plus the six mercenary types from the Market's own roster (§5.2a). The pool is static per age (precomputed at startup).
+**Pools:** fixed per age (ROM Market data, `buildings.csv`):
 
-**Selection:** 3 units sampled without replacement from the pool using the game PRNG.
+| Age      | Regular pool                                                                                                                                                                         | Mercenary pool (chance per draw) |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------|
+| Feudal   | MEN_AT_ARMS, SPEARMEN, ARCHERS, SKIRMISHERS, SCOUT_CAVALRY, LIGHT_CAVALRY                                                                                                             | none (0%)                        |
+| Castle   | LONGSWORDSMEN, PIKEMEN, ARCHERS, CROSSBOWMEN, ELITE_SKIRMISHERS, HORSE_ARCHERS, SCOUT_CAVALRY, KNIGHTS, CAMELS, SCORPIONS, BATTERING_RAMS, ONAGERS                                      | the six mercenaries (25%)        |
+| Imperial | DOUBLE_HANDED_SWORDSMEN, CHAMPIONS, ELITE_PIKEMEN, ELITE_ARCHERS, ARBALESTERS, EXPERT_SKIRMISHERS, HEAVY_HORSE_ARCHERS, HAND_CANNONEERS, SCOUT_CAVALRY, CAVALIERS, PALADINS, HEAVY_CAMELS, HEAVY_SCORPIONS, SIEGE_RAMS, BOMBARD_CANNONS, TREBUCHET | the six elite mercenaries (25%) |
 
-**Cost surcharge:** Non-mercenary units purchased via the Market cost an additional +50 gold. Mercenary units (§7.2) are exempt. Cost path: §6.4.
+**Selection:** for each of the 3 slots, draw from the mercenary pool with the listed chance, otherwise from the regular pool; pick uniformly without replacement within the refresh, using the game PRNG. Market offers ignore civ restrictions and tech locks; only age and affordability are checked.
+
+**Cost surcharge:** Every unit hired at a Market, mercenaries included, costs an additional +50 gold (+25 with MERCHANTS). No food surcharge. Cost path: §6.4.
 
 ### 5.10 Repair
 A unit with `BUILD` standing on a completed friendly building repairs it to 100 HP in one action. Cost per resource, linear in missing HP and rounded down:
@@ -448,7 +460,7 @@ The combat category (`unit_type`, §7.3) of every unit is the Type column of §7
 
 ### 7.2 Special Unit Classifications
 
-**Mercenaries** — accessible only via the Market's random offer (§5.9); no surcharge on purchase:
+**Mercenaries** — accessible only via the Market's random offer (§5.9); the Market surcharge applies:
 Viking Berserkers / Elite, Chinese Chu Ko Nu / Elite, Persian War Elephants / Elite, Turkish Janissaries / Elite, Celtic Woad Raiders / Elite, Knights Templar / Elite.
 
 **Ranged siege units** (BALLISTICS): Scorpions, Onagers, Trebuchet, Bombard Cannons, Heavy Scorpions.
@@ -470,7 +482,7 @@ Viking Berserkers / Elite, Chinese Chu Ko Nu / Elite, Persian War Elephants / El
 | `abilities`     | Set of Ability flags                                                                      |
 | `promoted_unit` | Unit kind this becomes on age advance (optional)                                          |
 | `category`      | Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk                                   |
-| `is_mercenary`  | True for mercenary units; Market-only access, no surcharge                                |
+| `is_mercenary`  | True for mercenary units; Market-only access (§5.9)                                       |
 | `is_hero`       | True for heroes; base ATK/DEF read from CivRecord                                         |
 | `civ_exclusive` | Owning civilization for heroes and special units                                          |
 
@@ -581,7 +593,7 @@ Source: `units.csv` (ROM unit registry and per-unit data files). Costs are base 
 Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit. A gated unit needs 2 unlock points; a full unlock gives 2, a half unlock 1: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers (full), Bombard Cannons (half); SIEGE_ENG → Siege Rams, Heavy Scorpions, Trebuchet (full), Bombard Cannons (half). Bombard Cannons therefore need both CHEMISTRY and SIEGE_ENG.
 
 ### 7.6 Newly Trained Unit Status
-All units, including heroes retrained at a Church, enter the map at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this.
+All units, including heroes retrained at a Church, enter the map on the training building's tile at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this. At the start of the owner's next turn a newly trained unit that is still alive gains +50 HP (capped at 100). Until then it cannot be healed or converted. A building cannot train while a unit stands on its tile.
 
 ### 7.7 Veteran Status
 - `battles_entered` is tracked per unit; ribbon count is always derived, never stored: `ribbons = min(battles_entered / threshold, 3)`.
@@ -809,11 +821,18 @@ Naval units have no type-based bonus or penalty. Unlisted combinations default t
 ## 10. Monks, Relics & Conversion
 
 ### 10.1 Monks & Healing
-Monks trained at Church (Castle Age+). Values stack additively with tech modifiers.
+Monks trained at Church (Castle Age+). Healing is a flat HP amount (max HP is 100). REDEMPTION and ATONEMENT each add 15% of the base amount:
 
-**Healing per use:**
-- `HEAL`: 20% base; +5% REDEMPTION; +5% ATONEMENT → max 30%.
-- `IMPROVED_HEAL`: 30% base; +5% REDEMPTION; +5% ATONEMENT → max 40%.
+```
+heal = base + floor(base × tech_pct / 100)       // tech_pct = 0, 15 or 30
+```
+
+| Healer                    | No tech | One of REDEMPTION / ATONEMENT | Both |
+|---------------------------|---------|-------------------------------|------|
+| `HEAL` (Monk, base 20)    | 20      | 23                            | 26   |
+| `IMPROVED_HEAL` (Elite Monk, base 30) | 30 | 34                    | 39   |
+
+A Monk heals once per turn, using its action. The target must be a friendly unit of the same team (allies included), not the Monk itself, at Manhattan distance ≤ 1, below 100 HP, and not trained this turn.
 
 ### 10.2 Relics
 - Static map objects; picked up by any Monk moving onto their tile.
@@ -929,31 +948,41 @@ Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and P
 ## 12. Random Events & Ruins
 
 ### 12.1 Random Events
-When enabled, every player receives one random event at the start of each of their turns, rolled independently per player. Effects apply to that player only. Birth Boon ignores the unit cap.
+When enabled, a random event may fire at the start of a local human player's turn, rolled independently per player: from Day 3, with a 12% chance per turn. AI players never get random events, and there are none in campaign missions. The effect applies to that player only.
 
-| Event             | Effect                                 |
-|-------------------|----------------------------------------|
-| Gold Rush         | This turn's gold production +25%       |
-| Plentiful Harvest | This turn's food production +25%       |
-| Birth Boon        | Gain one Villager on every Town Center |
-| Plague            | All units lose 5 HP; units at 0 HP die |
+When an event fires, one of 10 events is picked with equal odds (10% each):
+
+| Event             | Effect                                                                   |
+|-------------------|--------------------------------------------------------------------------|
+| Drought           | Food −50% of this turn's food income                                     |
+| Bountiful Harvest | Food +50% of this turn's food income                                     |
+| Fools Gold        | Gold −50% of this turn's gold income                                     |
+| Gold Rush         | Gold +50% of this turn's gold income                                     |
+| Happy Serfs       | Food and gold +25% of this turn's income of each                         |
+| Rebel Serfs       | Food and gold −25% of this turn's income of each                         |
+| Birth Boom        | One Villager on every own completed Town Center (nearest free tile if occupied); ignores the unit cap |
+| Plague            | Every own unit (heroes and Villagers included) loses 5 HP; units at 0 HP die |
+| Good Omen         | +5% ATK and +5% DEF for that player's units until its next turn starts   |
+| Ill Omen          | −5% ATK and −5% DEF for that player's units until its next turn starts   |
+
+Resource events are one-time changes to the stockpile, truncated toward zero, with the stockpile floored at 0. Omen values are added to the ATK and DEF % sums (§9.4) and replace, not add to, an earlier omen.
 
 ### 12.2 Ruin Effects
-Triggered when a unit **stops** on a Ruin tile (not when passing through). The tile is consumed on resolution. One of five outcomes selected with equal probability. All outcomes are logged to the message log.
+Triggered when a unit **stops** on a Ruin tile (not when passing through). Each ruin triggers once, for the first unit to stop on it. One of five outcomes is selected by weight. All outcomes are logged to the message log.
 
-| Outcome | Effect                                      |
-|---------|---------------------------------------------|
-| COINS   | +100 gold                                   |
-| GOAT    | +100 food                                   |
-| DEATH   | Exploring unit loses 50 HP (may die)        |
-| TECH    | Receive one unresearched technology         |
-| UNIT    | Spawn a new unit adjacent to the Ruin       |
+| Outcome                | Weight | Effect                                           |
+|------------------------|--------|--------------------------------------------------|
+| Stored Food            | 35%    | +200 food                                        |
+| Hidden Gold            | 35%    | +200 gold                                        |
+| A Loyal Follower       | 10%    | Spawn a free unit for the player (below)         |
+| Wisdom of the Ancients | 5%     | Receive one free technology (below)              |
+| Unit Lost!             | 15%    | The exploring unit is killed (heroes included)   |
 
-**TECH selection:** Search for an unresearched tech in the player's current age first (including techs with unmet building prerequisites). If none found, descend through prior ages. If no tech is available at any age, log this to the player. Log the tech name if one is granted.
+**TECH selection:** pick uniformly among techs the player could research now: not yet researched, `age` ≤ the player's current age, prerequisites done. Cost and required building are ignored. The tech completes instantly. If there is no candidate, or the player has already started a research this turn, the ruin rolls another outcome instead. Log the tech name if one is granted.
 
-**UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` on a non-water, non-occupied tile adjacent to the ruin, searching outward in a spiral. If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
+**UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` at the nearest free tile to the exploring unit, searching outward in rings. If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
 
-**Ruin unit by age:** Dark — Militia; Feudal — Men at Arms; Castle — Longswordsmen; Imperial — Double-Handed Swordsmen.
+**Ruin unit by age:** Dark — Militia; Feudal — Men at Arms; Castle — Longswordsmen; Imperial — Longswordsmen.
 
 ---
 
@@ -996,15 +1025,15 @@ Points awarded on mission and scenario completion, plus optional objective bonus
 **Score categories:** Military (units/buildings/techs, cumulative damage dealt), Economy (Villager count, economic buildings/techs, income, treasury), Research (technologies researched, weighted by cost tier; bonus per age reached), Exploration (tiles out of Blackmap, ruins explored).
 
 ### 13.5 Wonder Victory Timer
-The timer resets **only** if the Wonder is completely destroyed. Damage without destruction does not pause or reset the timer.
+The timer starts when construction completes and counts day rollovers. The Wonder wins once it has stood for more than 15 days (on the 16th rollover). The timer resets **only** if the Wonder is completely destroyed. Damage without destruction does not pause or reset the timer.
 
 ### 13.6 Victory Conditions
 
 | Condition  | Win condition                                                                                            |
 |------------|----------------------------------------------------------------------------------------------------------|
 | Conquest   | Destroy every unit **and** building of all opposing players. Zero TCs alone does not eliminate a player. |
-| Wonder     | Advance to Imperial Age, build a Wonder, keep it standing for the required number of days (default 15).  |
-| Time Limit | Fixed duration (20, 40, or 60 days). Highest Empire Points when the limit is reached wins.               |
+| Wonder     | Advance to Imperial Age, build a Wonder, keep it standing for more than 15 days (§13.5).                 |
+| Time Limit | Fixed duration (25, 35, or 45 days). Highest score when the limit is reached wins.                       |
 
 ---
 
@@ -1167,3 +1196,4 @@ To verify against the original game (emulator) or decide.
 | 5 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
 | 6 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 7 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
+| 8 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |

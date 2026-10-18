@@ -59,23 +59,23 @@ from §19 Open Questions.
   [x] Hero power activation (§8.1): one power per turn; uses the hero's action.
 
 1.4 Rules decided from memory or by assumption
-  [ ] Promotion (§3.3): Archers do not change in the Castle Age and become
+  [x] Promotion (§3.3): Archers do not change in the Castle Age and become
       Elite Archers in the Imperial Age; general promotion timing.
-  [ ] Construction (§5.4c): new buildings at 50 HP; operational (and earning)
+  [x] Construction (§5.4c): new buildings at 50 HP; operational (and earning)
       from the owner's next turn.
-  [ ] Newly trained units (§7.6): 50 HP, inactive that turn.
-  [ ] Tower DEF bonus (§5.6): +25% per adjacent Tower, max +50%.
-  [ ] Random events (§12.1): every day, rolled per player; event list and
+  [x] Newly trained units (§7.6): 50 HP, inactive that turn.
+  [x] Tower DEF bonus (§5.6): +25% per adjacent Tower, max +50%.
+  [x] Random events (§12.1): every day, rolled per player; event list and
       values; Plague can kill.
-  [ ] Ruins (§12.2): five outcomes at equal odds, values, tech selection,
+  [x] Ruins (§12.2): five outcomes at equal odds, values, tech selection,
       unit spawned per age.
-  [ ] Market (§5.9): 3-unit offer, pool contents, refresh triggers, +50 gold
+  [x] Market (§5.9): 3-unit offer, pool contents, refresh triggers, +50 gold
       surcharge.
-  [ ] TC placement and capture (§5.4a, §5.6): 7-tile spacing, white flag.
-  [ ] Building caps (§5.7).
-  [ ] Monk healing values (§10.1).
-  [ ] Unit availability by age (§5.2a).
-  [ ] Wonder timer of 15 days and time limits of 20 / 40 / 60 days (§13.6).
+  [x] TC placement and capture (§5.4a, §5.6): 7-tile spacing, white flag.
+  [x] Building caps (§5.7).
+  [x] Monk healing values (§10.1).
+  [x] Unit availability by age (§5.2a).
+  [x] Wonder timer of 15 days and time limits of 20 / 40 / 60 days (§13.6).
 
 1.5 "Original" column of the divergence table (§18)
 Confirms each divergence is real.

@@ -59,11 +59,11 @@ PC clone of *Age of Empires: The Age of Kings* (Nintendo DS, 2006, Backbone Ente
 
 | Civilization | Hero                   | Art Group        | Resource Bonus               |
 |--------------|------------------------|------------------|------------------------------|
-| Britons      | Richard the Lionheart  | Britons / Franks | Mining                       |
-| Franks       | Joan of Arc            | Britons / Franks | Farming                      |
+| Britons      | Richard the Lionheart  | Britons / Franks | Gold income +5%              |
+| Franks       | Joan of Arc            | Britons / Franks | Food income +5%              |
 | Mongols      | Genghis Khan           | Mongols/Saracens | Technology Research Discount |
-| Saracens     | Saladin                | Mongols/Saracens | Mining                       |
-| Japanese     | Minamoto no Yoshitsune | Japanese         | Farming                      |
+| Saracens     | Saladin                | Mongols/Saracens | Gold income +5%              |
+| Japanese     | Minamoto no Yoshitsune | Japanese         | Food income +5%              |
 
 ### 2.2 Civilization Differentiation
 Each civilization has:
@@ -75,32 +75,31 @@ Each civilization has:
 All per-civilization data is declared in data records. Adding a civilization requires only a new data record.
 
 #### Cost Deltas
-Discounts and upcharges are symmetric flat deltas applied to both food and gold:
+Discounts and upcharges are flat deltas applied equally to food and gold. In the original each civilization gets them from a hidden civ tech granted at game start (`techs.csv`, age 10). The sizes depend on the item:
 
-| Category       | Delta (Food / Gold) |
-|----------------|---------------------|
-| Units          | ±10 / ±10           |
-| Siege Units    | ±20 / ±20           |
-| Mills & Mines  | ±30 / ±30           |
-| Town Buildings | ±50 / ±50           |
-| Castles        | ±100 / ±100         |
+| Item                                    | Discount (Food / Gold) | Upcharge (Food / Gold) |
+|-----------------------------------------|------------------------|------------------------|
+| Units                                   | −10 / −10              | +20 / +20              |
+| Buildings                               | per building (below)   | none                   |
 
-An item in a civ's **Discounted** list has the delta subtracted; in its **High-priced** list, added. Other items use base cost. Siege Units are Scorpions, Onagers, and Bombard Cannons; Town Buildings are those with `is_town_building` (§5.1).
+| Civilization | Discounted                                                                                                          | High-priced                                                                        |
+|--------------|---------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
+| Britons      | ARCHERY_RANGE (−50), CHURCH (−50), LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS, CROSSBOWMEN, ARBALESTERS      | HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, CAMELS, HEAVY_CAMELS, ONAGERS, BOMBARD_CANNONS |
+| Franks       | STABLE (−50, no effect), CASTLE (−100), KNIGHTS, CAVALIERS, PALADINS, MONKS, ELITE_MONKS                          | CAMELS, HEAVY_CAMELS, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, SCORPIONS, HEAVY_SCORPIONS |
+| Mongols      | STABLE (−50, no effect), BLACKSMITH (−75), SCOUT_CAVALRY, LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS       | KNIGHTS, CAVALIERS, PALADINS, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS             |
+| Saracens     | MARKET (−50), STABLE (−50, no effect), LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS    |
+| Japanese     | MILL (−30), MINE (−30), SPEARMEN, PIKEMEN, ELITE_PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                | CAMELS, HEAVY_CAMELS, KNIGHTS, CAVALIERS, PALADINS                                 |
 
-| Civilization | Discounted                                                                                     | High-priced                                                                     |
-|--------------|------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------|
-| Britons      | ARCHERY_RANGE, CHURCH, CROSSBOWMEN, ARBALESTERS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS | CAMELS, HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS                                 |
-| Franks       | STABLE, CASTLE, KNIGHTS, CAVALIERS, PALADINS, MONKS                                            | CAMELS, HORSE_ARCHERS, SCORPIONS                                                |
-| Mongols      | STABLE, BLACKSMITH, SCOUT_CAVALRY, LIGHT_CAVALRY, HORSE_ARCHERS                                | KNIGHTS, CAVALIERS, PALADINS, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS         |
-| Saracens     | STABLE, MARKET, LIGHT_CAVALRY, HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS                         | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS |
-| Japanese     | MILL, MINE, SPEARMEN, PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                       | CAMELS, KNIGHTS, CAVALIERS, PALADINS                                            |
+Source: `techs.csv` (civ techs). Only the items listed get a delta. Upgraded variants are listed explicitly where they get one; unlisted line members get none (e.g. Mongol and Saracen Elite Light Cavalry, Briton and Saracen Militia / Men at Arms, Briton Archers and Skirmishers). Promotion on age advance is free, so a delta matters only when a unit is bought.
 
-Source: MANUAL.md, Civilizations. Upgraded variants of a listed unit take the same delta: ELITE_PIKEMEN (from PIKEMEN), HEAVY_CAMELS, HEAVY_HORSE_ARCHERS, ELITE_MONKS, HEAVY_SCORPIONS. The manual does not list them. (DIVERGENCE §18 #12)
+**STABLE:** the Frank, Mongol and Saracen civ techs name a building type "Stables", which does not exist, so their −50 Stable discount has no effect in the original. The Stable costs 360 / 240 for every civilization.
+
+Civ deltas add to the same per-item totals as tech reductions (§6.4).
 
 #### Resource Bonuses
-- **Farming** (Franks, Japanese): Mill and Farm food income 50 → 55/turn.
-- **Mining** (Britons, Saracens): Mine gold income 150 → 160/turn.
-- **Technology Research Discount** (Mongols): −15 food / −15 gold on every tech research.
+- **Food income +5%** (Franks, Japanese): +5 percentage points on the food income of every building (§5.8). Full-HP results: Farm and Mill 50 → 55, Town Center 25 → 30, Wonder 100 → 105.
+- **Gold income +5%** (Britons, Saracens): +5 percentage points on the gold income of every building, not relics (§5.8). Full-HP results: Mine 150 → 160, Town Center 25 → 30, Wonder 100 → 105.
+- **Technology Research Discount** (Mongols): −15 food / −15 gold on every tech research, clamped at 0. Age advancement is not discounted.
 
 ---
 
@@ -617,9 +616,16 @@ Each hero power is a data record with:
 - **Condition:** Predicate over precomputed spatial context.
 - **Effect:** Typed delta (HP, ATK%, DEF%, move, range, resources, training/research cost).
 - **Scope:** Affected entity set (self, adjacent friendly, visible friendly, adjacent enemy, etc.).
-- **Duration:** Until the end of the current turn. HP and resource effects apply once, at activation.
+- **Duration:** Until the end of the owner's current turn. HP and resource effects apply once, at activation. Cost discounts last while the power is active and apply to any number of purchases that turn.
 
-**Activation:** A hero may activate one power per turn. Activation uses the hero's action: the hero may move first, but cannot attack or use another ability that turn. Every power is activated, including those with condition None. The affected units are fixed at activation.
+**Activation:** A hero may activate one power per turn. Activation uses the hero's action: the hero may move first, but cannot attack or use another ability that turn, and a hero that has attacked cannot activate a power. Every power is activated, including those with condition None. The affected units are fixed at activation.
+
+A power can be activated only if its condition holds at the hero's current tile and, for powers that affect units, at least one unit is in scope. Rules for all powers (from the ROM):
+- **Scopes:** *adjacent* = the 4 orthogonal tiles; *adjacent or diagonal* = the 8 surrounding tiles; *in sight* = the hero's sight tiles. These exclude the hero. *Hero + adjacent* includes the hero; *all friendly units* covers the whole map, the hero included.
+- **Friendly** means owned by the hero's owner (allies are not affected). **Enemy** means any unit of another team. Buildings are never affected.
+- ATK, DEF and range effects are **assigned**, not added: a power overwrites the previous hero-power values on its targets. Negative ATK and DEF values have no effect in combat (§9.4).
+- Move effects set the unit's bonus and refill its move points to `speed + bonus`, so a unit that has already moved but not acted can move again.
+- *On a Town Center* means the hero stands on its owner's live Town Center at activation; at purchase time the hero must still stand on a Town Center.
 
 ### 8.2 Hero Combat Stats & Growth
 Each hero has four per-age forms with stored stats (`heroes.csv`). A hero changes form on age advance by the promotion rule of §3.3.
@@ -637,14 +643,15 @@ Each hero has four per-age forms with stored stats (`heroes.csv`). A hero change
 Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; how these costs are used is open (§19).
 
 ### 8.3 Hero Power Reference
+Source: `heroes.csv`. Powers are the same in all four forms of a hero.
 
 **Joan of Arc (Franks)**
 
 | Power            | Condition                        | Effect                                |
 |------------------|----------------------------------|---------------------------------------|
-| Inspiration      | None                             | Joan + cardinal adjacent units +20 HP |
+| Inspiration      | None                             | Joan + adjacent units +20 HP          |
 | Divine Purpose   | None                             | All friendly units +5 HP              |
-| Blinding Faith   | Enemy units in sight             | All visible enemies −25% DEF          |
+| Blinding Faith   | Enemy units in sight             | No effect (stored −25% DEF is ignored) |
 | Weakened Resolve | Enemy units adjacent or diagonal | Adjacent/diagonal enemies −25 HP      |
 
 **Minamoto no Yoshitsune (Japanese)**
@@ -652,7 +659,7 @@ Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle
 | Power             | Condition                      | Effect                                               |
 |-------------------|--------------------------------|------------------------------------------------------|
 | Pillage           | None                           | All friendly units +50% ATK vs. Mills, Mines, Farms  |
-| Warrior Code      | Minamoto on a Town Center      | This turn: training cost −20 food / −20 gold         |
+| Warrior Code      | Minamoto on a Town Center      | This turn: unit, building and repair cost −20 food / −20 gold |
 | Guard             | Friendlies cardinally adjacent | Adjacent friendly units +33% ATK and DEF             |
 | Inspiring General | None                           | Minamoto + adjacent units +15 HP                     |
 
@@ -660,19 +667,19 @@ Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle
 
 | Power              | Condition                       | Effect                                         |
 |--------------------|---------------------------------|------------------------------------------------|
-| Patron of the Arts | Genghis on a Town Center        | This turn: research cost −50 food / −50 gold   |
-| Nomadic Travel     | Friendlies adjacent or diagonal | Adjacent/diagonal friendly units +5 move       |
+| Patron of the Arts | Genghis on a Town Center        | This turn: research cost −50 food / −50 gold (clamped at 0) |
+| Nomadic Travel     | Friendlies adjacent or diagonal | Adjacent/diagonal friendly units +5 move and move points refilled |
 | Overwhelming Siege | Friendlies in sight             | Friendly units in sight +33% ATK vs. buildings |
-| Mongol Terror      | Enemies in sight                | Enemy units in sight −25% DEF                  |
+| Mongol Terror      | Enemies in sight                | No effect (stored −25% DEF is ignored)         |
 
 **Saladin (Saracens)**
 
 | Power                 | Condition                      | Effect                                       |
 |-----------------------|--------------------------------|----------------------------------------------|
-| Benefactor            | Saladin on a Town Center       | +100 gold to treasury immediately            |
-| Rain of Arrows        | Friendly ranged units in sight | Ranged units in sight +33% ATK               |
+| Benefactor            | Saladin on a Town Center       | +100 gold to treasury immediately (cap 999,999) |
+| Rain of Arrows        | Friendly ranged units in sight | RGD units in sight +33% ATK                  |
 | Aura of Invincibility | Friendly units in sight        | Friendly units in sight +33% DEF             |
-| Hit and Run           | Friendlies cardinally adjacent | Adjacent friendly units +2 move and +25% ATK |
+| Hit and Run           | Friendlies cardinally adjacent | Adjacent friendly units +2 move (move points refilled) and +25% ATK |
 
 **Richard the Lionheart (Britons)**
 
@@ -680,8 +687,8 @@ Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle
 |-----------------------|---------------------------------|----------------------------------------------|
 | Reckless and Fierce   | Enemies adjacent or diagonal    | Adjacent/diagonal enemies −20 HP             |
 | Superb Leader         | Friendly units in sight         | Friendly units in sight +25% ATK             |
-| Recruit for the Cause | Richard on a Town Center        | This turn: training cost −20 food / −20 gold |
-| Firing Line           | Friendly ranged units in sight  | Ranged units in sight +1 range               |
+| Recruit for the Cause | Richard on a Town Center        | This turn: unit, building and repair cost −20 food / −20 gold |
+| Firing Line           | Friendly ranged units in sight  | RGD units in sight +1 range                  |
 
 ### 8.4 Hero Respawn Rules
 - Retrained at any friendly Church for **750 food / 750 gold**.
@@ -961,7 +968,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). The t
 ### 13.2 Single Scenario (Freeplay) Mode
 **Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off).
 
-**`civ_specials = false`:** Removes civ cost discounts/upcharges and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
+**`civ_specials = false`:** No civ techs are granted. This removes civ cost discounts/upcharges, the resource bonuses (§2.2) and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
 
 **Starting state (Empire Map Mode):**
 
@@ -1158,3 +1165,5 @@ To verify against the original game (emulator) or decide.
 | 3 | NOT FOUND in the ROM: rounding of stats to multiples of 5 (§18 #11). Combat stats are rounded to the nearest integer; only income and relic gold are rounded up to a multiple of 5 (§5.8, §10.2). Is divergence #11 real? | §9.3: no rounding to 5 |
 | 4 | The original computes effective ATK/DEF in 32-bit float (`(100 + pct) / 100 × base`, then + 0.5 and truncate). This gives a result 1 lower than exact integer round-half-up in some .5 cases (e.g. base 25, +6% → 26, not 27). Emulate the float steps, or keep integer-only arithmetic (§16.2)? | §9.3: exact integer round-half-up |
 | 5 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
+| 6 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
+| 7 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |

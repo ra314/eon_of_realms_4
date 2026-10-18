@@ -46,17 +46,17 @@ from §19 Open Questions.
   [x] Repair cost (§5.10): assumed ceil(build_cost x missing_hp / 100).
       Confirm the base (base cost vs civ-adjusted cost).
   [x] Unit cap (§5.7): min(7, income / 100).
-  [ ] Income HP scaling (§5.8) and civ resource bonuses: 55 food, 160 gold
+  [x] Income HP scaling (§5.8) and civ resource bonuses: 55 food, 160 gold
       (§2.2).
   [x] Trade rates (§6.3).
 
 1.3 Civilization data
-  [ ] Discounted / high-priced lists and delta magnitudes
+  [x] Discounted / high-priced lists and delta magnitudes
       (±10 / ±20 / ±30 / ±50 / ±100) (§2.2).
-  [ ] Whether elite/heavy variants take the base unit's delta (§18 #12).
-  [ ] Mongol research discount: 15 / 15.
-  [ ] Hero powers (§8.3): every value, condition and scope.
-  [ ] Hero power activation (§8.1): one power per turn; uses the hero's action.
+  [x] Whether elite/heavy variants take the base unit's delta (§18 #12).
+  [x] Mongol research discount: 15 / 15.
+  [x] Hero powers (§8.3): every value, condition and scope.
+  [x] Hero power activation (§8.1): one power per turn; uses the hero's action.
 
 1.4 Rules decided from memory or by assumption
   [ ] Promotion (§3.3): Archers do not change in the Castle Age and become

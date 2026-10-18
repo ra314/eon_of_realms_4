@@ -49,7 +49,10 @@ Key principles:
 | [`Design Docs/BACKGROUND.md`](Design%20Docs/BACKGROUND.md) | Project history, technology choices, development plan, and the data carried over from an earlier attempt. |
 | [`Design Docs/MANUAL.md`](Design%20Docs/MANUAL.md) | The original game's manual, used as a reference for controls and rules. |
 | [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, and automated validation against the original game. |
-| `Design Docs/Discounts/` | Research tables for technology, unit and building cost discounts. |
+| `Design Docs/*.csv` | Game data tables (units, heroes, buildings, terrain, techs, ages) dumped from the original ROM. |
+| `Design Docs/ROM Findings/` | Summary of the ROM decompilation findings that back the requirements (`ALL.md`, `monks.md`). |
+
+The full decompilation workspace (ROM extract, the scripts that generate the CSVs, the decoded string bank and the per-topic working notes) is kept outside this repository.
 
 ## Roadmap
 

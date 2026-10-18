@@ -16,11 +16,7 @@ For each item: fix the doc if the ROM disagrees, and remove any matching row
 from §19 Open Questions.
 
 1.1 Data tables (ported from the earlier Rust implementation; least trusted)
-  [x] Unit costs (§7.5). The ported data and Discounts/Unit Discount
-      Research.csv disagree by 10-35 food/gold for several units; the ported
-      values look like they were recorded after the Castle Age cost techs
-      (CONSCRIPTION, HUSBANDRY, TOURNAMENTS, MECH_GUILD: -15/-15). §7.5
-      currently uses the CSV values where available.
+  [x] Unit costs (§7.5). §7.5 now uses the ROM values from units.csv.
   [x] Other unit columns (§7.5): speed, range, ATK, DEF, sight, abilities,
       promoted_unit. DEF and sight were not in the ported data at all.
   [x] Naval units (§17.2), if present in the ROM.

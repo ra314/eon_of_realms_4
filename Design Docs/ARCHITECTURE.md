@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.5 | **Status:** Draft
+**Version:** 1.6 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.72, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.74, `BACKGROUND.md`
 
 ---
 
@@ -119,7 +119,7 @@ aok-engine/src/
 │   └── error.rs          # CommandError enum
 ├── mutation/
 │   └── apply.rs          # apply_command() — the single state mutation entry point;
-│                         # neutralize_dependents()
+│                         # deactivate_dependents(), capture_dependents()
 ├── events/
 │   ├── mod.rs
 │   ├── audio.rs          # AudioEvent enum
@@ -159,7 +159,7 @@ pub struct GameData {
     pub age_advance:  [AgeAdvanceRecord; 3],                  // Dark→Feudal, Feudal→Castle, Castle→Imperial
     pub ruin_units:   [UnitKind; 4],                          // indexed by Age (0 = Dark)
     pub events:       Vec<RandomEventRecord>,
-    pub market_pools: [Vec<UnitKind>; 4],                     // indexed by Age; built at load (§8.10)
+    pub market_pools: [MarketPool; 4],                        // indexed by Age; REQUIREMENTS.md §5.9 (§8.10)
 }
 ```
 
@@ -173,7 +173,7 @@ Validation at load: range bounds on all numeric fields, cross-reference integrit
 pub struct TerrainRecord {
     pub speed_cost:        u8,
     pub sight_cost:        u8,
-    pub defense_boost:     u8,   // percentage points
+    pub defense_boost:     i8,   // percentage points (OCEAN stores −1)
     pub range_boost:       i8,   // may be negative
     pub sight_boost:       u8,
     pub terrain_id:        u8,   // rendering hint
@@ -190,10 +190,12 @@ bitflags! {
         const PLAINS_CHARGE_BONUS = 0b00001000;
         /// Gate for DESERT_CHARGE ability.
         const DESERT_CHARGE_BONUS = 0b00010000;
-        /// Gate for WOODSMAN ability; checked on the unit's own tile.
+        /// Gate for WOODSMAN ability; checked on the defending unit's tile.
         const WOODSMAN_BONUS      = 0b00100000;
-        /// SCOUT units pay min(speed_cost, 2) to enter.
+        /// SCOUT units' move cost here is 2 (replaces speed_cost).
         const ROUGH               = 0b01000000;
+        /// No unit may enter (e.g. CHASM).
+        const IMPASSABLE          = 0b10000000;
     }
 }
 ```
@@ -202,7 +204,7 @@ bitflags! {
 
 ```rust
 pub struct UnitRecord {
-    pub age:          Age,   // age first available; drives AgeCategory techs and promotion
+    pub ages:         AgeSet, // ages the unit is available in; drives promotion (§8.7)
     pub speed:        u8,
     pub attack_range: u8,    // fixed base range; never derived at runtime
     pub attack_stat:  u32,   // 0 for heroes (age-dependent; see CivRecord)
@@ -210,10 +212,14 @@ pub struct UnitRecord {
     pub cost_food:    u32,
     pub cost_gold:    u32,
     pub sight:        u8,    // default 7; Scout Cavalry 10; naval: see REQUIREMENTS §17.2
-    pub is_horse:     bool,
+    pub unit_type:    UnitType,      // Inf, Rgd, Cav, Siege: combat category for §7.3
     pub abilities:    AbilityFlags,
     pub promoted_unit:Option<UnitKind>,
     pub category:     UnitCategory,  // Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk
+    pub convert_rate: u8,            // base conversion %: Monk 20, Elite Monk 40, else 0
+    pub heal_amount:  u8,            // HP per heal: Monk 20, Elite Monk 30, else 0
+    pub unconvertible:bool,          // heroes, Monks, mercenaries, civ specials
+    pub locked:       bool,          // needs 2 unlock points from techs (TechEffect::UnlockUnit)
     pub is_mercenary: bool,
     pub is_hero:      bool,
     pub civ_exclusive:Option<CivId>,
@@ -226,7 +232,9 @@ All units share a single fixed max HP:
 pub const MAX_HP: u32 = 100;
 ```
 
-There is no `required_tech` field; tech-gated units are unlocked by `TechEffect::UnlockUnit`.
+There is no `required_tech` field; a `locked` unit is trainable once its researched `UnlockUnit` effects give it 2 points.
+
+`AgeSet` is a bitset of `Age`. `UnitType` is separate from `UnitCategory` because Villagers and Monks fight as `Inf` (REQUIREMENTS.md §7.1).
 
 **BuildingRecord** — building data per REQUIREMENTS.md §5.1 and §5.2:
 
@@ -241,13 +249,13 @@ pub struct BuildingRecord {
     pub defense_stat:      u32,
     pub cost_food:         u32,
     pub cost_gold:         u32,
-    pub sight:             u8,     // all buildings currently 7
+    pub sight:             u8,     // per building, REQUIREMENTS.md §5.2
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
     pub building_category: BuildingCategory,
     pub unit_roster:       BuildingRoster,
 }
 
-/// Units first available at each age; they stay available in later ages.
+/// Units trainable in each age (REQUIREMENTS.md §5.2a). Not cumulative: each age lists its full set.
 pub struct BuildingRoster {
     pub by_age: BTreeMap<Age, Vec<UnitKind>>,
 }
@@ -270,24 +278,25 @@ pub struct TechRecord {
 pub enum TechEffect {
     UnitStatPct     { target: UnitTargetPredicate, stat: StatKind, pct: i32 },
     BuildingStatPct { target: BuildingTargetPredicate, stat: StatKind, pct: i32 },
-    MatchupOverride { attacker: UnitTargetPredicate, target: MatchupTarget, pct: i32 },  // §7.3
+    AtkVsBuildingsPct { target: UnitTargetPredicate, pct: i32 },  // FLAMING_ARROWS, SAPPERS (§7.3)
+    MatchupOverride { attacker: UnitTargetPredicate, target: MatchupTarget, pct: i32 },  // naval only (§7.3)
     IncomePct       { target: IncomeTargetPredicate, pct: i32 },
     CostFlat        { target: CostTargetPredicate, food_delta: i32, gold_delta: i32 },
-    BuildCostPct    { pct: i32 },
+    MarketSurchargeDelta { gold: i32 },  // MERCHANTS: −25
     TradeRateImprovement,
     SightBonus      { target: SightTargetPredicate, delta: u8 },
-    UnlockUnit      { unit: UnitKind },
+    UnlockUnit      { unit: UnitKind, points: u8 },  // 2 = full unlock, 1 = half
     SpiesEffect,    // handled by vision system (§8.2)
 }
 
-pub enum StatKind { Atk, Def, Move, Sight }
+/// Heal and Convert are % of the unit's base heal_amount / convert_rate.
+pub enum StatKind { Atk, Def, Move, Sight, Heal, Convert }
 
 pub enum UnitTargetPredicate {
     All,
     Category    (UnitCategory),
-    AgeCategory { age: Age, category: UnitCategory },  // "Age 2 Infantry" = UnitRecord.age == Feudal
+    AgeCategory { age: Age, category: UnitCategory },  // "Age 2 Infantry": applies only while the player is in `age`
     Kinds       (Vec<UnitKind>),
-    RangedSiege,                                       // Siege with base attack_range > 1
 }
 
 /// What an attack is aimed at, for type-advantage and "vs buildings" modifiers.
@@ -308,9 +317,9 @@ pub enum IncomeTargetPredicate { AllFood, AllGold, Building(BuildingKind), Relic
 pub enum SightTargetPredicate { Units(UnitTargetPredicate), Building(BuildingKind) }
 
 pub enum CostTargetPredicate {
-    Category    (UnitCategory),
-    IsMercenary,              // used by MERCHANTS: all mercenaries −25 gold
+    Category     (UnitCategory),
     SpecificUnit (UnitKind),
+    Buildings    (Vec<BuildingKind>),  // WHEELBARROW, HAND_CART, TREAD_CRANE (REQUIREMENTS.md §6.4)
 }
 
 pub enum BuildingTargetPredicate {
@@ -348,7 +357,7 @@ pub enum PowerEffect {
     MoveDelta                 { delta: i32 },
     RangeDelta                { delta: i32 },
     ResourceDelta             { food: i32, gold: i32 },
-    TrainCostDelta            { food: i32, gold: i32 },
+    PurchaseCostDelta         { food: i32, gold: i32 },  // units, buildings and repairs
     ResearchCostDelta         { food: i32, gold: i32 },
     AtkVsPct                  { target: MatchupTarget, pct: i32 },  // e.g. Pillage: Buildings([MILL, MINE, FARM])
 }
@@ -358,11 +367,23 @@ pub enum PowerScope {
     SelfAndCardinalAdjFriendly,
     CardinalAdjFriendly,
     AllFriendly,
-    VisibleFriendly,
-    VisibleFriendlyRanged,
+    VisibleFriendly,       // hero excluded
+    VisibleFriendlyRanged, // Rgd unit_type; hero excluded
     AdjDiagFriendly,   // 8 immediately surrounding friendlies, hero excluded
     AdjOrDiagEnemy,    // 8 immediately surrounding enemies
     VisibleEnemy,
+}
+```
+
+"Friendly" means same owner, not same team. `CardinalAdjFriendly` excludes the hero; `SelfAndCardinalAdjFriendly` and `AllFriendly` include it.
+
+`MarketPool` (REQUIREMENTS.md §5.9):
+
+```rust
+pub struct MarketPool {
+    pub regular:            Vec<UnitKind>,
+    pub mercenary:          Vec<UnitKind>,
+    pub mercenary_chance:   u8,  // % per draw: 0 Feudal, 25 Castle and Imperial
 }
 ```
 
@@ -425,7 +446,7 @@ pub struct PlayerState {
     pub visibility:         VisibilityMap,  // not serialized; rebuilt by StartOfTurn
     pub unit_cap:           u32,            // cached; recomputed on income events
     pub tc_count:           u8,             // cached; updated on build/destroy
-    pub trade_improvements: u8,
+    pub trade_improvements: u8,             // researched trade techs; owning a Market adds 1 at query time
     pub turn_cost_mods:     Vec<TurnCostMod>,  // hero-power cost deltas; cleared by EndTurn (§7.4)
     pub is_eliminated:      bool,
     pub is_ai:              bool,
@@ -444,10 +465,11 @@ pub struct UnitInstance {
     pub owner:                PlayerId,
     pub hp:                   u32,              // 0..=100
     pub pos:                  Option<TilePos>,  // None when embarked
+    pub age_bits:             AgeSet,           // union of `ages` of every form this unit has had (§8.7)
     pub battles_entered:      u8,
     pub has_moved:            bool,
     pub has_acted:            bool,
-    pub is_newly_trained:     bool,
+    pub is_newly_trained:     bool,             // cleared, with +50 HP, at the owner's next StartOfTurn
     pub carried_relic:        bool,
     pub transport_passengers: Vec<UnitId>,
     pub embarked_in:          Option<UnitId>,
@@ -455,6 +477,7 @@ pub struct UnitInstance {
 }
 
 /// Hero-power modifier. Attached at activation, removed by EndTurn (§6.4).
+/// A unit holds at most one: a new power replaces it (values are assigned, not added).
 pub struct StatMod {
     pub atk_pct:     i32,
     pub def_pct:     i32,
@@ -506,6 +529,7 @@ pub enum Command {
     ActivateHeroPower{ hero_id: UnitId, power_index: u8 },
     BuildBuilding    { builder_id: UnitId, kind: BuildingKind, pos: TilePos },
     RepairBuilding   { builder_id: UnitId, target_id: BuildingId },
+    FinishBuilding   { builder_id: UnitId },  // completes the unfinished building under the builder
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
     TradeResources   { player_id: PlayerId, give: ResourceKind, receive: ResourceKind },
@@ -572,9 +596,15 @@ Each player's turn is a sequence of `apply_command` calls:
        ← player-submitted; cleanup, expire StatMods, advance active_player
 ```
 
-**`StartOfTurn`** clears `has_moved`, `has_acted`, and `is_newly_trained` on the active player's units and `is_newly_built` on their buildings; then applies income, resolves due `pending_research`, rolls the player's random event (if enabled), refreshes Market offers, recomputes visibility, and logs income.
+**`StartOfTurn`**, in order:
+1. Clears `has_moved` and `has_acted` on the active player's units.
+2. Completes each unfinished building of the player with a Villager standing on it (+50 HP, capped at 100); unfinished buildings without one stay unfinished (REQUIREMENTS.md §5.4c).
+3. Gives each `is_newly_trained` unit +50 HP and clears the flag (REQUIREMENTS.md §7.6).
+4. Clears the player's random-event omen, applies income, resolves due `pending_research`.
+5. Rolls the player's random event (if enabled, human player, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
+6. Recomputes visibility and logs income.
 
-**`EndTurn`** removes every `StatMod` on every unit and clears the player's `turn_cost_mods`, then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented.
+**`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented.
 
 ---
 
@@ -584,20 +614,20 @@ Each player's turn is a sequence of `apply_command` calls:
 
 ```rust
 pub enum ModifierSource {
-    TerrainDef        { pct: i32 },
-    BuildingOccupied  { pct: i32 },  // unit on building tile: uses building.defense_boost
-                                      // instead of terrain DEF (mutually exclusive with TerrainDef)
+    TerrainDef        { pct: i32 },  // only when the defender's owner is not the active player
+    BuildingOccupied  { pct: i32 },  // unit on a completed building (any owner) with defense_boost > 0:
+                                      // replaces TerrainDef; same active-player rule
     TerrainRange      { delta: i32 },
     AbilityMatchup    { pct: i32 },  // ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR,
                                       // PLAINS_CHARGE, DESERT_CHARGE, WOODSMAN
-    TypeAdvantage     { pct: i32 },  // matchup table or MatchupOverride (§7.3)
-    TechBonus         { pct: i32 },
+    TypeAdvantage     { pct: i32 },  // matchup table, ATK and DEF (§7.3)
+    TechBonus         { pct: i32 },  // incl. AtkVsBuildingsPct against buildings
     BuildingTechBonus { pct: i32 },  // BuildingStatPct tech effects
-    AdjacentTower     { count: u8 }, // town buildings: +25% DEF per cardinally adjacent Tower in the same complex
-    HeroPowerBonus    { pct: i32 },  // stored as StatMod.source; see §5.3
+    AdjacentTower     { count: u8 }, // buildings: +25% DEF per cardinally adjacent completed Tower, any owner, no cap
+    HeroPowerBonus    { pct: i32 },  // stored as StatMod.source; see §5.3; ignored when negative
     VeteranBonus      { ribbons: u8 },
-    FrenzyOverride,                  // FRENZY: substitute hp=100 for effective_atk
-    VolleyBonus       { pct: i32 },  // VOLLEY: +33% if own hp > 50
+    VolleyBonus       { pct: i32 },  // VOLLEY: +33% if pre-battle hp >= 50
+    EventOmen         { pct: i32 },  // Good Omen +5 / Ill Omen −5 (REQUIREMENTS.md §12.1)
 }
 ```
 
@@ -610,19 +640,19 @@ pub fn effective_atk(
     data:        &GameData,
     unit_id:     UnitId,
     target:      Option<&AttackTarget>,
-    hp_override: Option<u32>,  // for counterattack recalculation post-damage
+    is_counter:  bool,          // charges apply only to the initiating strike
 ) -> u32
 
 /// Effective defense stat for a unit or building.
 /// `opponent` required for matchup-based DEF modifiers (ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR).
 ///
-/// Building DEF: base_def × (1 + Σ pct_modifiers)
-///   pct_modifiers = BuildingStatPct tech effects + AdjacentTower bonuses (town buildings only).
-///   Buildings are never affected by ability matchup modifiers or terrain DEF.
+/// Building DEF: pct_modifiers = BuildingStatPct tech effects + AdjacentTower bonuses.
+///   Buildings are never affected by ability matchup modifiers, type advantage or terrain DEF.
 ///
 /// Unit DEF on a building tile:
-///   Uses building.defense_boost instead of terrain DEF.
+///   Uses building.defense_boost instead of terrain DEF (when > 0).
 ///   All other unit DEF modifiers (abilities, tech, StatMods, veterans) apply normally.
+///   If the opponent is not a combat unit (e.g. a Villager), the unit's DEF % total is 0.
 pub fn effective_def(
     state:    &GameState,
     data:     &GameData,
@@ -634,60 +664,63 @@ pub fn effective_def(
 Both functions call `collect_modifiers(...)` → `ModifierSource` list, then:
 
 ```
-effective_stat = base_stat × current_hp / MAX_HP    (HP decay for ATK only; DEF does not decay)
-effective_stat = effective_stat × (1 + Σ pct_modifiers / 100)
+effective_stat = round_half_up(base_stat × (100 + Σ pct_modifiers) / 100)    // ≥ 0
 ```
 
-Heroes read `base_stat` from `CivRecord.hero_age_stats[age]` (§18.2). Buildings use `BuildingRecord.defense_stat`.
+HP does not enter the stat; it enters the damage formula (§8.3). Heroes read `base_stat` from `CivRecord.hero_age_stats[age]` (§18.2). Buildings use `BuildingRecord.defense_stat`.
 
-Integer arithmetic. Percentages sum as `i32`. The result is clamped to ≥ 1.
+Integer arithmetic. Percentages sum as `i32`. A negative result becomes 0.
 
 `collect_modifiers` is pure and reads transient effects from each unit's `stat_mods` (§5.3). `preview_battle` and `resolve_battle` share this path, so preview always matches resolution.
 
 ### 7.3 Type-Advantage Matchup
 
-`GameData.matchups` holds the REQUIREMENTS.md §9.5 table. The `TypeAdvantage` modifier for an (attacker, target) pair is:
+`GameData.matchups` holds the REQUIREMENTS.md §9.5 table, keyed by `UnitType` (BUILDING for any building target). The `TypeAdvantage` modifier for an (attacker, target) pair is:
 
-1. the `pct` of a researched `MatchupOverride` matching the pair, else
+1. the `pct` of a researched `MatchupOverride` matching the pair (naval only), else
 2. the `pct` of the first matching `MatchupRecord`, else
 3. 0.
 
-Overrides replace the table value rather than adding to it. The data may define at most one override per pair.
+The same lookup gives DEF: a unit adds the value for (its own type, the striker's type) to its DEF %, when the striker is a unit.
 
 | Tech           | Effect                                                                  |
 |----------------|-------------------------------------------------------------------------|
-| FLAMING_ARROWS | `MatchupOverride { attacker: Category(Ranged), target: AnyBuilding, pct: 0 }` |
-| SAPPERS        | `MatchupOverride { attacker: Category(Infantry), target: AnyBuilding, pct: 50 }` |
+| FLAMING_ARROWS | `AtkVsBuildingsPct { target: Category(Ranged), pct: 50 }` (cancels −50) |
+| SAPPERS        | `AtkVsBuildingsPct { target: Category(Infantry), pct: 17 }` (+33 → +50) |
 | BOMBARDMENT    | `MatchupOverride { attacker: Kinds([BATTLE_SHIP]), target: AnyBuilding, pct: 50 }` |
-| BALLISTICS     | `UnitStatPct { target: RangedSiege, stat: Atk, pct: 25 }`               |
+| BALLISTICS     | `UnitStatPct { target: Kinds([ONAGERS, SCORPIONS, HEAVY_SCORPIONS, BOMBARD_CANNONS, TREBUCHET]), stat: Atk, pct: 25 }` |
 
 Hero-power `StatMod`s with `vs: Some(..)` (e.g. Pillage, Overwhelming Siege) are added only when the defender matches.
 
 ### 7.4 Cost Calculation
 
-Rules and term definitions: REQUIREMENTS.md §6.4. Percentages first, then flat deltas, per resource:
+Rules and term definitions: REQUIREMENTS.md §6.4. All terms are flat, per resource:
 
 ```
-discounted = base × (100 − Σ BuildCostPct) / 100                 // buildings only
-final      = max(0, discounted + civ_delta + market_surcharge
-                    − Σ CostFlat − Σ turn_cost_mods − civ_research_discount)
+unit / building / repair base:
+    final = base + civ_delta + market_surcharge − Σ CostFlat − Σ turn_cost_mods(Purchase)
+research:
+    final = max(0, base − civ_research_discount − Σ turn_cost_mods(Research))
+market_surcharge (gold, any Market hire) = 50 + Σ MarketSurchargeDelta
 ```
+
+Unit and building costs are not clamped (the original does not clamp; `ResourceCost` is unsigned, so `effective_cost` computes in `i32` and the data must keep results ≥ 0, checked by `GameData::load`).
 
 ```rust
 pub enum CostKind {
     Build    (BuildingKind),
-    Train    { building: BuildingKind, unit: UnitKind },  // building = MARKET → surcharge unless mercenary
+    Train    { building: BuildingKind, unit: UnitKind },  // building = MARKET → surcharge
     Research (TechId),
 }
 
-/// Pushed by TrainCostDelta / ResearchCostDelta hero powers; cleared by EndTurn.
+/// Pushed by PurchaseCostDelta / ResearchCostDelta hero powers; cleared by EndTurn.
 pub struct TurnCostMod {
     pub applies_to: CostClass,
     pub food:       i32,
     pub gold:       i32,
 }
 
-pub enum CostClass { Train, Research }
+pub enum CostClass { Purchase, Research }  // Purchase: units, buildings, repairs
 
 pub fn effective_cost(state: &GameState, data: &GameData, player_id: PlayerId, kind: &CostKind) -> ResourceCost
 ```
@@ -722,12 +755,12 @@ pub fn path_movement_cost(
 **Algorithm:** A* with integer priority queue. Edge weight priority order per tile:
 
 1. If tile contains any building: cost **1**, regardless of terrain.
-2. Else if unit has `SCOUT` and the terrain has `ROUGH`: `min(speed_cost, 2)`.
+2. Else if unit has `SCOUT` and the terrain has `ROUGH`: **2**.
 3. Else: `TerrainRecord.speed_cost`.
 
 Tiles occupied by enemy units or buildings are impassable. A unit may pass through friendly-occupied tiles but not stop there.
 
-`TerrainSpecialFlags` category bars applied in the A* neighbor check: `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars Siege; `CAVALRY_BLOCKED` bars Cavalry. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
+`TerrainSpecialFlags` bars applied in the A* neighbor check: `IMPASSABLE` bars every unit; `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
 
 `reachable_tiles` results are memoized within a single turn on `UnitId` (local cache in the caller, not in `GameState`).
 
@@ -779,7 +812,13 @@ pub fn resolve_battle(input: &BattleInput) -> BattleResult
 pub fn preview_battle(input: &BattleInput) -> BattleResult  // identical logic; no side effects
 ```
 
-Sequence: REQUIREMENTS.md §9.4. Damage: `(atk × 100) / (2 × def)`, multiplying before dividing to avoid truncation.
+Sequence: REQUIREMENTS.md §9.4. Each strike:
+
+```
+damage = if striker_hp == 0 { 0 } else { max(1, atk × striker_hp / (2 × def)) }   // multiply before dividing
+```
+
+`striker_hp` is the striker's battle-local HP (100 with `FRENZY`). Battle HP is local until the end; the final HP is floored at 0.
 
 ### 8.4 Hero System (`systems/hero.rs`)
 
@@ -803,11 +842,11 @@ pub fn power_affected_units(
 ) -> Vec<UnitId>
 ```
 
-`ActivateHeroPower` is valid only if the hero's `has_acted` is false, and it sets `has_acted` (one power per turn; no attack after). The handler calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` once. Effects:
+`ActivateHeroPower` is valid only if the hero's `has_acted` is false, and it sets `has_acted` (one power per turn; no attack after, and none after attacking). Powers whose effects target units also need at least one affected unit. The handler calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` once. Effects:
 
-- `HpDelta`, `ResourceDelta`: applied once, nothing stored. Units reduced to 0 HP die.
-- `TrainCostDelta`, `ResearchCostDelta`: pushed onto `PlayerState.turn_cost_mods` (§7.4).
-- `AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsPct`: a `StatMod` (§5.3) on each affected unit.
+- `HpDelta`, `ResourceDelta`: applied once, nothing stored. Units reduced to 0 HP die. Gold and food are capped at 999,999.
+- `PurchaseCostDelta`, `ResearchCostDelta`: pushed onto `PlayerState.turn_cost_mods` (§7.4); applied only while the hero still stands on a Town Center.
+- `AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsPct`: a `StatMod` (§5.3) on each affected unit, replacing any earlier one. `MoveDelta` also refills the unit's move points to `speed + delta`. Negative `AtkPct` / `DefPct` are stored but ignored by the modifier stack (Blinding Faith, Mongol Terror).
 
 Everything stored is removed by `EndTurn`.
 
@@ -827,16 +866,19 @@ pub fn calculate_turn_income(
 ) -> TurnIncome
 ```
 
-Sources: building income, relic income (REQUIREMENTS.md §10.2), `TechEffect::IncomePct`, and `CivRecord.resource_bonus`.
+Sources: building income, relic income (REQUIREMENTS.md §10.2), `TechEffect::IncomePct`, and `CivRecord.resource_bonus`. Unfinished and inactive buildings produce nothing.
 
-Per-building order:
-1. **Replace:** If a civ flat bonus applies to a building, substitute its flat value for the base income in `BuildingRecord`.
-2. **Scale by HP:** Multiply the replaced value by `current_hp / 100`.
-3. **Apply percentage techs:** `income_after_pct = hp_scaled × (1 + Σ pct / 100)`.
+Per-building order (REQUIREMENTS.md §5.8), integer, flooring:
+1. **Building-type %:** `b = base + base × Σ IncomePct(Building(kind)) / 100` (Mines: ADV_MINING, SHAFT_MINING).
+2. **Resource %:** `b = b + b × (Σ IncomePct(AllFood or AllGold) + civ resource %) / 100`.
+3. **Scale by HP:** `v = b × current_hp / 100`.
+4. **Round:** round `v` up to a multiple of 5.
+
+Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over relics in own Churches, rounded up to a multiple of 5 once; no HP scaling, no gold %.
 
 When NAVAL is enabled: for each friendly `UnitInstance` with `FISHING_NET` on a `MapState.fish` tile, +150 food is added (scaled by the boat's `current_hp / 100`).
 
-`unit_cap` is recomputed after income (REQUIREMENTS.md §5.7).
+`unit_cap` is recomputed after income: `clamp(7 + (food + gold income − 600) / 125, 7, 40 or 30)` (REQUIREMENTS.md §5.7).
 
 ### 8.6 Research System (`systems/tech.rs`)
 
@@ -859,7 +901,7 @@ pub fn auto_upgrade_list(
 
 `age_advance_eligible` counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2).
 
-`auto_upgrade_list` returns `(unit, promoted_kind)` for each unit whose `promoted_unit` has `age <= new_age`; the apply step swaps `kind` and keeps HP, `battles_entered`, and position. Hero stats follow from `hero_age_stats` with no extra state. Market offers are refreshed after the age changes (§8.10).
+`auto_upgrade_list` returns `(unit, promoted_kind)` for each unit with a `promoted_unit` whose `age_bits` contain the previous age but not `new_age` (REQUIREMENTS.md §3.3). The apply step swaps `kind`, ORs the new kind's `ages` into `age_bits`, and keeps HP, `battles_entered`, and position. One step per advance. Hero stats follow from `hero_age_stats[age]` with no extra state, so every hero, Joan included, gains stats each age (REQUIREMENTS.md §18 #13). Market offers are refreshed after the age changes (§8.10).
 
 ### 8.8 Unit Merge System (`systems/merge.rs`)
 
@@ -899,7 +941,7 @@ pub fn refresh_market_offer(
 ) -> MarketOffer
 ```
 
-Samples 3 units without replacement from `data.market_pools[player.age]` using the game PRNG. Called in `StartOfTurn` for each Market the player owns and on `BeginAgeAdvance`. The +50 gold surcharge is applied in `effective_cost` for `CostKind::Train { building: MARKET, .. }` (§7.4).
+For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, and when a Market is reactivated or captured. Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
 
 ### 8.11 Ruin Resolution (`systems/ruin.rs`)
 
@@ -914,14 +956,16 @@ pub fn ruin_unit_for_age(age: Age) -> UnitKind
 Outcome rules: REQUIREMENTS.md §12.2.
 
 ```rust
-pub enum RuinOutcome {
-    Coins,
-    Goat,
-    Death,
-    Tech  { granted: Option<TechId> },   // None if none available
-    Unit  { spawned: Option<UnitKind> },  // None if no valid tile
+pub enum RuinOutcome {          // weights 35 / 35 / 10 / 5 / 15
+    StoredFood,                 // +200 food
+    HiddenGold,                 // +200 gold
+    LoyalFollower { spawned: Option<UnitKind> },  // None if no valid tile
+    Wisdom        { granted: TechId },            // no candidate → resolve_ruin rolls again
+    UnitLost,                   // exploring unit killed
 }
 ```
+
+`ruin_unit_for_age`: Militia, Men at Arms, Longswordsmen, Longswordsmen.
 
 ---
 
@@ -963,7 +1007,8 @@ pub enum MessageKind {
     ResearchDone     { tech_id: TechId },
     RuinExplored     { outcome: RuinOutcome },
     RandomEvent      { event: RandomEventKind },
-    BuildingCaptured { building_id: BuildingId, new_owner: Option<PlayerId> },
+    BuildingCaptured { building_id: BuildingId, new_owner: PlayerId },
+    BuildingDeactivated { building_id: BuildingId },
     UnitCapWarning,
 }
 ```
@@ -1258,8 +1303,8 @@ pub struct PlayerConfig {
 
 pub enum VictoryCondition {
     Conquest,
-    Wonder    { rounds_required: u32 },
-    TimeLimit { rounds: u32 },  // "days" in the UI
+    Wonder    { rounds_required: u32 },  // 15; wins when rounds_elapsed > rounds_required
+    TimeLimit { rounds: u32 },           // 25, 35 or 45 "days" in the UI
 }
 
 bitflags! {
@@ -1279,7 +1324,7 @@ pub struct CivRecord {
     pub hero_unit:          UnitKind,
     pub special_unit:       UnitKind,
     pub special_unit_elite: UnitKind,
-    pub hero_age_stats:     [HeroAgeStat; 4],       // indexed by Age (0 = Dark)
+    pub hero_age_stats:     [HeroAgeStat; 4],       // indexed by Age (0 = Dark); REQUIREMENTS.md §8.2
     pub cost_modifiers:     Vec<CostModifierEntry>,
     pub resource_bonus:     ResourceBonus,
 }
@@ -1304,10 +1349,15 @@ pub enum CostModifierTarget {
 }
 
 pub enum ResourceBonus {
-    MineIncomeFlat   { amount: u32 },  // Britons, Saracens: 150 → 160
-    FarmIncomeFlat   { amount: u32 },  // Franks, Japanese:   50 →  55
+    GoldIncomePct    { pct: i32 },     // Britons, Saracens: +5 on every gold building (not relics)
+    FoodIncomePct    { pct: i32 },     // Franks, Japanese:  +5 on every food building
     ResearchCostFlat { delta: i32 },   // Mongols: −15 food / −15 gold per research
 }
+```
+
+With `civ_specials` off, `cost_modifiers` and `resource_bonus` are ignored (REQUIREMENTS.md §13.2).
+
+```rust
 ```
 
 ### 18.3 VisibilityMap
@@ -1396,13 +1446,15 @@ impl ResourceCost {
 pub struct BuildingInstance {
     pub id:              BuildingId,
     pub kind:            BuildingKind,
-    pub owner:           Option<PlayerId>,     // None = neutral (§19.2)
+    pub owner:           PlayerId,
     pub hp:              u32,                  // 0..=100; 0 = destroyed
     pub pos:             TilePos,              // top-left tile for 2×2 buildings
     pub held_relics:     u8,                   // Church only
     pub market_offer:    Option<MarketOffer>,  // Some only for MARKET buildings
     pub anchor_id:       Option<BuildingId>,   // town building → its TC; Farm → its Mill (§19.2)
-    pub is_newly_built:  bool,                 // non-operational until owner's next StartOfTurn
+    pub is_complete:     bool,                 // false = unfinished: no income, training or research (§6.4)
+    pub placed_this_turn:bool,                 // blocks completion in the turn of placement
+    pub is_active:       bool,                 // false = inactive after its anchor was destroyed (§19.2)
 }
 
 pub struct MarketOffer {
@@ -1419,7 +1471,7 @@ pub struct WonderTimer {
     pub owner:          PlayerId,
     pub building_id:    BuildingId,
     pub rounds_required: u32,
-    pub rounds_elapsed:  u32,  // incremented at the owner's StartOfTurn
+    pub rounds_elapsed:  u32,  // incremented on each round rollover once the Wonder is complete
 }
 ```
 
@@ -1433,28 +1485,31 @@ At most one per player. Rules: §20.
 
 `placement_valid(state, data, player_id, kind, pos) -> Result<(), PlacementError>` is pure and called by `validate_command` and `query_build_positions`. It enforces REQUIREMENTS.md §5.4, §5.4a, §5.5, §5.7, and §17.3, plus:
 
-- Every footprint tile is free of units and buildings.
+- `pos` is the builder's own tile (Castle and Wonder: a chosen anchor whose footprint includes it).
+- Every footprint tile is free of other units and of buildings.
 - The player can afford `effective_cost`.
 
 ### 19.2 Town and Mill Capture
 
-Town buildings are anchored to a TC; Farms to a Mill. When an anchor is destroyed:
+Town buildings (including Towers) are anchored to a TC; Farms to a Mill. Rules: REQUIREMENTS.md §5.6.
 
 ```rust
 // mutation/apply.rs
-fn neutralize_dependents(state: &mut GameState, destroyed_anchor: BuildingId)
+fn deactivate_dependents(state: &mut GameState, destroyed_anchor: BuildingId)
+fn capture_dependents(state: &mut GameState, new_anchor: BuildingId)
 ```
 
-1. Every `BuildingInstance` with `anchor_id == Some(destroyed_anchor)` gets `owner = None` and `anchor_id = None`.
-2. For a TC, the tile is added to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal (REQUIREMENTS.md §5.6) needs no adjacency rescan.
+When an anchor is destroyed, `deactivate_dependents`:
+1. Sets `is_active = false` and `anchor_id = None` on every own town building in the TC's 8-neighbourhood (Mill: every Farm in its 8-neighbourhood). Owners do not change.
+2. For a TC with at least one deactivated building, adds the tile to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal needs no adjacency rescan.
 
-When a new TC is built adjacent to a neutral complex, or a new Mill on the same wheat tile, the still-neutral buildings it touches take its owner and `anchor_id`.
-
-Other neutral-building rules: REQUIREMENTS.md §5.6.
+When a TC on a flag tile, or a Mill on the old Mill's tile, is completed, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. Completion happens after income in `StartOfTurn`, so captured buildings first earn on the next turn.
 
 ### 19.3 Villager Repair
 
-`RepairBuilding` requires `BUILD`, consumes the unit's action, sets the building to 100 HP, and charges `ceil(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource (REQUIREMENTS.md §5.10).
+`RepairBuilding` requires `BUILD` and the builder standing on the completed friendly building, consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
+
+`FinishBuilding` requires `BUILD` and an unfinished building under the builder (not placed this turn); it consumes the action, sets `is_complete`, and adds 50 HP (capped at 100). TCs and Mills then run `capture_dependents`.
 
 ---
 
@@ -1463,9 +1518,9 @@ Other neutral-building rules: REQUIREMENTS.md §5.6.
 Active when `MatchConfig.victory_condition == VictoryCondition::Wonder { rounds_required }`.
 
 - **Create:** `BuildBuilding` for a Wonder inserts a `WonderTimer`.
-- **Advance:** owner's `StartOfTurn` increments `rounds_elapsed`; at `rounds_required`, emit `MatchOver`.
+- **Advance:** each round rollover increments `rounds_elapsed` of every completed Wonder; when it exceeds `rounds_required` (15), emit `MatchOver`.
 - **Reset:** destruction removes the timer; damage does not (REQUIREMENTS.md §13.5). A new Wonder starts a new timer.
-- **Ties:** the first owner to reach `rounds_required` wins. Timers advance on their owner's turn, so two players cannot finish on the same turn.
+- **Ties:** if several Wonders pass the threshold on the same rollover, ranking falls back to score (REQUIREMENTS.md §13.6).
 
 ---
 
@@ -1633,7 +1688,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
     range_boost: 0,
     sight_boost: 0,
     terrain_id: 3,
-    buildings_allowed: "ALL",
+    buildings_allowed: "ALL",   // Farm, Mine, Castle, other
     special: ["PLAINS_CHARGE_BONUS"],
 )
 ```
@@ -1644,7 +1699,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
 // data/units/knights.ron
 (
     kind: KNIGHTS,
-    age: Castle,
+    ages: [Castle],
     speed: 10,
     attack_range: 1,
     attack_stat: 200,
@@ -1652,10 +1707,14 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
     cost_food: 190,
     cost_gold: 45,
     sight: 7,
-    is_horse: true,
+    unit_type: Cav,
     abilities: ["PLAINS_CHARGE"],
     promoted_unit: Some(CAVALIERS),
     category: Cavalry,
+    convert_rate: 0,
+    heal_amount: 0,
+    unconvertible: false,
+    locked: false,
     is_mercenary: false,
     is_hero: false,
     civ_exclusive: None,
@@ -1702,7 +1761,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
         effects: [HpDelta(amount: 5)],
         scope: AllFriendly,
     ),
-    (   // power 2: Blinding Faith
+    (   // power 2: Blinding Faith (no combat effect: negative DefPct is ignored)
         condition: HasVisibleEnemies,
         effects: [DefPct(pct: -25)],
         scope: VisibleEnemy,
@@ -1731,21 +1790,21 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
         (atk: 350, def: 500),
     ],
     cost_modifiers: [   // REQUIREMENTS.md §2.2
-        (target: Building(STABLE), food_delta:  -50, gold_delta:  -50),
+        // No STABLE entry: the original's Stable discount has no effect (REQUIREMENTS.md §2.2)
         (target: Building(CASTLE), food_delta: -100, gold_delta: -100),
         (target: Unit(KNIGHTS),    food_delta:  -10, gold_delta:  -10),
         (target: Unit(CAVALIERS),  food_delta:  -10, gold_delta:  -10),
         (target: Unit(PALADINS),   food_delta:  -10, gold_delta:  -10),
         (target: Unit(MONKS),      food_delta:  -10, gold_delta:  -10),
         (target: Unit(ELITE_MONKS),food_delta:  -10, gold_delta:  -10),
-        (target: Unit(CAMELS),        food_delta: 10, gold_delta: 10),
-        (target: Unit(HEAVY_CAMELS),  food_delta: 10, gold_delta: 10),
-        (target: Unit(HORSE_ARCHERS), food_delta: 10, gold_delta: 10),
-        (target: Unit(HEAVY_HORSE_ARCHERS), food_delta: 10, gold_delta: 10),
+        (target: Unit(CAMELS),        food_delta: 20, gold_delta: 20),
+        (target: Unit(HEAVY_CAMELS),  food_delta: 20, gold_delta: 20),
+        (target: Unit(HORSE_ARCHERS), food_delta: 20, gold_delta: 20),
+        (target: Unit(HEAVY_HORSE_ARCHERS), food_delta: 20, gold_delta: 20),
         (target: Unit(SCORPIONS),       food_delta: 20, gold_delta: 20),
         (target: Unit(HEAVY_SCORPIONS), food_delta: 20, gold_delta: 20),
     ],
-    resource_bonus: FarmIncomeFlat(amount: 55),
+    resource_bonus: FoodIncomePct(pct: 5),
 )
 ```
 

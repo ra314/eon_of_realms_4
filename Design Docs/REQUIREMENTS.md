@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.73 | **Status:** Draft
+**Version:** 0.74 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.5, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.6, `BACKGROUND.md`
 
 ---
 

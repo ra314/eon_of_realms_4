@@ -2,6 +2,8 @@
 
 All six CSVs are generated from ROM data by `findings/T0/gen/py/gen.py`. Run it from the repo root: `python3 -I findings/T0/gen/py/gen.py`. Helpers in the same folder: `tree.py` (property-tree parser and sdbm names), `reg.py` (unit registry), `strs.py` (string-bank decoder), `dumpf.py` (dump one data file), `lit.py` (decomp with literal-pool values substituted), `keyrefs.py` (find code that references a hash), `brute_sdbm.py`. `gen/allstrings.txt` is the decoded language-0 string bank (`id<TAB>text`). The previous session's `scratchpad/py/gen.py` was copied here and extended. Values are raw stored values. No external sources were used.
 
+**Location:** the six CSVs have since been moved to `Design Docs/` (`units.csv`, `heroes.csv`, `buildings.csv`, `terrain.csv`, `techs.csv`, `ages.csv`). `gen.py` still writes to `findings/T0` in the original workspace layout.
+
 ## Table status
 
 | table | state |

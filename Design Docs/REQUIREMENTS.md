@@ -117,7 +117,7 @@ Dark Age → Feudal Age → Castle Age → Imperial Age
 | Feudal   | 7                      | 1000 | 1000 |
 | Castle   | 11                     | 1500 | 1500 |
 
-Only techs whose `min_age` matches the player's **current age** count toward the threshold.
+Only techs whose `min_age` matches the player's **current age** count toward the threshold. Hidden civ techs (§2.2) never count. Source: `ages.csv`. Age advancement costs are never discounted (the Mongol research discount and Patron of the Arts apply to techs only).
 
 ### 3.3 Effects on Advance
 - New buildings, units, and techs become available.
@@ -149,29 +149,31 @@ All terrain is defined by data records. No terrain-specific logic is hardcoded.
 | `buildings_allowed` | flags  | Building categories permitted                  |
 | `specials`          | flags  | Special movement/combat rules                  |
 
-**Special flags:** `NAVAL_ONLY`, `SIEGE_BLOCKED`, `CAVALRY_BLOCKED`, `PLAINS_CHARGE_BONUS`, `DESERT_CHARGE_BONUS`, `WOODSMAN_BONUS`, `ROUGH` (SCOUT units pay at most 2 to enter).
+**Special flags:** `NAVAL_ONLY` (no land unit may enter), `IMPASSABLE` (no unit may enter), `SIEGE_BLOCKED`, `CAVALRY_BLOCKED` (CAV units only; horse archers are RGD and may enter), `PLAINS_CHARGE_BONUS`, `DESERT_CHARGE_BONUS`, `WOODSMAN_BONUS`, `ROUGH` (a SCOUT unit's move cost on this tile is 2, replacing the terrain's Speed).
 
 **Full terrain table:**
 
-| Type            | Speed | Sight | DEF% | Range | Sight+ | Special flags                         |
-|-----------------|-------|-------|------|-------|--------|---------------------------------------|
-| OCEAN           | 1     | 2     | 0    | 0     | 0      | NAVAL_ONLY                            |
-| RIVER           | 1     | 2     | 0    | 0     | 0      | NAVAL_ONLY                            |
-| ROAD            | 1     | 2     | 0    | 0     | 0      | —                                     |
-| PLAINS          | 2     | 2     | 0    | 0     | 0      | PLAINS_CHARGE_BONUS                   |
-| PLAINS_ROAD     | 1     | 2     | 0    | 0     | 0      | PLAINS_CHARGE_BONUS                   |
-| DESERT          | 2     | 2     | 0    | 0     | 0      | DESERT_CHARGE_BONUS                   |
-| DESERT_ROAD     | 1     | 2     | 0    | 0     | 0      | DESERT_CHARGE_BONUS                   |
-| DESERT_HILLS    | 3     | 2     | 20   | +1    | +2     | ROUGH                                 |
-| BRIDGE          | 2     | 2     | 40   | 0     | 0      | —                                     |
-| HILLS           | 3     | 2     | 20   | +1    | +2     | ROUGH                                 |
-| HILLS_ROAD      | 1     | 2     | 20   | +1    | +2     | —                                     |
-| FOREST          | 3     | 3     | 20   | −1    | 0      | WOODSMAN_BONUS, ROUGH                 |
-| FORD            | 3     | 2     | 20   | 0     | 0      | SIEGE_BLOCKED, ROUGH                  |
-| SWAMP           | 3     | 3     | 20   | −1    | 0      | SIEGE_BLOCKED, CAVALRY_BLOCKED, ROUGH |
-| MOUNTAIN        | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED, ROUGH                  |
-| DESERT_MOUNTAIN | 4     | 3     | 40   | +1    | +4     | SIEGE_BLOCKED, ROUGH                  |
-| MOUNTAIN_ROAD   | 1     | 3     | 40   | +1    | +4     | —                                     |
+| Type            | Speed | Sight | DEF% | Range | Sight+ | Buildings | Special flags                         |
+|-----------------|-------|-------|------|-------|--------|-----------|---------------------------------------|
+| PLAINS          | 2     | 2     | 0    | 0     | 0      | FMCO      | PLAINS_CHARGE_BONUS                   |
+| DESERT          | 2     | 2     | 0    | 0     | 0      | MCO       | DESERT_CHARGE_BONUS                   |
+| MOUNTAIN        | 4     | 3     | 40   | +1    | +4     | MC        | SIEGE_BLOCKED, ROUGH                  |
+| HILLS           | 3     | 2     | 20   | +1    | +2     | MCO       | ROUGH                                 |
+| FOREST          | 3     | 3     | 20   | −1    | 0      | CO        | WOODSMAN_BONUS, ROUGH                 |
+| SWAMP           | 3     | 3     | 20   | −1    | 0      | —         | SIEGE_BLOCKED, CAVALRY_BLOCKED, ROUGH |
+| OCEAN           | —     | 2     | −1   | −1    | 0      | —         | NAVAL_ONLY                            |
+| RIVER           | —     | 2     | 0    | 0     | 0      | —         | NAVAL_ONLY                            |
+| CHASM           | —     | 2     | 0    | 0     | 0      | —         | IMPASSABLE                            |
+| FORD            | 3     | 2     | 20   | 0     | 0      | —         | SIEGE_BLOCKED                         |
+| PLAINS_ROAD     | 1     | 2     | 0    | 0     | 0      | MCO       | PLAINS_CHARGE_BONUS                   |
+| DESERT_ROAD     | 1     | 2     | 0    | 0     | 0      | MCO       | DESERT_CHARGE_BONUS                   |
+| HILLS_ROAD      | 1     | 2     | 20   | +1    | +2     | MCO       | —                                     |
+| MOUNTAIN_ROAD   | 1     | 3     | 40   | +1    | +4     | MC        | —                                     |
+| BRIDGE          | 2     | 2     | 40   | 0     | 0      | —         | —                                     |
+| DESERT_HILLS    | 3     | 2     | 20   | +1    | +2     | MCO       | —                                     |
+| DESERT_MOUNTAIN | 4     | 3     | 40   | +1    | +4     | MC        | SIEGE_BLOCKED                         |
+
+Source: `terrain.csv`, in ROM id order. Speed — = no land unit may enter. Buildings lists the categories allowed on the tile: F Farm, M Mine, C Castle, O other buildings. Mills and Mines also need a wheat or gold resource tile (§5.4). OCEAN stores −1 for DEF% and Range; no land unit can stand there. A tile with a building costs 1 to enter (§5.4b), which also lets siege units enter SIEGE_BLOCKED tiles that hold a building.
 
 ### 4.3 Visibility
 - **Blackmap:** Never-seen tiles; terrain and units both hidden.
@@ -192,14 +194,14 @@ Goats (+100 Food) and Coin Piles (+100 Gold) trigger when a unit **stops** on th
 |---------------------|-------------------------------------------------------------------------------|
 | `kind`              | Canonical identifier (enum)                                                   |
 | `min_age`           | Earliest age available                                                        |
-| `is_town_building`  | Must be placed cardinally adjacent to a TC; transfers ownership on TC capture |
+| `is_town_building`  | Must be placed adjacent to an own completed TC (cardinally; Towers diagonally); captured with the TC (§5.6) |
 | `food_income`       | Base food/turn at full HP; scales with `current_hp / 100`                     |
 | `gold_income`       | Base gold/turn at full HP; scales with `current_hp / 100`                     |
 | `defense_boost`     | % DEF bonus for any unit occupying this tile                                  |
 | `defense_stat`      | Building's own base defense strength                                          |
 | `cost_food`         | Base food construction cost                                                   |
 | `cost_gold`         | Base gold construction cost                                                   |
-| `sight`             | Vision radius; all buildings currently 7                                      |
+| `sight`             | Vision radius (§5.2)                                                          |
 | `footprint`         | 1 = 1×1, 2 = 2×2 (Castle, Wonder)                                            |
 | `building_category` | For `buildings_allowed` terrain checks                                        |
 | `unit_roster`       | Units produced, keyed by the age they first become available                  |
@@ -208,24 +210,26 @@ Max HP is a global constant (100) shared by all units and buildings — not stor
 
 ### 5.2 Full Building List
 
-| Building       | Age      | Town? | Income (F/G) | DEF% | Defense | Cost (F/G)  | Key Functions                                          |
-|----------------|----------|-------|--------------|------|---------|-------------|--------------------------------------------------------|
-| TOWN_CENTER    | Dark     | No    | 25 / 25      | 20   | 500     | 600 / 400   | Age advance, research, trains Villagers, trading       |
-| BARRACKS       | Dark     | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | Trains infantry                                        |
-| STABLE         | Dark     | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | Trains cavalry                                         |
-| PORT           | Dark     | No    | 0 / 0        | 20   | 150     | 250 / 150   | Trains naval units; naval tech (Experimental, §17)     |
-| MILL           | Dark     | No    | 50 / 0       | 20   | 250     | 120 / 80    | Food income; enables Farms; placed on wheat            |
-| FARM           | Dark     | No    | 50 / 0       | 10   | 100     | 90 / 60     | Food income; must be adjacent to Mill                  |
-| MINE           | Dark     | No    | 0 / 150      | 20   | 300     | 360 / 240   | Gold income; placed on gold deposit                    |
-| TOWER          | Feudal   | No    | 0 / 0        | 40   | 300     | 225 / 150   | Defensive structure near towns                         |
-| ARCHERY_RANGE  | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | Trains ranged units                                    |
-| BLACKSMITH     | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | Unlocks ground unit research                           |
-| MARKET         | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | Resource trading; trains mercenaries                   |
-| CHURCH         | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | Trains Monks; relic income; hero respawn               |
-| SIEGE_WORKSHOP | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | Trains siege units                                     |
-| CASTLE         | Castle   | No    | 0 / 0        | 40   | 750     | 900 / 600   | Trains special + civ units; 2×2 footprint              |
-| UNIVERSITY     | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | Advanced upgrades; defensive and engineering research  |
-| WONDER         | Imperial | No    | 100 / 100    | 20   | 1500    | 3000 / 2000 | Victory condition building; 2×2 footprint              |
+| Building       | Age      | Town? | Income (F/G) | DEF% | Defense | Cost (F/G)  | Sight | Key Functions                                          |
+|----------------|----------|-------|--------------|------|---------|-------------|-------|--------------------------------------------------------|
+| TOWN_CENTER    | Dark     | No    | 25 / 25      | 20   | 500     | 600 / 400   | 7     | Age advance, research, trains Villagers, trading       |
+| BARRACKS       | Dark     | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Trains infantry                                        |
+| STABLE         | Dark     | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 7     | Trains cavalry                                         |
+| PORT           | Dark     | No    | 0 / 0        | 20   | 150     | 250 / 150   | —     | Trains naval units; naval tech (Experimental, §17)     |
+| MILL           | Dark     | No    | 50 / 0       | 20   | 250     | 120 / 80    | 5     | Food income; enables Farms; placed on wheat            |
+| FARM           | Dark     | No    | 50 / 0       | 10   | 100     | 90 / 60     | 3     | Food income; must be adjacent to Mill                  |
+| MINE           | Dark     | No    | 0 / 150      | 20   | 300     | 360 / 240   | 5     | Gold income; placed on gold deposit                    |
+| TOWER          | Feudal   | Yes*  | 0 / 0        | 40   | 300     | 225 / 150   | 7     | Defensive structure near towns                         |
+| ARCHERY_RANGE  | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Trains ranged units                                    |
+| BLACKSMITH     | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Unlocks ground unit research                           |
+| MARKET         | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Resource trading; trains mercenaries                   |
+| CHURCH         | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | 5     | Trains Monks; relic income; hero respawn               |
+| SIEGE_WORKSHOP | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | 5     | Trains siege units                                     |
+| CASTLE         | Castle   | No    | 0 / 0        | 40   | 750     | 900 / 600   | 7     | Trains special + civ units; 2×2 footprint              |
+| UNIVERSITY     | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | 5     | Advanced upgrades; defensive and engineering research  |
+| WONDER         | Imperial | No    | 100 / 100    | 20   | 1500    | 3000 / 2000 | 5     | Victory condition building; 2×2 footprint              |
+
+Source: `buildings.csv`. \* Towers are town buildings placed diagonally to a TC (§5.5); all other town buildings are placed orthogonally.
 
 ### 5.2a Per-Building Unit Roster
 Units newly available at each age; remain available in all subsequent ages.
@@ -416,12 +420,14 @@ Computed per resource; integer division floors.
 | Category | Melee / Ranged  | Notes                                      |
 |----------|-----------------|--------------------------------------------|
 | Infantry | Melee (range 1) | Standard                                   |
-| Cavalry  | Melee (range 1) | Higher move; `is_horse = true` for some    |
-| Ranged   | Ranged (≥ 2)    | Standard                                   |
-| Siege    | Varies          | Blocked by Ford, Swamp, Mountain           |
+| Cavalry  | Melee (range 1) | Higher move; blocked by Swamp              |
+| Ranged   | Ranged (≥ 2)    | Standard; includes horse archers           |
+| Siege    | Varies          | Blocked by Ford, Swamp, Mountain, Desert Mountain |
 | Naval    | Varies          | Ocean/River tiles only (Experimental, §17) |
-| Villager | Melee vs bldgs  | BUILD and REPAIR capable                   |
-| Monk     | None (melee)    | HEAL, CONVERT, RELIC_CAPTURE               |
+| Villager | Melee vs bldgs  | BUILD and REPAIR capable; INF for combat   |
+| Monk     | None (melee)    | HEAL, CONVERT, RELIC_CAPTURE; INF for combat |
+
+The combat category (`unit_type`, §7.3) of every unit is the Type column of §7.5.
 
 ### 7.2 Special Unit Classifications
 
@@ -437,15 +443,15 @@ Viking Berserkers / Elite, Chinese Chu Ko Nu / Elite, Persian War Elephants / El
 | Field           | Notes                                                                                     |
 |-----------------|-------------------------------------------------------------------------------------------|
 | `name`          | Canonical identifier (enum)                                                               |
-| `age`           | Age the unit first becomes available (§5.2a, §5.3); used by age-scoped techs and promotion |
+| `age`           | Ages in which the unit is available (§5.2a, §5.3); used by promotion (§3.3)               |
 | `speed`         | Base move points/turn                                                                     |
 | `attack_range`  | Tiles (1 = melee). Fixed base range; never derived at runtime                             |
 | `attack_stat`   | Base ATK (0 for heroes — age-dependent; see §8.2)                                         |
 | `defense_stat`  | Base DEF (0 for heroes — age-dependent; see §8.2)                                         |
-| `cost_food`     | Base food training cost (heroes: always 750)                                              |
-| `cost_gold`     | Base gold training cost (heroes: always 750)                                              |
+| `cost_food`     | Base food training cost (heroes: per age, §8.2)                                           |
+| `cost_gold`     | Base gold training cost (heroes: per age, §8.2)                                           |
 | `sight`         | Vision radius. Default 7; Scout Cavalry 10. Naval units: see §17.2                       |
-| `is_horse`      | True for horse cavalry (relevant to SCARES_HORSES)                                        |
+| `unit_type`     | Combat category for §9.5: INF, RGD, CAV or SIEGE (Villagers and Monks are INF)            |
 | `abilities`     | Set of Ability flags                                                                      |
 | `promoted_unit` | Unit kind this becomes on age advance (optional)                                          |
 | `category`      | Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk                                   |
@@ -490,67 +496,74 @@ Max HP is a global constant (100) — not stored per unit.
 
 ### 7.5 Unit Data Table
 
-| Unit                        | Speed | Range | ATK | DEF | Sight | Cost (F/G) | is_horse | Abilities                                         | Promotes To                 |
-|-----------------------------|-------|-------|-----|-----|-------|------------|----------|---------------------------------------------------|-----------------------------|
-| JOAN_OF_ARC                 | 7     | 1     | —   | —   | 7     | 750/750    | No       | HERO_POWERS                                       | —                           |
-| MINAMOTO_YOSHITSUNE         | 7     | 1     | —   | —   | 7     | 750/750    | No       | HERO_POWERS, ANTI_CAVALRY                         | —                           |
-| GENGHIS_KHAN                | 10    | 2     | —   | —   | 7     | 750/750    | No       | HERO_POWERS, FIRST_STRIKE                         | —                           |
-| SALADIN                     | 10    | 1     | —   | —   | 7     | 750/750    | No       | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES         | —                           |
-| RICHARD_THE_LIONHEART       | 10    | 1     | —   | —   | 7     | 750/750    | Yes      | HERO_POWERS, PLAINS_CHARGE                        | —                           |
-| VILLAGER                    | 7     | 1     | 50  | 50  | 7     | 100/100    | No       | BUILD                                             | —                           |
-| MILITIA                     | 7     | 1     | 100 | 100 | 7     | 75/25      | No       | —                                                 | MEN_AT_ARMS                 |
-| SCOUT_CAVALRY               | 12    | 1     | 100 | 100 | 10    | 120/30     | Yes      | SCOUT                                             | —                           |
-| ARCHERS                     | 7     | 3     | 150 | 100 | 7     | 105/45     | No       | —                                                 | ELITE_ARCHERS               |
-| SKIRMISHERS                 | 7     | 2     | 110 | 110 | 7     | 95/40      | No       | SKIRMISH                                          | ELITE_SKIRMISHERS           |
-| LIGHT_CAVALRY               | 10    | 1     | 150 | 150 | 7     | 140/35     | Yes      | PLAINS_CHARGE                                     | KNIGHTS                     |
-| MEN_AT_ARMS                 | 7     | 1     | 150 | 150 | 7     | 95/30      | No       | —                                                 | LONGSWORDSMEN               |
-| SPEARMEN                    | 7     | 1     | 100 | 150 | 7     | 115/40     | No       | ANTI_CAVALRY                                      | PIKEMEN                     |
-| CROSSBOWMEN                 | 7     | 3     | 200 | 175 | 7     | 125/50     | No       | NO_MOVE_AND_ATTACK                                | ARBALESTERS                 |
-| ELITE_SKIRMISHERS           | 7     | 2     | 150 | 150 | 7     | 125/50     | No       | SKIRMISH                                          | EXPERT_SKIRMISHERS          |
-| HORSE_ARCHERS               | 10    | 2     | 150 | 150 | 7     | 135/60     | No       | —                                                 | HEAVY_HORSE_ARCHERS         |
-| LONGSWORDSMEN               | 7     | 1     | 200 | 200 | 7     | 130/45     | No       | —                                                 | DOUBLE_HANDED_SWORDSMEN     |
-| PIKEMEN                     | 7     | 1     | 150 | 200 | 7     | 160/55     | No       | ANTI_CAVALRY                                      | ELITE_PIKEMEN               |
-| KNIGHTS                     | 10    | 1     | 200 | 200 | 7     | 190/45     | Yes      | PLAINS_CHARGE                                     | CAVALIERS                   |
-| CAMELS                      | 10    | 1     | 200 | 200 | 7     | 210/60     | No       | DESERT_CHARGE, SCARES_HORSES                      | HEAVY_CAMELS                |
-| SCORPIONS                   | 7     | 3     | 350 | 250 | 7     | 65/190     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                           |
-| BATTERING_RAMS              | 7     | 1     | 400 | 325 | 7     | 50/155     | No       | NO_COUNTERATTACK, BUILDINGS_ONLY                  | —                           |
-| ONAGERS                     | 7     | 3     | 275 | 275 | 7     | 60/180     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                           |
-| MONKS                       | 9     | 1     | 50  | 150 | 7     | 50/155     | No       | CONVERT, HEAL, RELIC_CAPTURE                      | ELITE_MONKS                 |
-| VIKING_BERSERKERS           | 7     | 1     | 200 | 200 | 7     | 170/105    | No       | FRENZY                                            | ELITE_VIKING_BERSERKERS     |
-| CHINESE_CHU_KO_NU           | 7     | 3     | 150 | 150 | 7     | 125/105    | No       | RAPID_FIRE, NO_MOVE_AND_ATTACK                    | ELITE_CHINESE_CHU_KO_NU     |
-| TURKISH_JANISSARIES         | 7     | 3     | 250 | 175 | 7     | 145/110    | No       | NO_MOVE_AND_ATTACK                                | ELITE_TURKISH_JANISSARIES   |
-| PERSIAN_WAR_ELEPHANTS       | 7     | 1     | 200 | 250 | 7     | 210/105    | No       | CAUSES_FEAR                                       | ELITE_PERSIAN_WAR_ELEPHANTS |
-| CELTIC_WOAD_RAIDERS         | 7     | 1     | 200 | 200 | 7     | 200/115    | No       | CAUSES_FEAR                                       | ELITE_CELTIC_WOAD_RAIDERS   |
-| KNIGHTS_TEMPLAR             | 10    | 1     | 200 | 200 | 7     | 215/105    | Yes      | ZEAL, PLAINS_CHARGE                               | ELITE_KNIGHTS_TEMPLAR       |
-| SAMURAI                     | 9     | 1     | 250 | 250 | 7     | 215/70     | No       | SEASONED_VETERAN                                  | ELITE_SAMURAI               |
-| THROWING_AXEMEN             | 7     | 1     | 225 | 250 | 7     | 210/70     | No       | SKIRMISH, WOODSMAN                                | ELITE_THROWING_AXEMEN       |
-| LONGBOWMEN                  | 7     | 3     | 225 | 150 | 7     | 185/80     | No       | VOLLEY                                            | ELITE_LONGBOWMEN            |
-| MANGUDAI                    | 10    | 2     | 150 | 150 | 7     | 190/80     | No       | FIRST_STRIKE                                      | ELITE_MANGUDAI              |
-| MAMELUKES                   | 10    | 1     | 250 | 200 | 7     | 225/55     | No       | DESERT_CHARGE, SCARES_HORSES                      | ELITE_MAMELUKES             |
-| DOUBLE_HANDED_SWORDSMEN     | 7     | 1     | 250 | 250 | 7     | 190/65     | No       | —                                                 | —                           |
-| ELITE_PIKEMEN               | 7     | 1     | 200 | 250 | 7     | 215/60     | No       | ANTI_CAVALRY                                      | —                           |
-| CHAMPIONS                   | 7     | 1     | 300 | 300 | 7     | 250/85     | No       | —                                                 | —                           |
-| ELITE_ARCHERS               | 7     | 3     | 200 | 200 | 7     | 190/75     | No       | —                                                 | —                           |
-| ARBALESTERS                 | 7     | 3     | 250 | 225 | 7     | 180/75     | No       | NO_MOVE_AND_ATTACK                                | —                           |
-| EXPERT_SKIRMISHERS          | 7     | 2     | 190 | 190 | 7     | 145/55     | No       | SKIRMISH                                          | —                           |
-| HEAVY_HORSE_ARCHERS         | 10    | 2     | 200 | 200 | 7     | 165/60     | No       | —                                                 | —                           |
-| HAND_CANNONEERS             | 7     | 3     | 300 | 225 | 7     | 190/75     | No       | NO_MOVE_AND_ATTACK                                | —                           |
-| CAVALIERS                   | 10    | 1     | 250 | 250 | 7     | 260/65     | Yes      | PLAINS_CHARGE                                     | —                           |
-| HEAVY_CAMELS                | 10    | 1     | 250 | 250 | 7     | 260/55     | No       | DESERT_CHARGE, SCARES_HORSES                      | —                           |
-| PALADINS                    | 10    | 1     | 300 | 300 | 7     | 330/80     | Yes      | PLAINS_CHARGE                                     | —                           |
-| BOMBARD_CANNONS             | 7     | 3     | 325 | 325 | 7     | 105/270    | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK              | —                           |
-| HEAVY_SCORPIONS             | 7     | 3     | 400 | 300 | 7     | 80/250     | No       | NO_MOVE_AND_ATTACK, NO_COUNTERATTACK, UNITS_ONLY  | —                           |
-| SIEGE_RAMS                  | 7     | 1     | 500 | 375 | 7     | 70/230     | No       | NO_COUNTERATTACK, BUILDINGS_ONLY                  | —                           |
-| TREBUCHET                   | 7     | 3     | 375 | 350 | 7     | 75/255     | No       | MIN_RANGE_2, NO_MOVE_AND_ATTACK, NO_COUNTERATTACK | —                           |
-| ELITE_MONKS                 | 9     | 1     | 50  | 200 | 7     | 60/205     | No       | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE   | —                           |
-| ELITE_VIKING_BERSERKERS     | 7     | 1     | 250 | 250 | 7     | 220/90     | No       | FRENZY                                            | —                           |
-| ELITE_CHINESE_CHU_KO_NU     | 7     | 3     | 200 | 200 | 7     | 165/85     | No       | RAPID_FIRE, NO_MOVE_AND_ATTACK                    | —                           |
-| ELITE_TURKISH_JANISSARIES   | 7     | 3     | 300 | 225 | 7     | 190/100    | No       | NO_MOVE_AND_ATTACK                                | —                           |
-| ELITE_PERSIAN_WAR_ELEPHANTS | 7     | 1     | 250 | 300 | 7     | 275/85     | No       | CAUSES_FEAR                                       | —                           |
-| ELITE_CELTIC_WOAD_RAIDERS   | 7     | 1     | 250 | 250 | 7     | 260/100    | No       | CAUSES_FEAR                                       | —                           |
-| ELITE_KNIGHTS_TEMPLAR       | 10    | 1     | 250 | 250 | 7     | 285/85     | Yes      | ZEAL, PLAINS_CHARGE                               | —                           |
+| Unit                        | Speed | Range | ATK | DEF | Sight | Cost (F/G) | Type  | Abilities                                         | Promotes To                 |
+|-----------------------------|-------|-------|-----|-----|-------|------------|-------|---------------------------------------------------|-----------------------------|
+| JOAN_OF_ARC                 | 7     | 1     | —   | —   | 7     | §8.2       | INF   | HERO_POWERS                                       | —                           |
+| MINAMOTO_YOSHITSUNE         | 7     | 1     | —   | —   | 7     | §8.2       | INF   | HERO_POWERS, ANTI_CAVALRY                         | —                           |
+| GENGHIS_KHAN                | 10    | 2     | —   | —   | 7     | §8.2       | RGD   | HERO_POWERS, FIRST_STRIKE                         | —                           |
+| SALADIN                     | 10    | 1     | —   | —   | 7     | §8.2       | CAV   | HERO_POWERS, DESERT_CHARGE, SCARES_HORSES         | —                           |
+| RICHARD_THE_LIONHEART       | 10    | 1     | —   | —   | 7     | §8.2       | CAV   | HERO_POWERS, PLAINS_CHARGE                        | —                           |
+| VILLAGER                    | 7     | 1     | 50  | 50  | 7     | 100/100    | INF   | BUILD                                             | —                           |
+| MILITIA                     | 7     | 1     | 100 | 100 | 7     | 75/25      | INF   | —                                                 | MEN_AT_ARMS                 |
+| SCOUT_CAVALRY               | 12    | 1     | 100 | 100 | 10    | 120/30     | CAV   | SCOUT                                             | —                           |
+| ARCHERS                     | 7     | 3     | 150 | 100 | 7     | 105/45     | RGD   | —                                                 | ELITE_ARCHERS               |
+| SKIRMISHERS                 | 7     | 2     | 110 | 110 | 7     | 95/40      | RGD   | SKIRMISH                                          | ELITE_SKIRMISHERS           |
+| LIGHT_CAVALRY               | 10    | 1     | 150 | 150 | 7     | 140/35     | CAV   | PLAINS_CHARGE                                     | KNIGHTS                     |
+| MEN_AT_ARMS                 | 7     | 1     | 150 | 150 | 7     | 95/30      | INF   | —                                                 | LONGSWORDSMEN               |
+| SPEARMEN                    | 7     | 1     | 100 | 150 | 7     | 115/40     | INF   | ANTI_CAVALRY                                      | PIKEMEN                     |
+| CROSSBOWMEN                 | 7     | 3     | 200 | 175 | 7     | 125/50     | RGD   | NO_MOVE_AND_ATTACK                                | ARBALESTERS                 |
+| ELITE_SKIRMISHERS           | 7     | 2     | 150 | 150 | 7     | 125/50     | RGD   | SKIRMISH                                          | EXPERT_SKIRMISHERS          |
+| HORSE_ARCHERS               | 10    | 2     | 150 | 150 | 7     | 125/50     | RGD   | —                                                 | HEAVY_HORSE_ARCHERS         |
+| LONGSWORDSMEN               | 7     | 1     | 200 | 200 | 7     | 130/45     | INF   | —                                                 | DOUBLE_HANDED_SWORDSMEN     |
+| PIKEMEN                     | 7     | 1     | 150 | 200 | 7     | 160/55     | INF   | ANTI_CAVALRY                                      | ELITE_PIKEMEN               |
+| KNIGHTS                     | 10    | 1     | 200 | 200 | 7     | 190/45     | CAV   | PLAINS_CHARGE                                     | CAVALIERS                   |
+| CAMELS                      | 10    | 1     | 200 | 200 | 7     | 200/50     | CAV   | DESERT_CHARGE, SCARES_HORSES                      | HEAVY_CAMELS                |
+| SCORPIONS                   | 7     | 3     | 350 | 250 | 7     | 65/190     | SIEGE | NO_COUNTERATTACK, NO_MOVE_AND_ATTACK, UNITS_ONLY  | —                           |
+| BATTERING_RAMS              | 7     | 1     | 400 | 325 | 7     | 50/155     | SIEGE | BUILDINGS_ONLY, NO_COUNTERATTACK                  | —                           |
+| ONAGERS                     | 7     | 3     | 275 | 275 | 7     | 60/180     | SIEGE | NO_COUNTERATTACK, NO_MOVE_AND_ATTACK              | —                           |
+| MONKS                       | 9     | 1     | 50  | 150 | 7     | 50/155     | INF   | CONVERT, HEAL, RELIC_CAPTURE                      | ELITE_MONKS                 |
+| VIKING_BERSERKERS           | 7     | 1     | 200 | 200 | 7     | 170/55     | INF   | FRENZY                                            | ELITE_VIKING_BERSERKERS     |
+| CHINESE_CHU_KO_NU           | 7     | 3     | 150 | 150 | 7     | 125/55     | RGD   | NO_MOVE_AND_ATTACK, RAPID_FIRE                    | ELITE_CHINESE_CHU_KO_NU     |
+| TURKISH_JANISSARIES         | 7     | 3     | 250 | 175 | 7     | 145/60     | RGD   | NO_MOVE_AND_ATTACK                                | ELITE_TURKISH_JANISSARIES   |
+| PERSIAN_WAR_ELEPHANTS       | 7     | 1     | 200 | 250 | 7     | 210/55     | CAV   | CAUSES_FEAR                                       | ELITE_PERSIAN_WAR_ELEPHANTS |
+| CELTIC_WOAD_RAIDERS         | 9     | 1     | 200 | 200 | 7     | 200/65     | INF   | CAUSES_FEAR                                       | ELITE_CELTIC_WOAD_RAIDERS   |
+| KNIGHTS_TEMPLAR             | 10    | 1     | 200 | 200 | 7     | 215/55     | CAV   | PLAINS_CHARGE, ZEAL                               | ELITE_KNIGHTS_TEMPLAR       |
+| SAMURAI                     | 9     | 1     | 250 | 250 | 7     | 215/70     | INF   | SEASONED_VETERAN                                  | ELITE_SAMURAI               |
+| THROWING_AXEMEN             | 7     | 1     | 225 | 250 | 7     | 210/70     | INF   | SKIRMISH, WOODSMAN                                | ELITE_THROWING_AXEMEN       |
+| LONGBOWMEN                  | 7     | 3     | 225 | 150 | 7     | 185/80     | RGD   | VOLLEY                                            | ELITE_LONGBOWMEN            |
+| MANGUDAI                    | 10    | 2     | 150 | 150 | 7     | 190/80     | RGD   | FIRST_STRIKE                                      | ELITE_MANGUDAI              |
+| MAMELUKES                   | 10    | 1     | 250 | 200 | 7     | 225/55     | CAV   | DESERT_CHARGE, SCARES_HORSES                      | ELITE_MAMELUKES             |
+| DOUBLE_HANDED_SWORDSMEN     | 7     | 1     | 250 | 250 | 7     | 190/65     | INF   | —                                                 | —                           |
+| ELITE_PIKEMEN               | 7     | 1     | 200 | 250 | 7     | 230/75     | INF   | ANTI_CAVALRY                                      | —                           |
+| CHAMPIONS                   | 7     | 1     | 300 | 300 | 7     | 250/85     | INF   | —                                                 | —                           |
+| ELITE_ARCHERS               | 7     | 3     | 200 | 200 | 7     | 205/90     | RGD   | —                                                 | —                           |
+| ARBALESTERS                 | 7     | 3     | 250 | 225 | 7     | 180/75     | RGD   | NO_MOVE_AND_ATTACK                                | —                           |
+| EXPERT_SKIRMISHERS          | 7     | 2     | 190 | 190 | 7     | 160/70     | RGD   | SKIRMISH                                          | —                           |
+| HEAVY_HORSE_ARCHERS         | 10    | 2     | 200 | 200 | 7     | 180/75     | RGD   | —                                                 | —                           |
+| HAND_CANNONEERS             | 7     | 3     | 300 | 225 | 7     | 205/90     | RGD   | NO_MOVE_AND_ATTACK                                | —                           |
+| CAVALIERS                   | 10    | 1     | 250 | 250 | 7     | 260/65     | CAV   | PLAINS_CHARGE                                     | —                           |
+| HEAVY_CAMELS                | 10    | 1     | 250 | 250 | 7     | 275/70     | CAV   | DESERT_CHARGE, SCARES_HORSES                      | —                           |
+| PALADINS                    | 10    | 1     | 300 | 300 | 7     | 330/80     | CAV   | PLAINS_CHARGE                                     | —                           |
+| BOMBARD_CANNONS             | 7     | 3     | 325 | 325 | 7     | 85/250     | SIEGE | NO_COUNTERATTACK, NO_MOVE_AND_ATTACK              | —                           |
+| HEAVY_SCORPIONS             | 7     | 3     | 400 | 300 | 7     | 95/265     | SIEGE | NO_COUNTERATTACK, NO_MOVE_AND_ATTACK, UNITS_ONLY  | —                           |
+| SIEGE_RAMS                  | 7     | 1     | 500 | 375 | 7     | 85/245     | SIEGE | BUILDINGS_ONLY, NO_COUNTERATTACK                  | —                           |
+| TREBUCHET                   | 7     | 3     | 375 | 350 | 7     | 90/270     | SIEGE | MIN_RANGE_2, NO_COUNTERATTACK, NO_MOVE_AND_ATTACK | —                           |
+| ELITE_MONKS                 | 9     | 1     | 50  | 200 | 7     | 75/220     | INF   | IMPROVED_CONVERT, IMPROVED_HEAL, RELIC_CAPTURE    | —                           |
+| ELITE_VIKING_BERSERKERS     | 7     | 1     | 250 | 250 | 7     | 235/80     | INF   | FRENZY                                            | —                           |
+| ELITE_CHINESE_CHU_KO_NU     | 7     | 3     | 200 | 200 | 7     | 180/75     | RGD   | NO_MOVE_AND_ATTACK, RAPID_FIRE                    | —                           |
+| ELITE_TURKISH_JANISSARIES   | 7     | 3     | 300 | 225 | 7     | 205/90     | RGD   | NO_MOVE_AND_ATTACK                                | —                           |
+| ELITE_PERSIAN_WAR_ELEPHANTS | 7     | 1     | 250 | 300 | 7     | 290/75     | CAV   | CAUSES_FEAR                                       | —                           |
+| ELITE_CELTIC_WOAD_RAIDERS   | 9     | 1     | 250 | 250 | 7     | 275/90     | INF   | CAUSES_FEAR                                       | —                           |
+| ELITE_KNIGHTS_TEMPLAR       | 10    | 1     | 250 | 250 | 7     | 300/75     | CAV   | PLAINS_CHARGE, ZEAL                               | —                           |
+| ELITE_SAMURAI               | 9     | 1     | 300 | 300 | 7     | 295/100    | INF   | SEASONED_VETERAN                                  | —                           |
+| ELITE_THROWING_AXEMEN       | 7     | 1     | 275 | 300 | 7     | 295/95     | INF   | SKIRMISH, WOODSMAN                                | —                           |
+| ELITE_LONGBOWMEN            | 7     | 3     | 275 | 200 | 7     | 260/110    | RGD   | VOLLEY                                            | —                           |
+| ELITE_MANGUDAI              | 10    | 2     | 200 | 200 | 7     | 265/110    | RGD   | FIRST_STRIKE                                      | —                           |
+| ELITE_MAMELUKES             | 10    | 1     | 300 | 250 | 7     | 310/75     | CAV   | DESERT_CHARGE, SCARES_HORSES                      | —                           |
 
-Hero ATK/DEF: §8.2. Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers, Bombard Cannons; SIEGE_ENG → Siege Rams, Heavy Scorpions.
+Source: `units.csv` (ROM unit registry and per-unit data files). Costs are base costs, before civ deltas and techs (§6.4). Type is the combat category used by §9.5: INF, RGD (ranged), CAV or SIEGE. Hero ATK/DEF and costs: §8.2.
+
+Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit. A gated unit needs 2 unlock points; a full unlock gives 2, a half unlock 1: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers (full), Bombard Cannons (half); SIEGE_ENG → Siege Rams, Heavy Scorpions, Trebuchet (full), Bombard Cannons (half). Bombard Cannons therefore need both CHEMISTRY and SIEGE_ENG.
 
 ### 7.6 Newly Trained Unit Status
 All units, including heroes retrained at a Church, enter the map at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this.
@@ -593,17 +606,19 @@ Each hero power is a data record with:
 **Activation:** A hero may activate one power per turn. Activation uses the hero's action: the hero may move first, but cannot attack or use another ability that turn. Every power is activated, including those with condition None. The affected units are fixed at activation.
 
 ### 8.2 Hero Combat Stats & Growth
-Stats update automatically on age advance:
+Each hero has four per-age forms with stored stats (`heroes.csv`). A hero changes form on age advance by the promotion rule of §3.3.
 
 | Hero                  | Dark ATK/DEF | Feudal ATK/DEF | Castle ATK/DEF | Imperial ATK/DEF |
 |-----------------------|--------------|----------------|----------------|------------------|
-| Joan of Arc           | 200 / 350    | 250 / 400      | 300 / 450      | 350 / 500        |
+| Joan of Arc           | 200 / 350    | 250 / 400      | 250 / 400 *    | 250 / 400 *      |
 | Minamoto Yoshitsune   | 160 / 315    | 200 / 360      | 240 / 405      | 280 / 450        |
-| Genghis Khan          | 140 / 245    | 175 / 280      | 245 / 350      | 245 / 350        |
+| Genghis Khan          | 140 / 245    | 175 / 280      | 210 / 315      | 245 / 350        |
 | Saladin               | 180 / 280    | 225 / 320      | 270 / 360      | 315 / 400        |
 | Richard the Lionheart | 200 / 280    | 250 / 320      | 300 / 360      | 350 / 400        |
 
-*Genghis Khan's stats do not increase between Castle and Imperial Age.*
+\* Joan's Feudal form is flagged as available only in the Imperial Age, so the promotion rule (§3.3) turns her Dark form into it at Feudal and she never promotes again. Her stored Castle (300 / 450) and Imperial (350 / 500) forms are unreachable by promotion.
+
+Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; how these costs are used is open (§19).
 
 ### 8.3 Hero Power Reference
 
@@ -773,6 +788,10 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 
 **Timing:** Cost paid when research begins; effects become active at the start of the **following turn**.
 
+**Age-scoped effects:** an effect written "Age N" applies only while the researching player is in Age N. It stops applying when the player advances (e.g. SCALE_MAIL helps Infantry only during the Feudal Age; CHAIN_MAIL takes over in the Castle Age).
+
+Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and Patron of the Arts and clamped at 0 (§6.4).
+
 ### 11.2 Technology Catalogue
 
 #### Dark Age
@@ -782,14 +801,14 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | LOOM          | Town Center | 50 / 150   | All Villagers +50% DEF |
 | TOWN_SCOUTS   | Town Center | 50 / 150   | Town Centers +4 sight  |
 | LEATHER_SOLES | Town Center | 50 / 150   | All Villagers +1 move  |
-| WEAPONSMITHS  | Barracks    | 50 / 150   | Militia +25% ATK       |
+| WEAPONSMITHS  | Barracks    | 50 / 150   | Age 1 Infantry +25% ATK |
 
 #### Feudal Age
 
 | Technology    | Building     | Cost (F/G) | Effect                              |
 |---------------|--------------|------------|-------------------------------------|
 | TOWN_WATCH    | Town Center  | 95 / 280   | TC +20% DEF, +2 sight               |
-| WHEELBARROW   | Town Center  | 125 / 375  | Building cost −10%                  |
+| WHEELBARROW   | Town Center  | 125 / 375  | Building cost reduced (flat, §6.4) |
 | HORSE_COLLAR  | Mill         | 95 / 280   | Food income +10%                    |
 | ADV_MINING    | Mine         | 95 / 280   | Mine income +15%                    |
 | SCALE_MAIL    | Blacksmith   | 95 / 280   | Age 2 Infantry +25% DEF             |
@@ -798,7 +817,7 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | PADDED_ARMOR  | Blacksmith   | 95 / 280   | Age 2 Ranged +25% DEF               |
 | FORGING       | Blacksmith   | 155 / 470  | Age 2 Infantry and Cavalry +25% ATK |
 | TRACKING      | Barracks     | 95 / 280   | All Infantry +2 sight               |
-| CARTOGRAPHY   | Market       | 95 / 280   | All units +2 sight                  |
+| CARTOGRAPHY   | Market       | 95 / 280   | INF, RGD, CAV, SIEGE units +1 sight |
 | TRADING       | Market       | 95 / 280   | Improves trade rate                 |
 | COINAGE       | Market       | 125 / 375  | Gold income +10%                    |
 
@@ -807,7 +826,7 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | Technology    | Building       | Cost (F/G) | Effect                               |
 |---------------|----------------|------------|--------------------------------------|
 | TOWN_PATROL   | Town Center    | 150 / 450  | TC +20% DEF, +2 sight                |
-| HAND_CART     | Town Center    | 150 / 450  | Building cost −10%                   |
+| HAND_CART     | Town Center    | 150 / 450  | Building cost reduced (flat, §6.4) |
 | HEAVY_PLOW    | Mill           | 150 / 450  | Food income +10%                     |
 | SHAFT_MINING  | Mine           | 150 / 450  | Mine income +15%                     |
 | CHAIN_MAIL    | Blacksmith     | 150 / 450  | Age 3 Infantry +25% DEF              |
@@ -820,9 +839,9 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | TOURNAMENTS   | Archery Range  | 150 / 450  | Ranged cost −15 food / −15 gold      |
 | MECH_GUILD    | Siege Workshop | 150 / 450  | Siege cost −15 food / −15 gold       |
 | BANKING       | Market         | 200 / 600  | Gold income +5%; improves trade rate |
-| MERCHANTS     | Market         | 150 / 450  | All mercenaries −25 gold             |
-| REDEMPTION    | Church         | 150 / 450  | Monks/Elite Monks +5% heal amount    |
-| FERVOR        | Church         | 150 / 450  | Monks/Elite Monks +5% conversion     |
+| MERCHANTS     | Market         | 150 / 450  | Market hire surcharge −25 gold (§5.9) |
+| REDEMPTION    | Church         | 150 / 450  | Monks/Elite Monks heal +15% of base (§10.1) |
+| FERVOR        | Church         | 150 / 450  | Monks/Elite Monks conversion +10% of base (§10.3) |
 | SANCTITY      | Church         | 150 / 450  | Monks/Elite Monks +25% DEF           |
 | MURDER_HOLES  | University     | 95 / 280   | Tower +25% DEF                       |
 | MASONRY       | University     | 150 / 450  | All buildings +5% DEF                |
@@ -839,20 +858,20 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 | BLAST_FURNACE  | Blacksmith     | 625 / 975  | Age 4 Infantry and Cavalry +25% ATK                                                                 |
 | ARENA          | Barracks       | 250 / 750  | Unlocks Champions                                                                                   |
 | SQUIRES        | Stable         | 250 / 750  | Unlocks Paladins                                                                                    |
-| FLAMING_ARROWS | Archery Range  | 300 / 900  | Ranged vs BUILDING modifier removed (see §9.5)                                                      |
-| SAPPERS        | Castle         | 300 / 900  | Infantry vs BUILDING modifier becomes +0.50 (see §9.5)                                              |
+| FLAMING_ARROWS | Archery Range  | 300 / 900  | Ranged +50% ATK vs buildings, cancelling the RANGED vs BUILDING −0.50 (see §9.5) |
+| SAPPERS        | Castle         | 300 / 900  | Infantry +17% ATK vs buildings, so INFANTRY vs BUILDING totals +0.50 (see §9.5) |
 | HOARDINGS      | Castle         | 250 / 750  | Castle +35% DEF                                                                                     |
-| SPIES          | Castle         | 300 / 900  | All enemy TC complexes and Towers permanently sighted (§15.2)                                       |
+| SPIES          | Castle         | 300 / 900  | Enemy Town Centers permanently sighted (§15.2)                |
 | GUILDS         | Market         | 300 / 900  | Gold income +5%; improves trade rate                                                                |
-| ATONEMENT      | Church         | 250 / 750  | Monks/Elite Monks +5% heal amount                                                                   |
-| PRINTING       | Church         | 250 / 750  | Monks/Elite Monks +5% conversion                                                                    |
+| ATONEMENT      | Church         | 250 / 750  | Monks/Elite Monks heal +15% of base (§10.1) |
+| PRINTING       | Church         | 250 / 750  | Monks/Elite Monks conversion +10% of base (§10.3) |
 | ILLUMINATION   | Church         | 250 / 750  | Relic gold income +50%                                                                              |
 | FAITH          | Church         | 250 / 750  | Monks/Elite Monks +25% DEF                                                                          |
-| TREAD_CRANE    | University     | 250 / 750  | Building cost −10%                                                                                  |
-| SIEGE_ENG      | University     | 250 / 750  | Unlocks Imperial Age siege units                                                                    |
+| TREAD_CRANE    | University     | 250 / 750  | Building cost reduced (flat, §6.4) |
+| SIEGE_ENG      | University     | 250 / 750  | Unlocks Heavy Scorpions, Siege Rams, Trebuchets; half-unlocks Bombard Cannons (§7.5) |
 | ARCHITECTURE   | University     | 250 / 750  | All buildings +5% DEF                                                                               |
-| CHEMISTRY      | University     | 250 / 750  | Unlocks Hand Cannoneers and Bombard Cannons                                                         |
-| BALLISTICS     | University     | 300 / 900  | Ranged siege +25% ATK (see §9.5)                                                                    |
+| CHEMISTRY      | University     | 250 / 750  | Unlocks Hand Cannoneers; half-unlocks Bombard Cannons (§7.5) |
+| BALLISTICS     | University     | 300 / 900  | Onagers, Scorpions, Heavy Scorpions, Bombard Cannons, Trebuchets +25% ATK (see §9.5) |
 
 ---
 
@@ -1090,4 +1109,5 @@ To verify against the original game (emulator) or decide.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Several unit costs in §7.5 disagree between the earlier Rust data and `Discounts/Unit Discount Research.csv`; CSV values are used for now. To be resolved from ROM data (TODO.txt §1.1). | CSV values where available |
+| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in (this decides whether Joan's Castle and Imperial forms are ever used). | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
+| 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |

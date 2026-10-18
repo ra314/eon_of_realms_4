@@ -16,20 +16,20 @@ For each item: fix the doc if the ROM disagrees, and remove any matching row
 from §19 Open Questions.
 
 1.1 Data tables (ported from the earlier Rust implementation; least trusted)
-  [ ] Unit costs (§7.5). The ported data and Discounts/Unit Discount
+  [x] Unit costs (§7.5). The ported data and Discounts/Unit Discount
       Research.csv disagree by 10-35 food/gold for several units; the ported
       values look like they were recorded after the Castle Age cost techs
       (CONSCRIPTION, HUSBANDRY, TOURNAMENTS, MECH_GUILD: -15/-15). §7.5
       currently uses the CSV values where available.
-  [ ] Other unit columns (§7.5): speed, range, ATK, DEF, sight, abilities,
+  [x] Other unit columns (§7.5): speed, range, ATK, DEF, sight, abilities,
       promoted_unit. DEF and sight were not in the ported data at all.
   [ ] Naval units (§17.2), if present in the ROM.
-  [ ] Hero ATK/DEF per age (§8.2), incl. Genghis Khan's flat Castle->Imperial.
-  [ ] Buildings (§5.2): income, DEF%, defense, cost, sight (all 7?).
-  [ ] Terrain (§4.2): all columns and flags. Confirm which terrains SCOUT
+  [x] Hero ATK/DEF per age (§8.2), incl. Genghis Khan's flat Castle->Imperial.
+  [x] Buildings (§5.2): income, DEF%, defense, cost, sight (all 7?).
+  [x] Terrain (§4.2): all columns and flags. Confirm which terrains SCOUT
       treats as rough (DESERT_HILLS and DESERT_MOUNTAIN are assumed).
-  [ ] Technologies (§11.2): every cost and effect.
-  [ ] Age advancement (§3.2): tech counts and food/gold costs.
+  [x] Technologies (§11.2): every cost and effect.
+  [x] Age advancement (§3.2): tech counts and food/gold costs.
 
 1.2 Formulas
   [ ] Damage (§9.3): (atk x 100) / (2 x def); ATK scales with HP, DEF does

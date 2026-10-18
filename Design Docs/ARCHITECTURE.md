@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.6 | **Status:** Draft
+**Version:** 1.7 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.74, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.75, `BACKGROUND.md`
 
 ---
 
@@ -46,7 +46,7 @@
 
 **Single mutation path.** All state changes go through `apply_command`. Nothing outside `mutation/` may write to `GameState`.
 
-**Determinism.** No floating-point arithmetic in game logic. The PRNG state is part of `GameState`. Same initial state + same command sequence = byte-identical result on any machine. Every map or set in serialized state is a `BTreeMap`/`BTreeSet`.
+**Determinism.** No floating-point arithmetic in game logic, except the float32 effective-stat step (§7.2), which reproduces the original exactly and uses only deterministic IEEE-754 operations. The PRNG state is part of `GameState`. Same initial state + same command sequence = byte-identical result on any machine. Every map or set in serialized state is a `BTreeMap`/`BTreeSet`.
 
 **Single serialization path.** `GameState` is the format for single-player saves, multiplayer auto-saves, and replay seed states.
 
@@ -663,13 +663,22 @@ pub fn effective_def(
 
 Both functions call `collect_modifiers(...)` → `ModifierSource` list, then:
 
+```rust
+/// The only floating-point code in aok-engine (REQUIREMENTS.md §9.3, §16.2).
+/// Reproduces the original's float32 steps exactly; do not "simplify" to integer rounding.
+pub fn apply_pct(base: u32, pct: i32) -> u32 {
+    let r = (100.0f32 + pct as f32) / 100.0f32;
+    let v = r * base as f32;
+    let d = v as f64 + 0.5;
+    if d <= 0.0 { 0 } else { d as u32 }   // truncates; negative → 0
+}
 ```
-effective_stat = round_half_up(base_stat × (100 + Σ pct_modifiers) / 100)    // ≥ 0
-```
+
+Only IEEE-754 add, multiply, divide and int/float conversions are used. These are correctly rounded and bit-identical on every supported target; Rust never contracts them into fused multiply-adds. No `f32` value is ever stored in `GameState`. Tests check `apply_pct` against a table generated from the ROM formula.
 
 HP does not enter the stat; it enters the damage formula (§8.3). Heroes read `base_stat` from `CivRecord.hero_age_stats[age]` (§18.2). Buildings use `BuildingRecord.defense_stat`.
 
-Integer arithmetic. Percentages sum as `i32`. A negative result becomes 0.
+Percentages sum as `i32`. A negative result becomes 0. Everything around `apply_pct`, including the damage formula, is integer.
 
 `collect_modifiers` is pure and reads transient effects from each unit's `stat_mods` (§5.3). `preview_battle` and `resolve_battle` share this path, so preview always matches resolution.
 
@@ -1664,7 +1673,7 @@ Validated at load: positions in bounds, no overlapping special tiles, starting p
 
 ### 23.2 MapState Initialization
 
-`MapState::from_file(&MapFile)` copies terrain and map objects; `units` and `buildings` start empty. `MatchInit` consumes `starting_positions` to place each player's TC and starting units.
+`MapState::from_file(&MapFile)` copies terrain and map objects; `units` and `buildings` start empty. `MatchInit` consumes `starting_positions` to place each player's TC and starting units, and sets each player's food and gold to 1500 (REQUIREMENTS.md §13.2), or to the mission's `initial_resources`.
 
 ### 23.3 Procedural Maps
 

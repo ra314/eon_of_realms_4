@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.74 | **Status:** Draft
+**Version:** 0.75 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.6, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.7, `BACKGROUND.md`
 
 ---
 
@@ -731,8 +731,12 @@ Before committing to an attack, the player sees:
 Each strike first computes the striker's effective ATK and the target's effective DEF from the modifier stack (§9.4):
 
 ```
-effective_stat = round_half_up(base_stat × (100 + total_pct) / 100)     (negative results become 0)
+r              = f32(100 + total_pct) / 100.0          // float32
+v              = r × f32(base_stat)                    // float32
+effective_stat = trunc(f64(v) + 0.5)                   (negative results become 0)
 ```
+
+This is the original's float32 arithmetic, reproduced exactly. It is the only floating-point step in the game rules (§16.2). Because values like 1.05 are not exact in float32, some .5 cases come out 1 lower than exact rounding: base 50 with +5% gives 52, not 53.
 
 Damage dealt by one strike:
 
@@ -742,7 +746,7 @@ damage = max(1, floor(effective_atk × striker_hp / (2 × effective_def)))
 
 `striker_hp` is the striker's HP at that point of the battle (0–100; max HP is always 100). A striker with `FRENZY` uses 100. A striker at 0 HP deals 0 damage. At full HP this is `(atk × 100) / (2 × def)`. DEF does not scale with HP.
 
-Damage is not clamped to the target's HP. The target's HP is floored at 0 after the battle instead. All arithmetic is integer; the damage division floors. Stats are never rounded to multiples of 5 (the original does not do this; only income and relic gold round to 5, §5.8, §10.2).
+Damage is not clamped to the target's HP. The target's HP is floored at 0 after the battle instead. All other arithmetic is integer; the damage division floors. (The original computes damage in double precision; for every reachable ATK, DEF and HP that equals the integer formula above.) Stats are never rounded to multiples of 5 (the original does not do this; only income and relic gold round to 5, §5.8, §10.2).
 
 ### 9.4 Battle Resolution Sequence
 HP values are tracked locally during the battle and written back at the end.
@@ -1021,6 +1025,8 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 
 *Basic unit mapping:* Dark = Militia; Feudal = Men at Arms; Castle = Longswordsmen; Imperial = Double-Handed Swordsmen.
 
+**Starting resources:** 1500 food and 1500 gold per player (the original's player constructor). Campaign missions and scenarios may set their own.
+
 ### 13.3 AI Personalities & Difficulties
 Three difficulties (Easy, Medium, Hard) × three personalities:
 
@@ -1101,7 +1107,7 @@ Buildings constructed after SPIES was researched are included from the following
 
 ### 16.2 Testability, Determinism & Performance
 - All game rules, pathfinding, and combat must be testable via Rust unit tests with no Godot instance.
-- Integer-only arithmetic throughout (no floating point).
+- Integer-only arithmetic, with one exception: the effective ATK/DEF step (§9.3) uses float32 to match the original exactly. It uses only IEEE-754 add, multiply, divide and conversions, which give bit-identical results on every supported platform, so determinism holds.
 - PRNG is seeded; seed is serialized with game state.
 - **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. AI turn time has no target yet.
 
@@ -1200,9 +1206,8 @@ To verify against the original game (emulator) or decide.
 |---|----------|--------------------|
 | 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in. | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
 | 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
-| 3 | The original computes effective ATK/DEF in 32-bit float (`(100 + pct) / 100 × base`, then + 0.5 and truncate). This gives a result 1 lower than exact integer round-half-up in some .5 cases (e.g. base 25, +6% → 26, not 27). Emulate the float steps, or keep integer-only arithmetic (§16.2)? | §9.3: exact integer round-half-up |
-| 4 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
-| 5 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
-| 6 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
-| 7 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
-| 8 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |
+| 3 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
+| 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
+| 5 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
+| 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
+| 7 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |

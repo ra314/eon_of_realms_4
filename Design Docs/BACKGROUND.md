@@ -54,7 +54,7 @@ These are non-negotiable and must be reflected in the architecture document:
 
 - **Pure functions over state.** Combat resolution, HP decay, pathfinding, income calculation, and cost computation are pure functions. They take state as input and return results; they do not mutate global state. This enables unit testing and deterministic replay.
 
-- **Determinism is a hard constraint.** No floating point in game logic. Explicit seeded PRNG (seed is part of serialised state). Same initial state + same action sequence = same result on any machine. Required for online sync and replay validity.
+- **Determinism is a hard constraint.** No floating point in game logic, except the float32 effective-stat step that reproduces the original exactly (`REQUIREMENTS.md` §9.3). Explicit seeded PRNG (seed is part of serialised state). Same initial state + same action sequence = same result on any machine. Required for online sync and replay validity.
 
 - **Explicit state mutation.** All state changes go through a single, centralised mutation path. No scattered mutable globals.
 

@@ -37,7 +37,7 @@ Key principles:
 - **One modifier stack.** All stat and cost changes go through a single modifier system.
 - **Pure functions over state.** Combat, pathfinding, income and cost calculations take state in and return results without changing anything.
 - **Single mutation path.** Every state change goes through `apply_command`.
-- **Determinism.** No floating-point arithmetic in game logic. The seeded PRNG is part of the saved state, so the same start and commands always give the same result.
+- **Determinism.** No floating-point arithmetic in game logic, except one float32 step that reproduces the original's stat rounding exactly. The seeded PRNG is part of the saved state, so the same start and commands always give the same result.
 - **Testable without Godot.** All game logic will run under `cargo test`, with no graphics or network.
 
 ## Documentation
@@ -56,8 +56,8 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 
 ## Roadmap
 
-1. ✅ Requirements document (v0.72)
-2. Architecture document (v1.5, draft)
+1. ✅ Requirements document (v0.75)
+2. Architecture document (v1.7, draft)
 3. Backend implementation in Rust, correctness first, with no Godot integration
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system

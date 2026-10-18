@@ -23,7 +23,7 @@ from §19 Open Questions.
       currently uses the CSV values where available.
   [x] Other unit columns (§7.5): speed, range, ATK, DEF, sight, abilities,
       promoted_unit. DEF and sight were not in the ported data at all.
-  [ ] Naval units (§17.2), if present in the ROM.
+  [x] Naval units (§17.2), if present in the ROM.
   [x] Hero ATK/DEF per age (§8.2), incl. Genghis Khan's flat Castle->Imperial.
   [x] Buildings (§5.2): income, DEF%, defense, cost, sight (all 7?).
   [x] Terrain (§4.2): all columns and flags. Confirm which terrains SCOUT

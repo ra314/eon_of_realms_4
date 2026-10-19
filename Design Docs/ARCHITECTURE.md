@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.24 | **Status:** Draft
+**Version:** 1.25 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.93, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.94, `BACKGROUND.md`
 
 ---
 
@@ -28,7 +28,7 @@
 18. [Remaining Type Definitions](#18-remaining-type-definitions)
 19. [Building Construction & Capture](#19-building-construction--capture)
 20. [Wonder Victory Condition](#20-wonder-victory-condition)
-21. [Scoring & Empire Points](#21-scoring--empire-points)
+21. [Scoring](#21-scoring)
 22. [Campaign System](#22-campaign-system)
 23. [Map Loading](#23-map-loading)
 24. [Data File Format](#24-data-file-format)
@@ -110,7 +110,7 @@ aok-engine/src/
 │   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age()
 │   ├── building.rs       # placement_valid(), castle_training_offer(), church_training_offer(),
 │   │                     # refresh_market_offer()
-│   ├── scoring.rs        # calculate_empire_points()
+│   ├── scoring.rs        # compute_score()
 │   └── ai/
 │       ├── mod.rs
 │       ├── eval.rs       # static position evaluation
@@ -164,6 +164,7 @@ pub struct GameData {
     pub ruin_units:   [UnitKind; 4],                          // indexed by Age (0 = Dark)
     pub events:       Vec<RandomEventRecord>,
     pub market_pools: [MarketPool; 4],                        // indexed by Age; REQUIREMENTS.md §5.9 (§8.10)
+    pub score:        ScoreWeights,                           // REQUIREMENTS.md §13.4 (§21)
 }
 ```
 
@@ -254,6 +255,8 @@ pub struct BuildingRecord {
     pub cost_food:         u32,
     pub cost_gold:         u32,
     pub sight:             u8,     // per building, REQUIREMENTS.md §5.2
+    pub military_score:    u8,     // Military score points: Castle 2; Barracks, Archery Range, Stable,
+                                   // Siege Workshop, Blacksmith 1; else 0 (REQUIREMENTS.md §13.4)
     pub garrison_atk_pct:  u8,     // Tower 25, Castle 25, TC 10, else 0; read only when
                                    // MatchConfig.garrison_bonus (DIVERGENCE §18 #17; ROM value 0)
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
@@ -278,6 +281,7 @@ pub struct TechRecord {
     pub cost_food: u32,
     pub cost_gold: u32,
     pub min_age:   Age,
+    pub economy:   bool,          // Economy vs Military score (REQUIREMENTS.md §13.4); ROM flag ba9a6bfe
     pub effects:   Vec<TechEffect>,
 }
 
@@ -456,9 +460,15 @@ pub struct PlayerState {
     pub omen_pct:           i32,  // random-event omen: 0, +5 or −5; cleared at the player's StartOfTurn (§6.4)
     pub defeated_round:     Option<u32>,  // round of elimination or defeat; None while in the game (§18.1)
     pub is_ai:              bool,
-    pub damage_dealt:       u32,  // cumulative; Military score
-    pub tiles_revealed:     u32,  // cumulative tiles this player's sources took out of the team's Blackmap (§8.2)
-    pub ruins_explored:     u8,   // Exploration score
+    // Score inputs and results (REQUIREMENTS.md §13.4, §21)
+    pub damage_to_units:     u32,  // cumulative HP dealt to units, strikes and counters
+    pub damage_to_buildings: u32,  // cumulative HP dealt to buildings
+    pub max_villagers:       u16,  // running maxima, sampled at each score update
+    pub max_markets:         u16,
+    pub turn_income:         u32,  // set at income; + random resource events and pickups this turn
+    pub ruins_explored:      u8,
+    pub score:               Score,       // latest
+    pub score_history:       Vec<Score>,  // one per update, for the results screen
 }
 ```
 
@@ -638,7 +648,7 @@ Each player's turn is a sequence of `apply_command` calls:
 6. Rolls the player's random event (if enabled, any player including AI, not a campaign, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
 7. Recomputes visibility and logs income.
 
-**`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented.
+**`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), updates the player's score (§21), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented and every defeated player's score is updated.
 
 ---
 
@@ -829,7 +839,7 @@ Algorithm:
 3. For each source, run sight-budget BFS: each step consumes `TerrainRecord.sight_cost`. Tiles within budget → `Visible`.
 4. Apply SPIES visibility (§18.3): if any player on the team has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call.
 
-Called by `StartOfTurn` and after every command that moves, adds, or removes one of the team's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `state.visibility[team]` and a `VisibilityUpdate` event is emitted. Each tile leaving Blackmap is added to the `tiles_revealed` of the player owning the first source that sees it (sources in `UnitId`, then `BuildingId` order), so the team's `tiles_revealed` values sum to its explored tiles.
+Called by `StartOfTurn` and after every command that moves, adds, or removes one of the team's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `state.visibility[team]` and a `VisibilityUpdate` event is emitted. The Exploration score counts the team's non-Blackmap tiles (§21).
 
 The replay viewer calls `full_visibility_map(state) -> VisibilityMap` (all tiles `Visible`) for bird's-eye view.
 
@@ -866,6 +876,8 @@ damage = if striker_hp == 0 { 0 } else { max(1, atk × striker_hp / (2 × def)) 
 ```
 
 `striker_hp` is the striker's battle-local HP (100 with `FRENZY`). Battle HP is local until the end; the final HP is floored at 0.
+
+The apply step credits score damage (REQUIREMENTS.md §13.4): the attacker's owner gets the defender's HP lost plus any ZEAL heal, in `damage_to_units` or `damage_to_buildings`; the defender's owner gets the attacker's HP lost plus any ZEAL heal in `damage_to_units`.
 
 ### 8.4 Hero System (`systems/hero.rs`)
 
@@ -1100,8 +1112,6 @@ Single-player slots additionally bundle:
 
 ```rust
 pub struct PlayerProfile {
-    pub current_ep:        u32,
-    pub lifetime_ep:       u32,
     pub campaign_progress: BTreeMap<CivId, u8>,  // highest unlocked mission index
     pub unlocked_maps:     BTreeSet<MapId>,
 }
@@ -1375,7 +1385,7 @@ bitflags! {
 }
 ```
 
-In every mode, a player is eliminated when they have no units, no Town Centers and no Castles (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left. At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `EmpirePoints.total` (§21); the first is the winner.
+In every mode, a player is eliminated when they have no units, no Town Centers and no Castles (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left. At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
 
 ### 18.2 CivRecord
 
@@ -1597,24 +1607,44 @@ Active when `MatchConfig.victory_condition == VictoryCondition::Wonder { rounds_
 
 ---
 
-## 21. Scoring & Empire Points
+## 21. Scoring
 
-`calculate_empire_points(state, data, player_id) -> EmpirePoints` is pure. Categories: REQUIREMENTS.md §13.4.
+`compute_score(state, data, player_id) -> Score` is pure. Formula and inputs: REQUIREMENTS.md §13.4.
 
 ```rust
-pub struct EmpirePoints {
-    pub military:    u32,
-    pub economy:     u32,
-    pub research:    u32,
-    pub exploration: u32,
-    pub total:       u32,
-    pub breakdown:   ScoreBreakdown,
+pub struct Score {
+    pub military:    u16,  // each capped at 9999
+    pub economy:     u16,
+    pub research:    u16,
+    pub exploration: u16,
+    pub total:       u16,  // (m + e + r + x) / 4
+}
+
+/// data/scoring.ron. ROM values (game file 0x732) are Q8; they are stored as numerators over 256
+/// so the integer formula of REQUIREMENTS.md §13.4 is exact.
+pub struct ScoreWeights {
+    pub category_cap:            u16,  // 9999
+    pub per_unit:                u32,  // 75 × 256
+    pub per_military_point:      u32,  // 150 × 256 (BuildingRecord.military_score)
+    pub per_military_tech:       u32,  // 68 × 256
+    pub per_damage_to_unit:      u32,  // 38
+    pub per_damage_to_building:  u32,  // 76
+    pub per_max_villager:        u32,  // 183 × 256
+    pub per_max_market:          u32,  // 320 × 256
+    pub per_economy_tech:        u32,  // 111 × 256
+    pub per_income:              u32,  // 128
+    pub per_treasury:            u32,  // 64
+    pub per_tech:                u32,  // 43392 (169.5 × 256)
+    pub full_exploration:        u32,  // 7500 × 256, × the Q8 explored fraction
+    pub per_ruin:                u32,  // 315 × 256
 }
 ```
 
-Weights are constants in `systems/scoring.rs`. Inputs tracked on `PlayerState`: `damage_dealt` (Military), `tiles_revealed` and `ruins_explored` (Exploration).
+Each category is `Σ count × weight`, then `/ 256`; Exploration uses `frac = 256 × explored / map_tiles` and adds `frac × full_exploration / 256` only when `config.blackmap`. The civ tech counts as one military tech when `config.civ_specials`. `explored` is the count of non-Blackmap tiles in the team's `VisibilityMap`.
 
-At match end, `EmpirePoints.total` is added to `PlayerProfile.current_ep` and `PlayerProfile.lifetime_ep`.
+`EndTurn` updates the ending player's `max_villagers` and `max_markets`, then sets `score` and appends it to `score_history`. At each round rollover the same runs for every defeated player. `turn_income` is set when `StartOfTurn` pays income and adjusted by resource events and pickups that turn.
+
+Empire Points are not implemented (REQUIREMENTS.md §19 #12).
 
 ---
 
@@ -1677,7 +1707,7 @@ pub enum PlayerRole { Self_, AllEnemies, SpecificPlayer(PlayerId) }
 
 `ObjectiveKind` variants are generic predicates over `&GameState`; there is no per-mission code. A mission that needs a new kind of objective adds a variant (an engine change). `SurviveNRounds` compares against `round_number`; no counter is stored.
 
-After each mutation the engine re-evaluates objectives, emits `ObjectiveStateChanged` on a change, and emits `MatchOver` when all primary objectives hold. Bonus objectives add Empire Points but do not end the match.
+After each mutation the engine re-evaluates objectives, emits `ObjectiveStateChanged` on a change, and emits `MatchOver` when all primary objectives hold. Bonus objectives are reported but do not end the match (in the original they scale Empire Points, which are not implemented; REQUIREMENTS.md §19 #12).
 
 ### 22.3 Dialog
 
@@ -1761,6 +1791,7 @@ Static data lives in RON files under `aok-engine/data/`, one file per table, loa
 | `matchups.ron`      | `MatchupRecord`s (§9.5)                                         | by hand             |
 | `ruins.ron`         | Ruin outcomes, weights and units per age (§12.2)                | by hand             |
 | `events.ron`        | `RandomEventRecord`s (§12.1)                                    | by hand             |
+| `scoring.ron`       | `ScoreWeights` (§13.4)                                          | by hand             |
 
 Naval records (REQUIREMENTS.md §17) live in the same files and are filtered out at load when `NAVAL` is off (§4.3).
 

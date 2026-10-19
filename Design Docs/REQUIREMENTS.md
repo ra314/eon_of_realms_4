@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.93 | **Status:** Draft
+**Version:** 0.94 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.24, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.25, `BACKGROUND.md`
 
 ---
 
@@ -1062,12 +1062,41 @@ Three difficulties (Easy, Medium, Hard) × three personalities:
 | Turtle      | Defensive; fortifies before engaging        |
 | Ave         | Balanced aggression and economy             |
 
-### 13.4 Scoring & Empire Points
-Points awarded on mission and scenario completion, plus optional objective bonuses.
+### 13.4 Scoring
+Each player has a score in four categories, Military (M), Economy (E), Research (R) and Exploration (X), and a total. It follows the original (`Score::Update`, `ROM Findings/T9.md` #1). There is no age bonus and techs are not weighted by cost.
 
-**Profile tracks:** Current EP (spendable in bonus shop for maps/units) and Lifetime EP (determines Emperor Rank: Peasant → Emperor).
+**When:** a player's score is recomputed at the end of their own turn; a defeated player's (whose turns are skipped) at each day rollover. Ranking (§13.6) uses each player's latest score. Every recomputed score is also kept as a per-player history for the results screen.
 
-**Score categories:** Military (units/buildings/techs, cumulative damage dealt), Economy (Villager count, economic buildings/techs, income, treasury), Research (technologies researched, weighted by cost tier; bonus per age reached), Exploration (tiles out of Blackmap, ruins explored).
+**Formula** (all integer; each division floors):
+
+```
+M = units×75 + mil_buildings×150 + mil_techs×68 + (damage_to_units×38 + damage_to_buildings×76) / 256
+E = max_villagers×183 + max_markets×320 + eco_techs×111 + (turn_income×128 + (food + gold)×64) / 256
+R = (all_techs × 339) / 2                                   // 169.5 per tech
+X = (blackmap ? ((256 × explored_tiles / map_tiles) × 7500) / 256 : 0) + ruins×315
+each of M, E, R, X = min(value, 9999)
+total = (M + E + R + X) / 4                                  // max 9999
+```
+
+"A balanced empire scores best" (manual) comes only from the per-category cap; the total is a plain average.
+
+| Input | Meaning |
+|---|---|
+| `units` | Own live units, Villagers, Monks and the hero included |
+| `mil_buildings` | Own live buildings, finished or not: Barracks, Archery Range, Stable, Siege Workshop, Blacksmith 1 each; Castle 2; all others (Towers included) 0 |
+| `eco_techs` | Completed techs with the economy flag: WHEELBARROW, HAND_CART, TREAD_CRANE, ADV_MINING, SHAFT_MINING, HORSE_COLLAR, HEAVY_PLOW, CROP_ROTATION, HUSBANDRY, TRADING, COINAGE, BANKING, MERCHANTS, GUILDS, ILLUMINATION (`techs.csv` `flag_ba9a6bfe`) |
+| `mil_techs` | All other completed techs, plus 1 for the hidden civ tech when civilization specials are on (§2.2) |
+| `all_techs` | `eco_techs + mil_techs`. Techs from Ruins and techs granted by a later starting age count; Age Up does not |
+| `damage_to_units`, `damage_to_buildings` | Cumulative HP the player's units took from enemy units / buildings in battle: target HP before minus after (so overkill does not count), plus any ZEAL heal. The attacker's owner is credited for its strikes (by target kind), the defender's owner for its counterattacks (always units). Hero power and Plague damage do not count |
+| `max_villagers`, `max_markets` | Highest number of own Villagers / Markets the player has had, sampled at each score update |
+| `turn_income` | This turn's food + gold income (§6.2), plus this turn's random resource events (§12.1) and Goat / Coin pickups. Ruin rewards, Benefactor and trades do not count |
+| `food + gold` | The treasury at the update |
+| `explored_tiles` | Tiles out of Blackmap for the player's **team** (§4.3); `map_tiles` = width × height. Counted only when Blackmap is on |
+| `ruins` | Ruins explored by the player's units |
+
+Example: 10 units; Barracks, Stable and Castle; 5 military techs; 300 damage to units; max 4 Villagers and 1 Market; 3 economic techs; income 400; treasury 1000; 8 techs; half the map explored; 2 ruins → M 1734, E 1835, R 1356, X 4380, total 2326.
+
+**Empire Points** (EP, the profile currency and Emperor Rank) are not implemented for now (§19 #12). They do not depend on the score.
 
 ### 13.5 Wonder Victory Timer
 The timer starts when construction completes and counts day rollovers. The Wonder wins once it has stood for more than 15 days (on the 16th rollover). The timer resets **only** if the Wonder is completely destroyed. Damage without destruction does not pause or reset the timer.
@@ -1083,7 +1112,7 @@ The timer starts when construction completes and counts day rollovers. The Wonde
 These rules follow the original (`GameRules::CheckVictory`):
 - **Elimination** is checked at every day rollover and after every battle and conversion, in every mode. A player is eliminated per the Conquest row and records the day it happened. The game ends in every mode once only one team has players left.
 - **Wonder:** when a Wonder passes 15 days, the game ends and every player who does not own such a Wonder is marked defeated that day, the Wonder owner's allies included.
-- **Ranking at game end:** players are sorted by the day they were defeated (never defeated ranks highest), then by score (§13.4). The first player wins. Scores are per player; teammates' scores are not combined.
+- **Ranking at game end:** players are sorted by the day they were defeated (never defeated ranks highest), then by their latest score (§13.4). The first player wins. Scores are per player; teammates' scores are not combined.
 
 ---
 
@@ -1159,7 +1188,7 @@ Adding new civilizations, units, terrain, techs, or abilities requires only a ne
 
 **Auto-save:** Written after every action; no manual save. Loading restores the exact mid-turn state.
 
-**Single-player saves:** Serialized game state + campaign progression + unlocked maps + current Empire Points.
+**Single-player saves:** Serialized game state + campaign progression + unlocked maps.
 
 **Multiplayer:** Identical auto-save model; host's machine is the authoritative save location.
 
@@ -1256,7 +1285,8 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 |---|----------|--------------------|
 | 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). The manual says a dead hero can be resurrected at a Church in single scenarios; the ROM code, its cost and whether cost modifiers apply were not traced. | §8.4: offered by a Church; cost is the stored cost for the owner's age (Castle 750 / 750, Imperial 1000 / 1000) through §6.4; current-age stats |
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
-| 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
+| 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
 | 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
 | 11 | Tower and Castle store `attack_range_bonus = 1` (TC 0) in `buildings.csv`, which suggests +1 range for a unit standing on one. The code that reads it was not traced. | No building range bonus (§9.1) until traced |
+| 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, bonus units, §19 #6). | No EP, no profile ranks, no shop |

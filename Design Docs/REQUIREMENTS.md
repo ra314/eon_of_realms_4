@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.81 | **Status:** Draft
+**Version:** 0.82 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.13, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.14, `BACKGROUND.md`
 
 ---
 
@@ -246,7 +246,7 @@ Units each building can train in each age. A unit listed in one age is not autom
 | CASTLE         | —             | —                           | see §5.3a                                             | see §5.3a                                                                   |
 | MARKET         | —             | hire offers (§5.9)          | hire offers (§5.9)                                    | hire offers (§5.9)                                                          |
 
-Source: ROM training lists and unit age masks. Blacksmith, University, Mill, Farm, Mine, Tower and Wonder train nothing. Heroes are in no training list.
+Source: ROM training lists and unit age masks. Blacksmith, University, Mill, Farm, Mine, Tower and Wonder train nothing. Heroes are in no training list; a Church also offers the owner's dead hero (§8.4).
 
 The original also has eight bonus units that stay locked until unlocked in the player profile (§19).
 
@@ -423,7 +423,7 @@ research:         final_cost = max(0, base_cost − civ_research_discount − he
 
 | Term                           | Source                                                                         |
 |--------------------------------|--------------------------------------------------------------------------------|
-| `base_cost`                    | §7.5, §5.2, §11.2                                                              |
+| `base_cost`                    | §7.5, §5.2, §11.2; heroes: §8.4                                                |
 | `civilization_flat_delta`      | §2.2; 0 for unlisted items                                                     |
 | `market_surcharge`             | Gold only, for every unit hired at a Market: 50, or 25 with MERCHANTS (§5.9)   |
 | `tech_flat_reduction`          | CONSCRIPTION (INF), HUSBANDRY (CAV), TOURNAMENTS (RGD), MECH_GUILD (SIEGE): 15 / 15 each; WHEELBARROW, HAND_CART, TREAD_CRANE: table below, each; GOOD_HUNTING (§17) |
@@ -707,9 +707,12 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 | Firing Line           | Friendly ranged units in sight  | RGD units in sight +1 range                  |
 
 ### 8.4 Hero Respawn Rules
-- Retrained at any friendly Church for **750 food / 750 gold**.
-- Enters per §7.6.
-- **Disabled during campaign missions.**
+The manual: "players may heal (resurrect) a defeated hero at any friendly Church for a princely cost of food and gold. The hero will return at full-strength on the next turn, just as though he was a newly-created unit." The ROM code for this was not traced (§19).
+
+- A player has at most one hero.
+- A completed, active own Church offers the player's hero for training when heroes are on (§13.2), hero respawn is allowed in the match, and the player owns no living hero (an embarked hero counts as alive). Respawn is allowed in freeplay, hotseat and online games; each campaign mission sets it, normally off.
+- **Cost:** the stored cost for the owner's current age: Castle 750 food / 750 gold, Imperial 1000 / 1000 (§8.2). A Church needs the Castle Age, so the Dark and Feudal costs never apply. The cost goes through §6.4 like any unit: category cost techs (e.g. CONSCRIPTION for Joan and Minamoto, HUSBANDRY for Saladin and Richard, TOURNAMENTS for Genghis) and Warrior Code / Recruit for the Cause apply; no civ lists a hero, so there is no civ delta.
+- Enters per §7.6 (50 HP, full on the owner's next turn), with current-age stats (§8.2). Counts toward the unit cap.
 
 ---
 
@@ -1216,7 +1219,7 @@ To verify against the original game (emulator) or decide.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in. | §8.4: retrained at a Church for 750 / 750; uses current-age stats (§8.2) |
+| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). The manual says a dead hero can be resurrected at a Church in single scenarios; the ROM code, its cost and whether cost modifiers apply were not traced. | §8.4: offered by a Church; cost is the stored cost for the owner's age (Castle 750 / 750, Imperial 1000 / 1000) through §6.4; current-age stats |
 | 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
 | 3 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |

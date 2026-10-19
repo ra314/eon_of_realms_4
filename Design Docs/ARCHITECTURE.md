@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.13 | **Status:** Draft
+**Version:** 1.14 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.81, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.82, `BACKGROUND.md`
 
 ---
 
@@ -108,7 +108,7 @@ aok-engine/src/
 │   ├── conversion.rs     # resolve_conversion(), conversion_chance()
 │   ├── merge.rs          # merge_eligible(), merge_result()
 │   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age()
-│   ├── building.rs       # placement_valid(), castle_training_offer(),
+│   ├── building.rs       # placement_valid(), castle_training_offer(), church_training_offer(),
 │   │                     # refresh_market_offer()
 │   ├── scoring.rs        # calculate_empire_points()
 │   └── ai/
@@ -264,7 +264,7 @@ pub struct BuildingRoster {
 }
 ```
 
-Exceptions: the Castle's offer comes from `castle_training_offer` (§8.9) and the Market's from `refresh_market_offer` (§8.10).
+Exceptions: the Castle's offer comes from `castle_training_offer` (§8.9), the Church's from `church_training_offer` (§8.9) and the Market's from `refresh_market_offer` (§8.10).
 
 **TechRecord:**
 
@@ -717,6 +717,8 @@ research:
 market_surcharge (gold, any Market hire) = 50 + Σ MarketSurchargeDelta
 ```
 
+A hero's `base` is `CivRecord.hero_age_stats[owner's age].cost_food / cost_gold` (REQUIREMENTS.md §8.4); every other term applies as for any unit.
+
 Unit and building costs are not clamped (the original does not clamp; `ResourceCost` is unsigned, so `effective_cost` computes in `i32` and the data must keep results ≥ 0, checked by `GameData::load`).
 
 ```rust
@@ -943,6 +945,14 @@ pub fn castle_training_offer(
 ```
 
 Implements REQUIREMENTS.md §5.3a; `civ_specials` semantics in §13.2. Called by `validate_command`, `query_train_options`, and the `TrainUnit` apply path. No state stored on `BuildingInstance`.
+
+```rust
+pub fn church_training_offer(
+    state: &GameState, data: &GameData, owner: PlayerId,
+) -> Vec<UnitKind>
+```
+
+The Church's roster for the current age, plus the owner's `CivRecord.hero_unit` when `config.heroes_enabled`, `config.hero_respawn`, and the owner has no living unit with `is_hero` (embarked units count). This is hero respawn (REQUIREMENTS.md §8.4): an ordinary `TrainUnit`, so cost, spawn, newly-trained status and unit cap follow the normal path. "Hero is dead" is derived; nothing is stored. Same callers as `castle_training_offer`.
 
 ### 8.10 Market Training Offer (`systems/building.rs`)
 
@@ -1294,6 +1304,7 @@ pub struct MatchConfig {
     pub fog_of_war:        bool,
     pub heroes_enabled:    bool,
     pub civ_specials:      bool,
+    pub hero_respawn:      bool,               // true outside campaigns; MissionConfig.hero_respawn in campaigns
     pub random_events:     bool,
     pub experiments:       ExperimentFlags,
 }
@@ -1343,8 +1354,10 @@ pub struct CivRecord {
 }
 
 pub struct HeroAgeStat {
-    pub atk: u32,
-    pub def: u32,
+    pub atk:       u32,
+    pub def:       u32,
+    pub cost_food: u32,  // respawn cost in this age (REQUIREMENTS.md §8.4); Dark/Feudal never used
+    pub cost_gold: u32,
 }
 
 /// delta < 0 = discount; > 0 = upcharge. Magnitudes: REQUIREMENTS.md §2.2.
@@ -1439,7 +1452,7 @@ pub struct PendingResearch {
 }
 ```
 
-Hero respawn is an ordinary `TrainUnit` at a Church (REQUIREMENTS.md §8.4).
+Hero respawn is a `TrainUnit` at a Church, offered by `church_training_offer` (§8.9).
 
 ### 18.6 ResourceCost
 
@@ -1825,10 +1838,10 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
     special_unit: THROWING_AXEMEN,
     special_unit_elite: ELITE_THROWING_AXEMEN,
     hero_age_stats: [
-        (atk: 200, def: 350),
-        (atk: 250, def: 400),
-        (atk: 300, def: 450),
-        (atk: 350, def: 500),
+        (atk: 200, def: 350, cost_food:  500, cost_gold:  500),
+        (atk: 250, def: 400, cost_food:  500, cost_gold:  500),
+        (atk: 300, def: 450, cost_food:  750, cost_gold:  750),
+        (atk: 350, def: 500, cost_food: 1000, cost_gold: 1000),
     ],
     cost_modifiers: [   // REQUIREMENTS.md §2.2
         // No STABLE entry: the original's Stable discount has no effect (REQUIREMENTS.md §2.2)

@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.14 | **Status:** Draft
+**Version:** 1.15 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.82, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.83, `BACKGROUND.md`
 
 ---
 
@@ -450,6 +450,7 @@ pub struct PlayerState {
     pub tc_count:           u8,             // cached; updated on build/destroy
     pub trade_improvements: u8,             // researched trade techs; owning a Market adds 1 at query time
     pub turn_cost_mods:     Vec<TurnCostMod>,  // hero-power cost deltas; cleared by EndTurn (§7.4)
+    pub omen_pct:           i32,  // random-event omen: 0, +5 or −5; cleared at the player's StartOfTurn (§6.4)
     pub defeated_round:     Option<u32>,  // round of elimination or defeat; None while in the game (§18.1)
     pub is_ai:              bool,
     pub damage_dealt:       u32,  // cumulative; Military score
@@ -603,7 +604,7 @@ Each player's turn is a sequence of `apply_command` calls:
 1. Clears `has_moved` and `has_acted` on the active player's units.
 2. Completes each unfinished building of the player with a Villager standing on it (+50 HP, capped at 100); unfinished buildings without one stay unfinished (REQUIREMENTS.md §5.4c). A TC or Mill with inactive dependents (§19.2) is deferred to step 5.
 3. Gives each `is_newly_trained` unit +50 HP and clears the flag (REQUIREMENTS.md §7.6).
-4. Clears the player's random-event omen, applies income, resolves due `pending_research`.
+4. Sets the player's `omen_pct` to 0, applies income, resolves due `pending_research`.
 5. Completes the TCs and Mills deferred in step 2 and runs `capture_dependents` for each (§19.2). They and the buildings they take over first earn at the next `StartOfTurn`.
 6. Rolls the player's random event (if enabled, human player, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
 7. Recomputes visibility and logs income.
@@ -631,7 +632,7 @@ pub enum ModifierSource {
     HeroPowerBonus    { pct: i32 },  // stored as StatMod.source; see §5.3; ignored when negative
     VeteranBonus      { ribbons: u8 },
     VolleyBonus       { pct: i32 },  // VOLLEY: +33% if pre-battle hp >= 50
-    EventOmen         { pct: i32 },  // Good Omen +5 / Ill Omen −5 (REQUIREMENTS.md §12.1)
+    EventOmen         { pct: i32 },  // owner's PlayerState.omen_pct, on any player's turn (REQUIREMENTS.md §12.1)
 }
 ```
 
@@ -1606,7 +1607,7 @@ pub struct StartingUnit {
     pub player_id: PlayerId,
     pub kind:      UnitKind,
     pub pos:       TilePos,
-    pub hp:        u32,  // scenario author sets this; default is 50 (REQUIREMENTS.md §7.6)
+    pub hp:        u32,  // default 100; may act on the first turn (REQUIREMENTS.md §3.3)
 }
 ```
 

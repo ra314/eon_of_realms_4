@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.82 | **Status:** Draft
+**Version:** 0.83 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.14, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.15, `BACKGROUND.md`
 
 ---
 
@@ -121,6 +121,7 @@ Only techs whose `min_age` matches the player's **current age** count toward the
 ### 3.3 Effects on Advance
 - New buildings, units, and techs become available.
 - Promotion: on advancing to age N, each unit with a `promoted_unit` becomes that unit if its own `age` set (§7.3) contains age N−1 but not age N. Promotion is instant and free, at most one step per advance, and the next step is tested against the new unit's ages. Example: Archers (Feudal and Castle) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over; ATK, DEF, range, move, sight and abilities become the new unit's. Units placed by a scenario that starts in a later age are promoted the same way, age by age.
+- Units placed at match start (freeplay starting units, scenario and mission units) start at 100 HP unless the scenario sets a lower HP, and may act on their owner's first turn. §7.6 applies only to trained units (the original sets 50 HP only in its paid-training path).
 - Hero ATK/DEF update to new age values (§8.2).
 - Starting a scenario in a later age grants all prior-age techs automatically.
 
@@ -984,12 +985,12 @@ When an event fires, one of 10 events is picked with equal odds (10% each):
 | Gold Rush         | Gold +50% of this turn's gold income                                     |
 | Happy Serfs       | Food and gold +25% of this turn's income of each                         |
 | Rebel Serfs       | Food and gold −25% of this turn's income of each                         |
-| Birth Boom        | One Villager on every own completed Town Center (nearest free tile if occupied); ignores the unit cap |
+| Birth Boom        | One Villager on every own completed Town Center (nearest free tile if occupied), at 100 HP and able to act this turn; ignores the unit cap |
 | Plague            | Every own unit (heroes and Villagers included) loses 5 HP; units at 0 HP die |
 | Good Omen         | +5% ATK and +5% DEF for that player's units until its next turn starts   |
 | Ill Omen          | −5% ATK and −5% DEF for that player's units until its next turn starts   |
 
-Resource events are one-time changes to the stockpile, truncated toward zero, with the stockpile floored at 0. Omen values are added to the ATK and DEF % sums (§9.4) and replace, not add to, an earlier omen.
+Resource events are one-time changes to the stockpile, truncated toward zero, with the stockpile floored at 0. Omen values are added to the ATK and DEF % sums (§9.4) and replace, not add to, an earlier omen. An omen lasts until that player's next turn starts, so it also applies when the player's units are attacked during other players' turns.
 
 ### 12.2 Ruin Effects
 Triggered when a unit **stops** on a Ruin tile (not when passing through). Each ruin triggers once, for the first unit to stop on it. One of five outcomes is selected by weight. All outcomes are logged to the message log.
@@ -1004,7 +1005,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 
 **TECH selection:** pick uniformly among techs the player could research now: not yet researched, `age` ≤ the player's current age, prerequisites done. Cost and required building are ignored. The tech completes instantly. If there is no candidate, or the player has already started a research this turn, the ruin rolls another outcome instead. Log the tech name if one is granted.
 
-**UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` at the nearest free tile to the exploring unit, searching outward in rings. If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
+**UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` at the nearest free tile to the exploring unit, searching outward in rings, at 100 HP and able to act this turn (not subject to §7.6). If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
 
 **Ruin unit by age:** Dark — Militia; Feudal — Men at Arms; Castle — Longswordsmen; Imperial — Longswordsmen.
 

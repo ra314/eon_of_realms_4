@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.98 | **Status:** Draft
+**Version:** 0.99 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.29, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.30, `BACKGROUND.md`
 
 ---
 
@@ -311,13 +311,13 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Capture:** When a TC is destroyed, the owner's town buildings (including Towers) on the 8 tiles around it become **inactive**: still owned, but they produce nothing and cannot train. If any building was affected, a white flag is placed on the TC tile. When any player completes a new TC on the flag tile, every inactive town building on the 8 tiles around it passes to that player and becomes active again; HP is unchanged. A unit of any other player (allies included) standing on a captured building is killed. Mines, Mills, Farms, Castles and Wonders are never deactivated or captured this way. Rebuilding your own TC on your own flag reactivates your buildings. Completion timing at turn start: §5.4c.
 
-**White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). The buildings deactivated when the TC was destroyed form its former **complex**. If none was deactivated, no flag is placed. The flag is removed when a TC is completed on it, or when no building of its complex is still inactive (each has been destroyed or captured). (DIVERGENCE §18 #19)
+**White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). The buildings deactivated when the TC was destroyed form its former **complex**. If none was deactivated, no flag is placed. The flag is removed when a TC is completed on it, or when no building of its complex is still inactive (each has been destroyed or captured). If any other building is completed with a footprint tile on the flag tile (e.g. a Castle), the flag is removed and the buildings of its complex lose their flags: they stay inactive (§5.6 rules for inactive buildings) and can no longer be captured, since no TC can be built there. (DIVERGENCE §18 #19)
 
 **Inactive (neutral) buildings:** Produce no income, cannot be repaired, can be attacked and destroyed by any player.
 
 **Mill-Farm capture:** When a Mill is destroyed, the Farms on the 8 tiles around it become inactive and a Mill flag is placed on the Mill's tile. Completing a Mill on any wheat tile transfers every inactive Farm cardinally adjacent to it to the new Mill's owner, by the same rules as TC capture. (A TC captures whatever inactive town buildings surround it in the same way; the spacing rule of §5.4a means it can only do so on the white flag tile.)
 
-**Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included), as in the original. A Mill flag is placed only if the destroyed Mill deactivated at least one Farm; those Farms are its complex. It is removed when a Mill is completed on it, or when no Farm of its complex is still inactive (destroyed, or captured by another Mill). Building anything else on a flag tile (e.g. a Castle footprint) does not remove the flag. (DIVERGENCE §18 #19)
+**Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included) that still belongs to a flag's complex. A Mill flag is placed only if the destroyed Mill deactivated at least one Farm; those Farms are its complex. It is removed when a Mill is completed on it, or when no Farm of its complex is still inactive (destroyed, or captured by another Mill). If any other building is completed on the Mill flag tile, the Mill flag is removed and its Farms lose their flags; they stay inactive, and a Mill completed next to one still captures it (§5.6 Mill-Farm capture). (DIVERGENCE §18 #19)
 
 **Relic in a neutral Church:** The relic remains in place and earns nothing. A Monk on the same team as the Church's owner may capture it (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
 
@@ -1270,7 +1270,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
 | 17 | Garrison bonus         | ATK bonus always 0 and building range bonus never read: an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC; +1 range for units with range ≥ 2 on a Tower or Castle (the ROM's `attack_range_bonus`) | §9.1, §9.4 |
 | 18 | Genghis Khan Castle form | The respawn / starting-hero table gives the Mongols Genghis's Imperial form in the Castle Age (1000 / 1000, 245 / 350) | Castle form like every other hero (750 / 750, 210 / 315) | §8.4 |
-| 19 | Flag removal           | White flag: removed when any building completes on its tile, or when a building next to it is destroyed and none of its 8 neighbours still holds a flag (any inactive building, Mill flag or white flag). Mill flag: removed only when a building completes on its tile, never because its Farms are gone | Each flag tracks its own complex (the buildings its anchor's destruction deactivated) and is removed when its anchor is rebuilt on it or no complex member is still inactive | §5.6 |
+| 19 | Flag removal           | White flag: removed when any building completes on its tile, or when a building next to it is destroyed and none of its 8 neighbours still holds a flag (any inactive building, Mill flag or white flag). Mill flag: removed only when a building completes on its tile, never because its Farms are gone | Each flag tracks its own complex (the buildings its anchor's destruction deactivated) and is removed when its anchor is rebuilt on it or no complex member is still inactive. Another building completed on the flag tile removes the flag and the flags of its complex (those buildings stay inactive) | §5.6 |
 
 
 ### 18.1 Unused Content in the Original

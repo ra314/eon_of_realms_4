@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.29 | **Status:** Draft
+**Version:** 1.30 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.98, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.99, `BACKGROUND.md`
 
 ---
 
@@ -1592,7 +1592,7 @@ When a TC or Mill completes with inactive dependents around it, `capture_depende
 
 The dependents are whatever inactive buildings surround the new building, with no check of the flag or of the old anchor's position (a TC can only be on the white flag tile anyway, REQUIREMENTS.md §5.4a; a Mill may be on any wheat tile).
 
-Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leaves every complex set it is in when it is destroyed or reactivated (captured); a flag whose set becomes empty is removed. A TC completing on a white flag tile, or a Mill on a Mill flag tile, removes that flag after `capture_dependents`. Nothing else removes a flag. Flags on inactive buildings are not stored: the frontend draws one on every building with `is_active == false`.
+Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leaves every complex set it is in when it is destroyed or reactivated (captured); a flag whose set becomes empty is removed. A TC completing on a white flag tile, or a Mill on a Mill flag tile, removes that flag after `capture_dependents`. Any other building completing with a footprint tile on a flag tile removes that flag and its set; the members keep `is_active == false`. Flags on inactive buildings are not stored: the frontend draws one on every building that is in some `white_flag_tiles` or `mill_flag_tiles` set.
 
 ### 19.3 Villager Repair
 

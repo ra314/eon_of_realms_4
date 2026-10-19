@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.77 | **Status:** Draft
+**Version:** 0.78 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.9, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.10, `BACKGROUND.md`
 
 ---
 
@@ -306,7 +306,9 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Inactive (neutral) buildings:** Produce no income, cannot be repaired, can be attacked and destroyed by any player.
 
-**Mill-Farm capture:** When a Mill is destroyed, the Farms on the 8 tiles around it become inactive. Completing a new Mill on the same wheat tile transfers the inactive Farms cardinally adjacent to it to the new Mill's owner, by the same rules as TC capture.
+**Mill-Farm capture:** When a Mill is destroyed, the Farms on the 8 tiles around it become inactive and a Mill flag is placed on the Mill's tile. Completing a Mill on any wheat tile transfers every inactive Farm cardinally adjacent to it to the new Mill's owner, by the same rules as TC capture. (A TC captures whatever inactive town buildings surround it in the same way; the spacing rule of §5.4a means it can only do so on the white flag tile.)
+
+**Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included), as in the original. A Mill flag is removed when a Mill is completed on it or when no inactive Farm remains cardinally adjacent to it (§19).
 
 **Relic in a neutral Church:** The relic remains in place and may be recovered by any Monk.
 
@@ -341,7 +343,7 @@ Applies without exception, including the Wonder. Unfinished or inactive building
 ### 5.9 Market Training Mechanic
 From the Feudal Age, each Market presents a randomly refreshed offer of 3 units.
 
-**Refresh triggers:** At the end of the owner's turn (so every turn brings a new offer); on age advance; when the Market becomes active again (§5.6); on loading a save. Purchasing a unit does not refresh the remaining slots.
+**Refresh triggers:** At the end of the owner's turn (so every turn brings a new offer); on age advance; when the Market becomes active again (§5.6); at match start, for Markets placed by a scenario. Loading a save restores the offers instead of re-rolling them. (DIVERGENCE §18 #14) Purchasing a unit does not refresh the remaining slots.
 
 **Pools:** fixed per age (ROM Market data, `buildings.csv`):
 
@@ -1197,6 +1199,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
 | 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Each form tagged with its own age; Joan promotes every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
+| 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 
 ---
 
@@ -1213,3 +1216,4 @@ To verify against the original game (emulator) or decide.
 | 5 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
 | 7 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |
+| 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |

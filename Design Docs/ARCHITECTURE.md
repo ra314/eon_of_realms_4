@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.9 | **Status:** Draft
+**Version:** 1.10 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.77, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.78, `BACKGROUND.md`
 
 ---
 
@@ -508,6 +508,7 @@ pub struct MapState {
     pub resource_tiles:   BTreeMap<TilePos, ResourceTileKind>, // permanent
     pub fish:             BTreeSet<TilePos>,                   // experimental
     pub white_flag_tiles: BTreeMap<TilePos, BuildingId>,       // former TC tile → destroyed TC's BuildingId
+    pub mill_flag_tiles:  BTreeSet<TilePos>,                   // former Mill tiles with inactive Farms (§19.2)
 }
 
 pub enum PickupKind       { Goat, Coin }
@@ -954,7 +955,7 @@ pub fn refresh_market_offer(
 ) -> MarketOffer
 ```
 
-For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, and when a Market is reactivated or captured. Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
+For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, when a Market is reactivated or captured, and in `MatchInit` for Markets placed by a scenario. Never on load: offers are restored from the log (REQUIREMENTS.md §18 #14). Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
 
 ### 8.11 Ruin Resolution (`systems/ruin.rs`)
 
@@ -1197,7 +1198,7 @@ func get_visibility_map(player_id: int) -> PackedByteArray
 
 ### 13.3 Rendering Responsibility
 
-The frontend renders state snapshots, plays audio on `audio_event`, shows the message log, animates movement and combat, and turns input into `Command`s for `submit_command`. It contains no game logic.
+The frontend renders state snapshots (including the white flags, Mill flags and inactive-building flags, REQUIREMENTS.md §5.6), plays audio on `audio_event`, shows the message log, animates movement and combat, and turns input into `Command`s for `submit_command`. It contains no game logic.
 
 ---
 
@@ -1514,9 +1515,13 @@ fn capture_dependents(state: &mut GameState, new_anchor: BuildingId)
 
 When an anchor is destroyed, `deactivate_dependents`:
 1. Sets `is_active = false` and `anchor_id = None` on every own town building in the TC's 8-neighbourhood (Mill: every Farm in its 8-neighbourhood). Owners do not change.
-2. For a TC with at least one deactivated building, adds the tile to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal needs no adjacency rescan.
+2. For a TC with at least one deactivated building, adds the tile to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal needs no adjacency rescan. For a Mill with at least one deactivated Farm, adds the tile to `MapState.mill_flag_tiles`.
 
-When a TC on a flag tile, or a Mill on the old Mill's tile, is completed, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. A TC or Mill that has inactive dependents (own or another player's) and completes in `StartOfTurn` does so after income (§6.4 step 5), so neither it nor the buildings it takes over earn that turn. Completed by `FinishBuilding` mid-turn, it runs `capture_dependents` at once; income starts next turn either way.
+When a TC or Mill completes with inactive dependents around it, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. A TC or Mill that has inactive dependents (own or another player's) and completes in `StartOfTurn` does so after income (§6.4 step 5), so neither it nor the buildings it takes over earn that turn. Completed by `FinishBuilding` mid-turn, it runs `capture_dependents` at once; income starts next turn either way.
+
+The dependents are whatever inactive buildings surround the new building, with no check of the flag or of the old anchor's position (a TC can only be on the white flag tile anyway, REQUIREMENTS.md §5.4a; a Mill may be on any wheat tile).
+
+Flags are removed: a white flag per REQUIREMENTS.md §5.6; a Mill flag when a Mill completes on it or when no inactive Farm remains cardinally adjacent to it (REQUIREMENTS.md §19 #8). Flags on inactive buildings are not stored: the frontend draws one on every building with `is_active == false`.
 
 ### 19.3 Villager Repair
 

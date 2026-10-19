@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.94 | **Status:** Draft
+**Version:** 0.95 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.25, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.26, `BACKGROUND.md`
 
 ---
 
@@ -179,7 +179,7 @@ All terrain is defined by data records. No terrain-specific logic is hardcoded.
 | DESERT_HILLS    | 3     | 2     | 20   | +1    | +2     | MCO       | —                                     |
 | DESERT_MOUNTAIN | 4     | 3     | 40   | +1    | +4     | MC        | SIEGE_BLOCKED                         |
 
-Source: `terrain.csv`, in ROM id order. Speed — = no land unit may enter. Buildings lists the categories allowed on the tile: F Farm, M Mine, C Castle, O other buildings. Mills and Mines also need a wheat or gold resource tile (§5.4). OCEAN stores −1 for DEF% and Range; no land unit can stand there. A tile with a building costs 1 to enter (§5.4b), which also lets siege units enter SIEGE_BLOCKED tiles that hold a building.
+Source: `terrain.csv`, in ROM id order. Speed — = no land unit may enter. Buildings lists the categories allowed on the tile: F Farm, M Mine, C Castle, O other buildings. Mills and Mines also need a wheat or gold resource tile (§5.4). OCEAN stores −1 for DEF% and Range; no land unit can stand there. Range applies only to units whose range is at least 2 (§9.1). A tile with a building costs 1 to enter (§5.4b), which also lets siege units enter SIEGE_BLOCKED tiles that hold a building.
 
 ### 4.3 Visibility
 - **Blackmap:** Never-seen tiles; terrain and units both hidden.
@@ -729,7 +729,14 @@ The manual: "players may heal (resurrect) a defeated hero at any friendly Church
 - A unit may attack if it has an unused action and is not in its inactive training period (§7.6). Each unit has one action per turn: attack, ability use, hero power, build, repair, or merge.
 - Buildings never attack or counterattack.
 - A unit may move and then attack unless it has `NO_MOVE_AND_ATTACK`.
-- A unit can target a cell at Manhattan distance ≤ its effective range: base `attack_range` + the range modifier of the tile it stands on (§4.2) + hero range bonuses (§8.3). Range 1 therefore means cardinal targets only.
+- A unit can target a cell at Manhattan distance ≤ its effective range. Range 1 means cardinal targets only. As in the original (`Unit::GetAttackRange`):
+  ```
+  base = attack_range + hero range bonus (§8.3)
+  if base == 1: range = 1                               // melee ignores terrain
+  else:         range = base + range modifier of the tile it stands on (§4.2)
+                      + 1 if the garrison option is on and it stands on a completed Tower or Castle (DIVERGENCE §18 #17)
+  ```
+  So melee units never gain range on Hills or Mountains nor lose it in Forest or Swamp.
 - `MIN_RANGE_2` units cannot target distance 1. Targets must be enemy, alive and on a tile visible to the striker's team (§4.3).
 - A melee (range 1) CAV or SIEGE unit cannot attack a unit on a tile it could not enter (e.g. CAV into Swamp). This does not stop it counterattacking.
 - **Naval targeting restriction:** Naval units may only be targeted by ranged units (range ≥ 2) or other naval units.
@@ -1036,7 +1043,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 - Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status, AI personalities, and whether hero respawning is enabled.
 
 ### 13.2 Single Scenario (Freeplay) Mode
-**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), garrison bonus (on/off, default off; §9.4, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus off.
+**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus off.
 
 **`civ_specials = false`:** No civ techs are granted. This removes civ cost discounts/upcharges, the resource bonuses (§2.2) and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
 
@@ -1258,7 +1265,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 | 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
 | 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
-| 17 | Garrison ATK bonus     | Always 0: the only wired part of an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC | §9.4  |
+| 17 | Garrison bonus         | ATK bonus always 0 and building range bonus never read: an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC; +1 range for units with range ≥ 2 on a Tower or Castle (the ROM's `attack_range_bonus`) | §9.1, §9.4 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1268,7 +1275,7 @@ Present in the ROM but unreachable or inert in the shipped game. Not implemented
 |---|---|---|
 | Elite Light Cavalry | Unit record (Imperial, 150 / 150, cost 195 / 50). No building, Market list or promotion leads to it: Light Cavalry promotes to Knights. | Not implemented |
 | Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and stats 7 / 8 appear in no data file, so it is always 0. It is the only wired part of an unfinished "attack building" feature, with the building range bonus (below) and unreferenced Tower / Castle shooting code. | Optional match setting, off by default, with our own values (§9.4, DIVERGENCE §18 #17) |
-| Building range bonus | Tower and Castle store `attack_range_bonus = 1`; the code that reads it was not traced, so it may or may not be live. | Not implemented until traced (§19 #11) |
+| Building range bonus | Tower and Castle store `attack_range_bonus = 1` (TC 0); its only reader is a getter that nothing calls. Also dead: a walled TC forcing attackers to range 1 (TC walls, below). | Part of the optional garrison bonus (§9.1, DIVERGENCE §18 #17) |
 | "On a Church or Wonder" hero power condition | A power condition exists for a hero standing on an own Church or Wonder; none of the five heroes uses it. | Not implemented |
 | TC walls | Debug-only "Build Walls" / "Upgrade Walls" buttons that the UI never offers. Each purchase would add TC `+0x130` (never written) to the DEF % of the TC and its town buildings, and force attackers of a walled TC to range 1. Always 0 in the shipped game. | Not implemented |
 | Hero conversion | Heroes store `convert_rate = 45` and have conversion code, but no action or AI path reaches it. Heroes never convert. | Not implemented |
@@ -1288,5 +1295,4 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
 | 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
-| 11 | Tower and Castle store `attack_range_bonus = 1` (TC 0) in `buildings.csv`, which suggests +1 range for a unit standing on one. The code that reads it was not traced. | No building range bonus (§9.1) until traced |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, bonus units, §19 #6). | No EP, no profile ranks, no shop |

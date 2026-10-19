@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.25 | **Status:** Draft
+**Version:** 1.26 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.94, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.95, `BACKGROUND.md`
 
 ---
 
@@ -259,6 +259,7 @@ pub struct BuildingRecord {
                                    // Siege Workshop, Blacksmith 1; else 0 (REQUIREMENTS.md §13.4)
     pub garrison_atk_pct:  u8,     // Tower 25, Castle 25, TC 10, else 0; read only when
                                    // MatchConfig.garrison_bonus (DIVERGENCE §18 #17; ROM value 0)
+    pub garrison_range_bonus: u8,  // Tower 1, Castle 1, else 0 (ROM attack_range_bonus); same flag
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
     pub building_category: BuildingCategory,
     pub unit_roster:       BuildingRoster,
@@ -661,7 +662,9 @@ pub enum ModifierSource {
     TerrainDef        { pct: i32 },  // only when the defender's owner is not the active player
     BuildingOccupied  { pct: i32 },  // unit on a completed building (any owner) with defense_boost > 0:
                                       // replaces TerrainDef; same active-player rule
-    TerrainRange      { delta: i32 },
+    TerrainRange      { delta: i32 },  // only when attack_range + hero RangeDelta >= 2 (REQUIREMENTS.md §9.1)
+    GarrisonRange     { delta: i32 },  // +garrison_range_bonus on a completed Tower / Castle; same >= 2 rule;
+                                      // only when MatchConfig.garrison_bonus (REQUIREMENTS.md §18 #17)
     AbilityMatchup    { pct: i32 },  // ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR,
                                       // PLAINS_CHARGE, DESERT_CHARGE, WOODSMAN
     TypeAdvantage     { pct: i32 },  // matchup table, ATK and DEF (§7.3)

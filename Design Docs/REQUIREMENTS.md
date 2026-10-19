@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.76 | **Status:** Draft
+**Version:** 0.77 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.8, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.9, `BACKGROUND.md`
 
 ---
 
@@ -292,7 +292,7 @@ Any tile containing a building costs **1 movement point** to enter, regardless o
 ### 5.4c Construction
 A new building appears at **50 HP**, unfinished. The full cost is paid at placement. An unfinished building cannot train, research, trade, or produce income.
 
-At the start of its owner's next turn, before income is collected, the building is completed if a Villager is still standing on it (any footprint tile for 2×2): it gains +50 HP (capped at 100) and earns income that same turn. If no Villager is on it, it stays unfinished. A Villager standing on it can then complete it with **Finish Building** (one action, any later turn: +50 HP, capped at 100); it earns from the next turn start. Damage taken while unfinished is kept.
+At the start of its owner's next turn, before income is collected, the building is completed if a Villager is still standing on it (any footprint tile for 2×2): it gains +50 HP (capped at 100) and earns income that same turn. Exception: a TC or Mill with inactive dependents around it (§5.6: inactive town buildings on the 8 tiles around a TC, or inactive Farms cardinally adjacent to a Mill, whoever owns them) completes **after** income is collected, then captures or reactivates them. Neither it nor those buildings earn that turn; they first earn at the next turn start. If no Villager is on it, it stays unfinished. A Villager standing on it can then complete it with **Finish Building** (one action, any later turn: +50 HP, capped at 100); it earns from the next turn start. Damage taken while unfinished is kept.
 
 ### 5.5 Tower Placement Rules
 Towers may only be placed on the four diagonal tiles adjacent to the player's Town Center.
@@ -300,7 +300,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 ### 5.6 Town Layout, Capture, and Neutral Building Rules
 - The Town Center is the anchor hub. Town Buildings extend cardinally from it; Towers occupy its four diagonals. Multiple TCs may be built; each is an independent hub.
 
-**Capture:** When a TC is destroyed, the owner's town buildings (including Towers) on the 8 tiles around it become **inactive**: still owned, but they produce nothing and cannot train. If any building was affected, a white flag is placed on the TC tile. When any player completes a new TC on the flag tile, every inactive town building on the 8 tiles around it passes to that player and becomes active again; HP is unchanged. A unit of any other player (allies included) standing on a captured building is killed. Mines, Mills, Farms, Castles and Wonders are never deactivated or captured this way. Rebuilding your own TC on your own flag reactivates your buildings.
+**Capture:** When a TC is destroyed, the owner's town buildings (including Towers) on the 8 tiles around it become **inactive**: still owned, but they produce nothing and cannot train. If any building was affected, a white flag is placed on the TC tile. When any player completes a new TC on the flag tile, every inactive town building on the 8 tiles around it passes to that player and becomes active again; HP is unchanged. A unit of any other player (allies included) standing on a captured building is killed. Mines, Mills, Farms, Castles and Wonders are never deactivated or captured this way. Rebuilding your own TC on your own flag reactivates your buildings. Completion timing at turn start: §5.4c.
 
 **White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). Disappears when all buildings in its former complex are destroyed, or immediately if the TC had no connected town buildings at destruction.
 

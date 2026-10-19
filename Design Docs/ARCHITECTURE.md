@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.8 | **Status:** Draft
+**Version:** 1.9 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.76, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.77, `BACKGROUND.md`
 
 ---
 
@@ -601,11 +601,12 @@ Each player's turn is a sequence of `apply_command` calls:
 
 **`StartOfTurn`**, in order:
 1. Clears `has_moved` and `has_acted` on the active player's units.
-2. Completes each unfinished building of the player with a Villager standing on it (+50 HP, capped at 100); unfinished buildings without one stay unfinished (REQUIREMENTS.md §5.4c).
+2. Completes each unfinished building of the player with a Villager standing on it (+50 HP, capped at 100); unfinished buildings without one stay unfinished (REQUIREMENTS.md §5.4c). A TC or Mill with inactive dependents (§19.2) is deferred to step 5.
 3. Gives each `is_newly_trained` unit +50 HP and clears the flag (REQUIREMENTS.md §7.6).
 4. Clears the player's random-event omen, applies income, resolves due `pending_research`.
-5. Rolls the player's random event (if enabled, human player, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
-6. Recomputes visibility and logs income.
+5. Completes the TCs and Mills deferred in step 2 and runs `capture_dependents` for each (§19.2). They and the buildings they take over first earn at the next `StartOfTurn`.
+6. Rolls the player's random event (if enabled, human player, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
+7. Recomputes visibility and logs income.
 
 **`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented.
 
@@ -1515,7 +1516,7 @@ When an anchor is destroyed, `deactivate_dependents`:
 1. Sets `is_active = false` and `anchor_id = None` on every own town building in the TC's 8-neighbourhood (Mill: every Farm in its 8-neighbourhood). Owners do not change.
 2. For a TC with at least one deactivated building, adds the tile to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal needs no adjacency rescan.
 
-When a TC on a flag tile, or a Mill on the old Mill's tile, is completed, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. Completion happens after income in `StartOfTurn`, so captured buildings first earn on the next turn.
+When a TC on a flag tile, or a Mill on the old Mill's tile, is completed, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. A TC or Mill that has inactive dependents (own or another player's) and completes in `StartOfTurn` does so after income (§6.4 step 5), so neither it nor the buildings it takes over earn that turn. Completed by `FinishBuilding` mid-turn, it runs `capture_dependents` at once; income starts next turn either way.
 
 ### 19.3 Villager Repair
 

@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.08 | **Status:** Draft
+**Version:** 1.09 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.39, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.40, `BACKGROUND.md`
 
 ---
 
@@ -1087,9 +1087,13 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 
 **Starting resources:** 1500 food and 1500 gold per player (the original's player constructor). Only campaign missions may set their own; a freeplay map cannot (`ROM Findings/T9.md` #17).
 
-**Starting buildings:** setup creates no buildings; players start with no Town Center. The Villager may build the first Town Center (§5.4 rule 1) on any turn; nothing forces it on turn 1. A map may pre-place units and buildings for given player slots, in every mode, as in the original (of its 35 freeplay maps, three do: two bonus-shop maps give players 1 and 2 Castles and armies, and one gives player 3 a Barracks, Stable, Blacksmith, Tower and an army). Pre-placed buildings are completed and active at 100 HP; pre-placed units follow §3.3 (100 HP, promoted to the starting age, may act on the first turn).
+**Starting buildings:** setup creates no buildings; players start with no Town Center. The Villager may build the first Town Center (§5.4 rule 1) on any turn; nothing forces it on turn 1. A map's starting position may come with pre-placed units and buildings, in every mode; the player assigned to that position gets them, and those of unused positions are not placed (DIVERGENCE §18 #22). (Of the original's 35 freeplay maps, three pre-place objects: two bonus-shop maps give Castles and armies to two players, one gives a Barracks, Stable, Blacksmith, Tower and an army to a third.) Pre-placed buildings are completed and active at 100 HP; pre-placed units follow §3.3 (100 HP, promoted to the starting age, may act on the first turn).
 
-**Start positions:** outside campaign missions, the map's starting positions are shuffled among the players at match start with the game PRNG. Map objects keep their player slot (§19 #13).
+**Start positions:** a map has 2 to 4 starting positions, at least as many as players, listed clockwise around the map, so with 4 positions the 1st and 3rd and the 2nd and 4th are diagonally opposite. Outside campaign missions they are assigned at match start with the game PRNG (DIVERGENCE §18 #22):
+- 2 players on a 4-position map: one of the two diagonal pairs at random, each player on a random end of it;
+- otherwise (3 players, 4 players, or 2 players on a 2- or 3-position map): a random set of positions, one per player, in random order.
+
+In campaign missions the mission fixes which player starts where.
 
 ### 13.3 AI Personalities & Difficulties
 Three difficulties (Easy, Medium, Hard) × three personalities:
@@ -1302,6 +1306,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 19 | Flag removal           | White flag: removed when any building completes on its tile, or when a building next to it is destroyed and none of its 8 neighbours still holds a flag (any inactive building, Mill flag or white flag). Mill flag: removed only when a building completes on its tile, never because its Farms are gone | Each flag tracks its own complex (the buildings its anchor's destruction deactivated) and is removed when its anchor is rebuilt on it or no complex member is still inactive. Another building completed on the flag tile removes the flag and the flags of its complex (those buildings stay inactive) | §5.6 |
 | 20 | Relics and inactive Churches | A relic earns in any own Church, even unfinished or inactive; Donate needs only an own Church with an empty slot; dropped relics stack on one tile; a Monk already carrying a relic can capture another (outcome untraced) | Relics earn and can be donated only in an own completed, active Church; a dropped relic goes to the nearest tile without one; a Monk carries at most one relic | §10.2 |
 | 21 | Bonus units            | Eight bonus units, locked until unlocked in the player profile (Empire Points shop, §19 #12) | Available to every player when the bonus-units match option is on (off by default and in campaigns); no profile unlock | §5.2a |
+| 22 | Start positions        | Start positions are shuffled among the players; pre-placed map objects belong to a player slot (not traced whether they follow the shuffle) | Pre-placed objects belong to a starting position and go to whoever starts there; with 2 players on a 4-position map the two starts are diagonally opposite | §13.2 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1328,5 +1333,4 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 |---|----------|--------------------|
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, and bonus units, which are a match option here, §18 #21). | No EP, no profile ranks, no shop |
-| 13 | A map's pre-placed objects belong to a player slot, and start positions are shuffled (§13.2). Not traced: whether those objects follow their player's shuffled start position, and whether pre-placed town buildings with no adjacent TC start active. Test: play map `f67b33a8` several times and check where player 3's Barracks group appears relative to player 3's start, and whether it trains. | Objects stay at their tiles and belong to the player in that slot; they start active |
 | 14 | The original also ends the game when no human player has anything left, gated on an unidentified flag (`world+0x140`, perhaps a "keep watching" or multiplayer setting; `ROM Findings/T9.md` #19). Test: in a 4-player free-for-all, lose with the human while two or more AIs survive; check whether the game ends at once or offers to keep watching. | The flag is always 0: the game ends when every human is eliminated (§13.6) |

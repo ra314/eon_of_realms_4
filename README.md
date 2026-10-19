@@ -56,8 +56,8 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 
 ## Roadmap
 
-1. ✅ Requirements document (v1.08)
-2. Architecture document (v1.39, draft)
+1. ✅ Requirements document (v1.09)
+2. Architecture document (v1.40, draft)
 3. Backend implementation in Rust, correctness first, with no Godot integration
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system

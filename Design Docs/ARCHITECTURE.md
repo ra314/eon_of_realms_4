@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.39 | **Status:** Draft
+**Version:** 1.40 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.08, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.09, `BACKGROUND.md`
 
 ---
 
@@ -1766,29 +1766,32 @@ pub struct MapFile {
     pub width:              u16,
     pub height:             u16,
     pub tiles:              Vec<TerrainType>,
-    pub starting_positions: Vec<(PlayerId, TilePos)>,
+    pub starting_positions: Vec<StartingPosition>,  // 2–4, clockwise (REQUIREMENTS.md §13.2)
     pub relics:             Vec<TilePos>,
     pub ruins:              Vec<TilePos>,
     pub pickups:            Vec<(TilePos, PickupKind)>,
     pub resource_tiles:     Vec<(TilePos, ResourceTileKind)>,
     pub fish:               Vec<TilePos>,  // NAVAL only; must be on NAVAL_ONLY terrain
-    pub objects:            Vec<MapObject>,  // pre-placed units and buildings, every mode (REQUIREMENTS.md §13.2)
+}
+
+pub struct StartingPosition {
+    pub pos:     TilePos,         // starting units are placed on and around it
+    pub objects: Vec<MapObject>,  // pre-placed units and buildings for whoever starts here, every mode
 }
 
 pub struct MapObject {
-    pub player_slot: PlayerId,
-    pub kind:        MapObjectKind,
-    pub pos:         TilePos,  // building anchor for 2×2
+    pub kind: MapObjectKind,
+    pub pos:  TilePos,  // building anchor for 2×2
 }
 
 pub enum MapObjectKind { Unit(UnitKind), Building(BuildingKind) }
 ```
 
-Validated at load: positions in bounds, no overlapping special tiles, starting positions on `buildings_allowed` terrain, `fish` tiles on `NAVAL_ONLY` terrain, `objects` on terrain their kind may occupy (buildings: `buildings_allowed` and resource tiles for Mills / Mines) with no two units or two buildings on one tile.
+Validated at load: positions in bounds, no overlapping special tiles, 2–4 starting positions, each on `buildings_allowed` terrain, `fish` tiles on `NAVAL_ONLY` terrain, `objects` on terrain their kind may occupy (buildings: `buildings_allowed` and resource tiles for Mills / Mines) with no two units or two buildings on one tile.
 
 ### 23.2 MapState Initialization
 
-`MapState::from_file(&MapFile)` copies terrain and pickups, relics, ruins and resource tiles; `units` and `buildings` start empty. `MatchInit`, outside campaign missions, shuffles `starting_positions` among the players with the game PRNG (Fisher–Yates, before any other draw), then places each player's starting units on and around their tile (REQUIREMENTS.md §13.2). It places every `MapFile.objects` entry for a player in the match at its own tile, owned by that slot: buildings completed and active at 100 HP, units at 100 HP, promoted to the starting age (REQUIREMENTS.md §3.3, §19 #13). It sets each player's food and gold to 1500, or to the mission's `initial_resources` in a campaign mission; nothing else overrides them.
+`MapState::from_file(&MapFile)` copies terrain and pickups, relics, ruins and resource tiles; `units` and `buildings` start empty. `MatchInit`, outside campaign missions, assigns starting positions with the game PRNG before any other draw (REQUIREMENTS.md §13.2, §18 #22): with 2 players and 4 positions it draws one of the pairs (0, 2) and (1, 3), then which player takes which end; otherwise it draws a random subset of positions, one per player, in random order (partial Fisher–Yates). In campaign missions player i takes position i. It then places each player's starting units on and around their position, and that position's `objects`, owned by that player: buildings completed and active at 100 HP, units at 100 HP, promoted to the starting age (REQUIREMENTS.md §3.3). Objects of unassigned positions are not placed. It sets each player's food and gold to 1500, or to the mission's `initial_resources` in a campaign mission; nothing else overrides them.
 
 ### 23.3 Procedural Maps
 

@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.80 | **Status:** Draft
+**Version:** 0.81 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.12, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.13, `BACKGROUND.md`
 
 ---
 
@@ -592,7 +592,7 @@ Max HP is a global constant (100) — not stored per unit.
 | ELITE_MANGUDAI              | 10    | 2     | 200 | 200 | 7     | 265/110    | RGD   | FIRST_STRIKE                                      | —                           |
 | ELITE_MAMELUKES             | 10    | 1     | 300 | 250 | 7     | 310/75     | CAV   | DESERT_CHARGE, SCARES_HORSES                      | —                           |
 
-Source: `units.csv` (ROM unit registry and per-unit data files). Costs are base costs, before civ deltas and techs (§6.4). Type is the combat category used by §9.5: INF, RGD (ranged), CAV or SIEGE. Hero ATK/DEF and costs: §8.2.
+Source: `units.csv` (ROM unit registry and per-unit data files). Costs are base costs, before civ deltas and techs (§6.4). Type is the combat category used by §9.5: INF, RGD (ranged), CAV or SIEGE. Hero ATK/DEF and costs: §8.2. Each hero is one record here; the ROM stores four forms (§8.2). The ROM's Minamoto forms lack the Hero Powers ability bit although his powers are defined and used; HERO_POWERS is set for him here.
 
 Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit. A gated unit needs 2 unlock points; a full unlock gives 2, a half unlock 1: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers (full), Bombard Cannons (half); SIEGE_ENG → Siege Rams, Heavy Scorpions, Trebuchet (full), Bombard Cannons (half). Bombard Cannons therefore need both CHEMISTRY and SIEGE_ENG.
 
@@ -644,7 +644,7 @@ A power can be activated only if its condition holds at the hero's current tile 
 - *On a Town Center* means the hero stands on its owner's live Town Center at activation; at purchase time the hero must still stand on a Town Center.
 
 ### 8.2 Hero Combat Stats & Growth
-Each hero has four per-age forms with stored stats (`heroes.csv`). A hero changes form on age advance by the promotion rule of §3.3.
+In the original each hero is four per-age unit records (forms) with stored stats (`heroes.csv`), chained by the promotion rule of §3.3. The forms differ only in ATK, DEF, stored cost and age tag. This implementation keeps one unit record per hero and stores ATK/DEF per age: a hero always uses the stats for its owner's current age, including a hero placed by a scenario or retrained (§8.4).
 
 | Hero                  | Dark ATK/DEF | Feudal ATK/DEF | Castle ATK/DEF | Imperial ATK/DEF |
 |-----------------------|--------------|----------------|----------------|------------------|
@@ -654,12 +654,12 @@ Each hero has four per-age forms with stored stats (`heroes.csv`). A hero change
 | Saladin               | 180 / 280    | 225 / 320      | 270 / 360      | 315 / 400        |
 | Richard the Lionheart | 200 / 280    | 250 / 320      | 300 / 360      | 350 / 400        |
 
-\* In the original, Joan's Feudal, Castle and Imperial forms are all tagged with the Imperial Age only, so the promotion rule (§3.3) turns her Dark form into the Feudal one and she stays at 250 / 400 for the rest of the game. This implementation tags each form with its own age, so Joan promotes every age like the other heroes. (DIVERGENCE §18 #13)
+\* In the original, Joan's Feudal, Castle and Imperial forms are all tagged with the Imperial Age only, so the promotion rule (§3.3) turns her Dark form into the Feudal one and she stays at 250 / 400 for the rest of the game. Here hero stats follow the owner's age, so Joan gains stats every age like the other heroes. (DIVERGENCE §18 #13)
 
-Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; how these costs are used is open (§19).
+Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; how these costs are used is open (§19). Heroes can only be retrained at a Church (§8.4), which needs the Castle Age, so the Dark and Feudal costs can never apply.
 
 ### 8.3 Hero Power Reference
-Source: `heroes.csv`. Powers are the same in all four forms of a hero.
+Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 
 **Joan of Arc (Franks)**
 
@@ -1205,7 +1205,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
-| 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Each form tagged with its own age; Joan promotes every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
+| 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 
 ---
@@ -1216,7 +1216,7 @@ To verify against the original game (emulator) or decide.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in. | §8.4: retrained at a Church for 750 / 750; enters in the form for the current age |
+| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). Not traced: whether and where the original lets a player (re)train a hero, what it costs, and which form a hero obtained after the Dark Age starts in. | §8.4: retrained at a Church for 750 / 750; uses current-age stats (§8.2) |
 | 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
 | 3 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |

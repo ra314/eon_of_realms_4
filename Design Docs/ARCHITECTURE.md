@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.12 | **Status:** Draft
+**Version:** 1.13 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.80, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.81, `BACKGROUND.md`
 
 ---
 
@@ -1711,7 +1711,7 @@ Static data lives in RON files under `aok-engine/data/`, one file per table, loa
 
 Naval records (REQUIREMENTS.md §17) live in the same files and are filtered out at load when `NAVAL` is off (§4.3).
 
-**Bootstrap.** `tools/csv_to_ron.py` wrote the first draft of the generated tables from `Design Docs/*.csv`, keeping only rows with an `our_name` and converting ROM names to ours. It also checked once that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one). From then on the RON files are the source: they are edited by hand and never regenerated over. The script is kept for reference and is not run by the build or CI.
+**Bootstrap.** `tools/csv_to_ron.py` wrote the first draft of the generated tables from `Design Docs/*.csv`, keeping only rows with an `our_name` and converting ROM names to ours. Each hero's four ROM forms in `heroes.csv` become one `UnitRecord` plus `CivRecord.hero_age_stats` (REQUIREMENTS.md §8.2); Minamoto gets `HERO_POWERS`, which the ROM forms lack (§7.5). It also checked once that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one). From then on the RON files are the source: they are edited by hand and never regenerated over. The script is kept for reference and is not run by the build or CI.
 
 **Divergences.** A value that differs from the ROM carries a `// DIVERGENCE §18 #n` comment in the RON (REQUIREMENTS.md §18).
 

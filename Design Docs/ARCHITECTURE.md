@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.32 | **Status:** Draft
+**Version:** 1.33 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.01, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.02, `BACKGROUND.md`
 
 ---
 
@@ -938,7 +938,7 @@ Per-building order (REQUIREMENTS.md §5.8), integer, flooring:
 3. **Scale by HP:** `v = b × current_hp / 100`.
 4. **Round:** round `v` up to a multiple of 5.
 
-Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over own completed, active Churches with `has_relic`, rounded up to a multiple of 5 once; no HP scaling, no gold %.
+Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over own completed, active Churches with `has_relic` (DIVERGENCE §18 #20), rounded up to a multiple of 5 once; no HP scaling, no gold %.
 
 When NAVAL is enabled: for each own `UnitInstance` with `FISHING_NET` on a `MapState.fish` tile, +150 food is added (scaled by the boat's `current_hp / 100`).
 
@@ -1586,7 +1586,7 @@ When an anchor is destroyed, `deactivate_dependents`:
 1. Sets `is_active = false` and `anchor_id = None` on every own town building in the TC's 8-neighbourhood (Mill: every Farm in its 8-neighbourhood). Owners do not change.
 2. For a TC with at least one deactivated building, inserts `MapState.white_flag_tiles[tile]` = the set of deactivated `BuildingId`s (its complex). For a Mill with at least one deactivated Farm, inserts `MapState.mill_flag_tiles[tile]` likewise.
 
-When a Church is destroyed, its relic (if any) is added to `MapState.relics` on its tile, or the nearest tile without one (REQUIREMENTS.md §10.2). A deactivated Church keeps its relic; it earns nothing until the Church is active again.
+When a Church is destroyed, its relic (if any) is added to `MapState.relics` on its tile, or the nearest tile without one (REQUIREMENTS.md §10.2, DIVERGENCE §18 #20; the original lets relics stack). A deactivated Church keeps its relic; it earns nothing until the Church is active again.
 
 When a TC or Mill completes with inactive dependents around it, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. A TC or Mill that has inactive dependents (own or another player's) and completes in `StartOfTurn` does so after income (§6.4 step 5), so neither it nor the buildings it takes over earn that turn. Completed by `FinishBuilding` mid-turn, it runs `capture_dependents` at once; income starts next turn either way.
 

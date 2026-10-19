@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.01 | **Status:** Draft
+**Version:** 1.02 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.32, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.33, `BACKGROUND.md`
 
 ---
 
@@ -319,7 +319,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included) that still belongs to a flag's complex. A Mill flag is placed only if the destroyed Mill deactivated at least one Farm; those Farms are its complex. It is removed when a Mill is completed on it, or when no Farm of its complex is still inactive (destroyed, or captured by another Mill). If any other building is completed on the Mill flag tile, the Mill flag is removed and its Farms lose their flags; they stay inactive, and a Mill completed next to one still captures it (§5.6 Mill-Farm capture). (DIVERGENCE §18 #19)
 
-**Relic in a neutral Church:** The relic remains in place and earns nothing. No Monk can take it out; it is freed only when the Church is destroyed (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
+**Relic in a neutral Church:** The relic remains in place and earns nothing (DIVERGENCE §18 #20). No Monk can take it out; it is freed only when the Church is destroyed (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
 
 **Tower defense:** Each completed, active Tower gives +25% DEF to every building cardinally adjacent to it, whatever the owner of either. There is no cap. Towers sit on the TC's diagonals and town buildings on its cardinals, so in normal play a building touches at most two Towers (+50%).
 
@@ -865,13 +865,13 @@ A Monk heals once per turn, using its action. The target must be a friendly unit
 
 ### 10.2 Relics
 - Static map objects. Moving onto or through a relic's tile does nothing.
-- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes the relic lying on its own tile (distance 0). A Monk carries at most one relic. Standing on a Church's tile, it can also take the relic out of an **active own** Church; the original does not allow this. (DIVERGENCE §18 #15) A relic in an inactive Church cannot be taken out by anyone until the Church is destroyed (as in the original: a housed relic is held by the Church and only the Church's destruction releases it, `ROM Findings/T9.md` #12).
-- **Donate Relic** (a Monk action): a Monk carrying a relic puts it into the own completed, active Church it is standing on (distance 0), if that Church holds no relic.
+- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes the relic lying on its own tile (distance 0). A Monk carries at most one relic; Capture Relic is not offered while it carries one. (DIVERGENCE §18 #20) Standing on a Church's tile, it can also take the relic out of an **active own** Church; the original does not allow this. (DIVERGENCE §18 #15) A relic in an inactive Church cannot be taken out by anyone until the Church is destroyed (as in the original: a housed relic is held by the Church and only the Church's destruction releases it, `ROM Findings/T9.md` #12).
+- **Donate Relic** (a Monk action): a Monk carrying a relic puts it into the Church it is standing on (distance 0) if that Church is its own, completed and active, and holds no relic. (DIVERGENCE §18 #20)
 - Each action uses the Monk's action for the turn.
 - **A Church holds at most one relic.**
-- If the carrier is killed, the relic drops on its tile; if the Church holding it is destroyed, the relic drops on the Church's tile. A relic that would land on a tile already holding one goes to the nearest tile without one.
+- If the carrier is killed, the relic drops on its tile; if the Church holding it is destroyed, the relic drops on the Church's tile. A relic that would land on a tile already holding one goes to the nearest tile without one. (DIVERGENCE §18 #20)
 - A converted Monk keeps its relic, which changes sides with it (§10.3).
-- Held in an own active Church: **+200 gold/turn** per relic. (DIVERGENCE §18 #10) A relic in an inactive Church earns nothing.
+- Held in an own active Church: **+200 gold/turn** per relic. (DIVERGENCE §18 #10) A relic in an inactive or unfinished Church earns nothing. (DIVERGENCE §18 #20)
 - `ILLUMINATION` tech: +50% relic gold, i.e. **300 gold/turn** per relic.
 - Relic gold is summed over all housed relics, then rounded up to a multiple of 5. It is not scaled by the Church's HP and not affected by gold income techs or civ bonuses (§5.8).
 - A relic carried by a Monk earns nothing but gives that Monk +15 conversion chance (§10.3).
@@ -1269,6 +1269,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 17 | Garrison bonus         | ATK bonus always 0 and building range bonus never read: an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC; +1 range for units with range ≥ 2 on a Tower or Castle (the ROM's `attack_range_bonus`) | §9.1, §9.4 |
 | 18 | Genghis Khan Castle form | The respawn / starting-hero table gives the Mongols Genghis's Imperial form in the Castle Age (1000 / 1000, 245 / 350) | Castle form like every other hero (750 / 750, 210 / 315) | §8.4 |
 | 19 | Flag removal           | White flag: removed when any building completes on its tile, or when a building next to it is destroyed and none of its 8 neighbours still holds a flag (any inactive building, Mill flag or white flag). Mill flag: removed only when a building completes on its tile, never because its Farms are gone | Each flag tracks its own complex (the buildings its anchor's destruction deactivated) and is removed when its anchor is rebuilt on it or no complex member is still inactive. Another building completed on the flag tile removes the flag and the flags of its complex (those buildings stay inactive) | §5.6 |
+| 20 | Relics and inactive Churches | A relic earns in any own Church, even unfinished or inactive; Donate needs only an own Church with an empty slot; dropped relics stack on one tile; a Monk already carrying a relic can capture another (outcome untraced) | Relics earn and can be donated only in an own completed, active Church; a dropped relic goes to the nearest tile without one; a Monk carries at most one relic | §10.2 |
 
 
 ### 18.1 Unused Content in the Original

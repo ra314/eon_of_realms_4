@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.91 | **Status:** Draft
+**Version:** 0.92 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.22, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.23, `BACKGROUND.md`
 
 ---
 
@@ -127,7 +127,7 @@ Only techs whose `min_age` matches the player's **current age** count toward the
 
 - New buildings, units, and techs become available.
 - Promotion: on advancing to age N, each unit with a `promoted_unit` becomes that unit if its own `age` set (§7.3) contains age N−1 but not age N. Promotion is instant and free, at most one step per advance, and the next step is tested against the new unit's ages. Example: Archers (Feudal and Castle) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over; ATK, DEF, range, move, sight and abilities become the new unit's. Units placed by a scenario that starts in a later age are promoted the same way, age by age.
-- Units placed at match start (freeplay starting units, scenario and mission units) start at 100 HP unless the scenario sets a lower HP, and may act on their owner's first turn. §7.6 applies only to trained units (the original sets 50 HP only in its paid-training path).
+- Units placed at match start (freeplay starting units, scenario and mission units) start at 100 HP and may act on their owner's first turn. §7.6 applies only to trained units (the original sets 50 HP only in its paid-training path).
 - Hero ATK/DEF update to new age values (§8.2).
 - Starting a scenario in a later age grants all prior-age techs automatically.
 
@@ -613,7 +613,7 @@ All units, including heroes retrained at a Church, enter the map on the training
 
 ### 7.8 Unit Passability
 - A unit may not end its move on a tile occupied by another unit or building.
-- A unit may pass through tiles occupied by friendly units (allies included, §19) but not enemy-occupied tiles.
+- A unit may pass through tiles occupied by friendly units (allies included) but not enemy-occupied tiles.
 - Two units can never occupy the same tile simultaneously.
 
 ### 7.9 Unit Merging
@@ -804,7 +804,7 @@ DEF % of the target:
 - 0 in total when the striker is not a combat unit (e.g. a Villager);
 - otherwise: type advantage from the target's side, only when the striker is a unit (§9.5); ability bonuses (§7.4); research; veteran bonus; hero power DEF bonuses, only if positive; random-event omen;
 - units only, and only when the target's owner is **not** the player whose turn it is: the location bonus. This is the terrain DEF% of the target's tile, replaced by the DEF% of a completed building on that tile (any owner) when that value is above 0. A unit of the active player that is countered gets no terrain or building DEF;
-- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6), and the Town Center "wall bonus" for TCs and the 1×1 town buildings next to a TC. The original has this term, but its inputs are not traced, so it counts as 0 until §19 #3 is resolved.
+- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6). (The original also adds a Town Center "wall bonus" that is always 0, §18.1.)
 
 ### 9.5 Attack Advantages & Matchup Modifiers
 
@@ -977,7 +977,7 @@ Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and P
 | PRINTING       | Church         | 250 / 750  | Monks/Elite Monks conversion +10% of base (§10.3) |
 | ILLUMINATION   | Church         | 250 / 750  | Relic gold income +50%                                                                              |
 | FAITH          | Church         | 250 / 750  | Monks/Elite Monks +25% DEF                                                                          |
-| TREAD_CRANE    | University     | 250 / 750  | Building cost reduced (flat, §6.4) |
+| TREAD_CRANE    | University     | 250 / 750  | Building cost reduced (flat, §6.4); the original's AI never researches it |
 | SIEGE_ENG      | University     | 250 / 750  | Unlocks Heavy Scorpions, Siege Rams, Trebuchets; half-unlocks Bombard Cannons (§7.5) |
 | ARCHITECTURE   | University     | 250 / 750  | All buildings +5% DEF                                                                               |
 | CHEMISTRY      | University     | 250 / 750  | Unlocks Hand Cannoneers; half-unlocks Bombard Cannons (§7.5) |
@@ -1227,7 +1227,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 | 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
-| 16 | Random events for AI   | Human players only; also skipped in an unidentified network-session state | Every player, AI included, in every non-campaign game | §12.1 |
+| 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1236,9 +1236,11 @@ Present in the ROM but unreachable or inert in the shipped game. Not implemented
 | Content | In the ROM | Status here |
 |---|---|---|
 | Elite Light Cavalry | Unit record (Imperial, 150 / 150, cost 195 / 50). No building, Market list or promotion leads to it: Light Cavalry promotes to Knights. | Not implemented |
-| Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and no tech writes those stats, so it is always 0. | Not implemented; TODO.txt §1.6 |
+| Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and stats 7 / 8 appear in no data file, so it is always 0. It is the only wired part of an unfinished "attack building" feature, with the building range bonus (below) and unreferenced Tower / Castle shooting code. | Not implemented |
 | Building range bonus | Tower and Castle store `attack_range_bonus = 1`; the code that reads it was not traced, so it may or may not be live. | Not implemented until traced (§19 #11) |
 | "On a Church or Wonder" hero power condition | A power condition exists for a hero standing on an own Church or Wonder; none of the five heroes uses it. | Not implemented |
+| TC walls | Debug-only "Build Walls" / "Upgrade Walls" buttons that the UI never offers. Each purchase would add TC `+0x130` (never written) to the DEF % of the TC and its town buildings, and force attackers of a walled TC to range 1. Always 0 in the shipped game. | Not implemented |
+| Hero conversion | Heroes store `convert_rate = 45` and have conversion code, but no action or AI path reaches it. Heroes never convert. | Not implemented |
 | "Upgrade" command | An unlocalised menu action that promotes a unit for free, with no age check; looks like a debug command. | Not implemented |
 | Terrain `specials` key | Stored per terrain but never read; the terrain flag `0dce6960` is false on all 17 terrains. | Not implemented |
 
@@ -1246,18 +1248,13 @@ Present in the ROM but unreachable or inert in the shipped game. Not implemented
 
 ## 19. Open Questions
 
-To verify against the original game (emulator) or decide.
+To verify against the original game (emulator) or decide. Resolved rows are removed; numbers are not reused.
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
 | 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). The manual says a dead hero can be resurrected at a Church in single scenarios; the ROM code, its cost and whether cost modifiers apply were not traced. | §8.4: offered by a Church; cost is the stored cost for the owner's age (Castle 750 / 750, Imperial 1000 / 1000) through §6.4; current-age stats |
-| 2 | The tech-tree button for TREAD_CRANE targets an id that is not a research record, so the original's UI may never let a player start it (the research record itself exists). | TREAD_CRANE is researchable |
-| 3 | Town Centers add a "wall bonus" to their own DEF and to adjacent town buildings: TC field × number of times something was bought from that TC. The source of the field was not traced. | No TC wall bonus until traced |
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
-| 5 | The hero constructor marks the power as already used, so a newly created hero may be unable to use a power until after its owner's first end of turn. Not checked in-game (scenario start, respawn). | Powers usable from the hero's first turn |
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
-| 7 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |
 | 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |
-| 9 | Moving through tiles held by allied units was not traced. | Allowed: friendly (same-team) units do not block movement (§7.8) |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
 | 11 | Tower and Castle store `attack_range_bonus = 1` (TC 0) in `buildings.csv`, which suggests +1 range for a unit standing on one. The code that reads it was not traced. | No building range bonus (§9.1) until traced |

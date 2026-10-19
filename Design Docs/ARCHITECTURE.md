@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.22 | **Status:** Draft
+**Version:** 1.23 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.91, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.92, `BACKGROUND.md`
 
 ---
 
@@ -1260,6 +1260,8 @@ pub fn next_ai_command(
 
 The caller submits each returned command through its `GameSession` and calls again until `None`, then submits `EndTurn`. Online, only the host does this (§12.1), so the AI's own code need not be deterministic across machines; its moves reach clients as ordinary commands.
 
+The AI never researches TREAD_CRANE, as in the original (its research tree has no TREAD_CRANE record).
+
 The AI has its own PRNG, seeded at the start of its turn from `match_id`, `round_number`, and `player_id`. It is not stored in `GameState` or the log; replays re-apply the logged AI commands without running the AI.
 
 ### 14.2 Personalities
@@ -1639,8 +1641,7 @@ pub struct MissionConfig {
 pub struct StartingUnit {
     pub player_id: PlayerId,
     pub kind:      UnitKind,
-    pub pos:       TilePos,
-    pub hp:        u32,  // default 100; may act on the first turn (REQUIREMENTS.md §3.3)
+    pub pos:       TilePos,  // placed at 100 HP; may act on the first turn (REQUIREMENTS.md §3.3)
 }
 ```
 

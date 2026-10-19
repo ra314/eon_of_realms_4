@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.02 | **Status:** Draft
+**Version:** 1.03 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.33, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.34, `BACKGROUND.md`
 
 ---
 
@@ -123,7 +123,7 @@ Dark Age → Feudal Age → Castle Age → Imperial Age
 Only techs whose `min_age` matches the player's **current age** count toward the threshold. Hidden civ techs (§2.2) never count. Source: `ages.csv`. Age advancement costs are never discounted (the Mongol research discount and Patron of the Arts apply to techs only).
 
 ### 3.3 Effects on Advance
-**Timing:** advancing works like research (§11.1), as in the original, where Age Up is a research record. The player pays when they choose Age Up at a Town Center; the new age and every effect below take hold at the start of their next turn. Until then the player stays in the current age. Age Up uses the player's one research per turn (§11.1), so no tech can be started in the same turn.
+**Timing:** advancing works like research (§11.1), as in the original, where Age Up is a research record. The player pays when they choose Age Up at a Town Center; the new age and every effect below take hold at the start of their next turn. Until then the player stays in the current age. Age Up uses the player's one research per turn (§11.1), so no tech can be started in the same turn unless it is cancelled first (full refund, §11.1).
 
 - New buildings, units, and techs become available.
 - Promotion: on advancing to age N, each unit with a `promoted_unit` becomes that unit if its own `age` set (§7.3) contains age N−1 but not age N. Promotion is instant and free, at most one step per advance, and the next step is tested against the new unit's ages. Example: Archers (Feudal and Castle) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over; ATK, DEF, range, move, sight and abilities become the new unit's. Units placed by a scenario that starts in a later age are promoted the same way, age by age.
@@ -906,6 +906,14 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 **Timing:** Cost paid when research begins; effects become active at the start of the **following turn**.
 
 **One research per turn:** a player can have one research pending at a time, tech or Age Up (§3.3), as in the original (a single pending-research slot per player). Since it completes at the next turn start, this is one research per turn. A tech granted by a Ruin (§12.2) completes instantly and does not use the slot.
+
+**Cancel and swap:** during the turn it was chosen, the player may cancel the pending research, tech or Age Up. The refund is exactly the food and gold that were paid for it, and the slot is free again, so another tech or Age Up can be chosen that turn. Choosing a different tech is a cancel followed by a new choice. Techs: `ResearchDB::CancelPendingResearch` (`ROM Findings/T9.md` #13); Age Up: from play.
+
+No money can be gained this way:
+- The refund is the recorded amount paid, never a recomputed price. Discounts (Mongol, Patron of the Arts) are refunded at the discounted price.
+- A research can be cancelled at most once; the slot is empty afterwards.
+- Cancelling is possible only in the turn the research was chosen, before it completes and before any of its effects apply. Age Up pays its cost and has no other effect until it completes (§3.3).
+- Treasury caps apply to the refund as to any gain (999,999).
 
 **Age-scoped effects:** an effect written "Age N" applies only while the researching player is in Age N. It stops applying when the player advances (e.g. SCALE_MAIL helps Infantry only during the Feudal Age; CHAIN_MAIL takes over in the Castle Age).
 

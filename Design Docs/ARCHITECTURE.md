@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.33 | **Status:** Draft
+**Version:** 1.34 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.02, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.03, `BACKGROUND.md`
 
 ---
 
@@ -550,6 +550,7 @@ pub enum Command {
     FinishBuilding   { builder_id: UnitId },  // completes the unfinished building under the builder
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
+    CancelResearch   { player_id: PlayerId },  // tech or age advance chosen this turn; refunds PendingResearch.paid (§8.6)
     TradeResources   { player_id: PlayerId, receive: ResourceKind },  // receives exactly 100; pays the other resource (REQUIREMENTS.md §6.3)
     EmbarkUnit       { unit_id: UnitId, transport_id: UnitId },
     DisembarkUnit    { unit_id: UnitId, target_pos: TilePos },
@@ -952,7 +953,9 @@ pub fn tech_cost(state: &GameState, data: &GameData, player_id: PlayerId, tech_i
 pub fn apply_pending_research(state: &GameState, data: &GameData, player_id: PlayerId) -> Vec<TechEffect>
 ```
 
-`StartResearch` deducts cost and sets `PlayerState.pending_research = Some(PendingResearch { kind: Tech(tech_id), ready_after: round_number })`. It and `BeginAgeAdvance` are rejected while `pending_research` is `Some` (REQUIREMENTS.md §11.1). `StartOfTurn` resolves it when `round_number > ready_after`, i.e. at the researching player's next turn, and clears it. A Ruin's free tech (§8.11) is applied at once and never uses this slot.
+`StartResearch` deducts cost and sets `PlayerState.pending_research = Some(PendingResearch { kind: Tech(tech_id), ready_after: round_number, paid })`, where `paid` is the cost actually deducted. It and `BeginAgeAdvance` are rejected while `pending_research` is `Some` (REQUIREMENTS.md §11.1). `StartOfTurn` resolves it when `round_number > ready_after`, i.e. at the researching player's next turn, and clears it. A Ruin's free tech (§8.11) is applied at once and never uses this slot.
+
+`CancelResearch` (tech or age advance, REQUIREMENTS.md §11.1) is valid only for the active player, with `pending_research == Some(p)` and `p.ready_after == round_number` (chosen this turn). It adds `p.paid` back to food and gold, capped at 999,999, and sets `pending_research = None`. Nothing else is touched: until `StartOfTurn` resolves it, a pending research or age advance has no effect besides the payment. The refund is the stored amount, not a recomputed price, and the slot is cleared in the same step, so a cancel can never return more than was paid or be repeated (test: start, cancel, start again with and without a discount active; the treasury must end where it started, less the last price).
 
 ### 8.7 Age Advance (`systems/age.rs`)
 
@@ -963,7 +966,7 @@ pub fn auto_upgrade_list(
 ) -> Vec<(UnitId, UnitKind)>
 ```
 
-`age_advance_eligible` counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2) and is false while the player has any `pending_research`. `BeginAgeAdvance` pays the cost and sets `pending_research` to `PendingResearch { kind: AgeAdvance, .. }`; `StartOfTurn` completes it (REQUIREMENTS.md §3.3) and applies `auto_upgrade_list` for the new age.
+`age_advance_eligible` counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2) and is false while the player has any `pending_research`. `BeginAgeAdvance` pays the cost and sets `pending_research` to `PendingResearch { kind: AgeAdvance, paid, .. }` (cancellable like a tech, §8.6); `StartOfTurn` completes it (REQUIREMENTS.md §3.3) and applies `auto_upgrade_list` for the new age.
 
 `auto_upgrade_list` returns `(unit, promoted_kind)` for each unit with a `promoted_unit` whose `age_bits` contain the previous age but not `new_age` (REQUIREMENTS.md §3.3). The apply step swaps `kind`, ORs the new kind's `ages` into `age_bits`, and keeps HP, `battles_entered`, and position. One step per advance. Hero stats follow from `hero_age_stats[age]` with no extra state, so every hero, Joan included, gains stats each age (REQUIREMENTS.md §18 #13). Market offers are refreshed after the age changes (§8.10).
 
@@ -1502,6 +1505,7 @@ pub enum ModifierLabel {
 pub struct PendingResearch {
     pub kind:        PendingKind,
     pub ready_after: u32,  // round_number at submission; effect active when state.round_number > ready_after
+    pub paid:        ResourceCost,  // exactly what was deducted; the CancelResearch refund (§8.6)
 }
 
 pub enum PendingKind { Tech(TechId), AgeAdvance }

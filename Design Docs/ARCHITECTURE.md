@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.19 | **Status:** Draft
+**Version:** 1.20 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.89, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.90, `BACKGROUND.md`
 
 ---
 
@@ -536,7 +536,7 @@ pub enum Command {
     FinishBuilding   { builder_id: UnitId },  // completes the unfinished building under the builder
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
-    TradeResources   { player_id: PlayerId, give: ResourceKind, receive: ResourceKind },
+    TradeResources   { player_id: PlayerId, receive: ResourceKind },  // receives exactly 100; pays the other resource (REQUIREMENTS.md §6.3)
     EmbarkUnit       { unit_id: UnitId, transport_id: UnitId },
     DisembarkUnit    { unit_id: UnitId, target_pos: TilePos },
     BeginAgeAdvance  { player_id: PlayerId },  // pays now; completes at the next StartOfTurn (§8.7)

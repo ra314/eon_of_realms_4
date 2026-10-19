@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.89 | **Status:** Draft
+**Version:** 0.90 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.19, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.20, `BACKGROUND.md`
 
 ---
 
@@ -398,7 +398,7 @@ repair_cost = floor(build_cost × (100 − current_hp) / 100)
 - Income is reported via message log each turn.
 
 ### 6.3 Resource Trading
-Town Centers support food ↔ gold trading. Owning a completed, active Market improves the rate once (however many Markets), and so does each of TRADING / BANKING / GUILDS (and OPEN_PORTS when NAVAL is enabled, §17.5). Both directions use the same rate; there is no fee.
+Town Centers support food ↔ gold trading: the player must own at least one completed, active Town Center. Each trade receives exactly **100** of the chosen resource and pays the other at the current rate. To trade more, the player repeats the trade; there is no per-turn limit and no unit or building action is used. Owning a completed, active Market improves the rate once (however many Markets), and so does each of TRADING / BANKING / GUILDS (and OPEN_PORTS when NAVAL is enabled, §17.5). Both directions use the same rate; there is no fee.
 
 **Trade rate formula:**
 
@@ -407,7 +407,7 @@ give_amount = 250 − (25 × num_trade_improvements)      // per 100 received
 receive_amount = 100
 ```
 
-For other amounts the price is `floor(rate × amount / 256)` with `rate = 640 − 64 × num_trade_improvements`.
+The original computes the price as `floor(rate × amount / 256)` with `rate = 640 − 64 × num_trade_improvements`; with the fixed amount of 100 this is the give amount above.
 
 | Improvements          | Give | Receive | Notes      |
 |-----------------------|------|---------|------------|

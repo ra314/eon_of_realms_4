@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.90 | **Status:** Draft
+**Version:** 0.91 | **Status:** Draft
 
 **Companion documents:** `ARCHITECTURE.md` v1.20, `BACKGROUND.md`
 
@@ -988,7 +988,7 @@ Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and P
 ## 12. Random Events & Ruins
 
 ### 12.1 Random Events
-When enabled, a random event may fire at the start of a local human player's turn, rolled independently per player: from Day 3, with a 12% chance per turn. AI players never get random events, and there are none in campaign missions. The effect applies to that player only.
+When enabled, a random event may fire at the start of any player's turn, human or AI, in single player, hotseat and online games, rolled independently per player: from Day 3, with a 12% chance per turn. There are none in campaign missions. The effect applies to that player only. (DIVERGENCE §18 #16: the original never gives AI players random events.)
 
 When an event fires, one of 10 events is picked with equal odds (10% each):
 
@@ -1227,6 +1227,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 | 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
+| 16 | Random events for AI   | Human players only; also skipped in an unidentified network-session state | Every player, AI included, in every non-campaign game | §12.1 |
 
 
 ### 18.1 Unused Content in the Original

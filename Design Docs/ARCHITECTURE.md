@@ -2,7 +2,7 @@
 ## Architecture Document
 **Version:** 1.20 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.90, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.91, `BACKGROUND.md`
 
 ---
 
@@ -609,7 +609,7 @@ Each player's turn is a sequence of `apply_command` calls:
 3. Gives each `is_newly_trained` unit +50 HP and clears the flag (REQUIREMENTS.md §7.6).
 4. Sets the player's `omen_pct` to 0, applies income, resolves the player's `pending_research` if due (a tech, or an age advance, §8.7).
 5. Completes the TCs and Mills deferred in step 2 and runs `capture_dependents` for each (§19.2). They and the buildings they take over first earn at the next `StartOfTurn`.
-6. Rolls the player's random event (if enabled, human player, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
+6. Rolls the player's random event (if enabled, any player including AI, not a campaign, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
 7. Recomputes visibility and logs income.
 
 **`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented.

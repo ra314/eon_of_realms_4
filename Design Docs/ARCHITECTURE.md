@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.20 | **Status:** Draft
+**Version:** 1.21 | **Status:** Draft
 
 **Companion documents:** `REQUIREMENTS.md` v0.91, `BACKGROUND.md`
 
@@ -129,6 +129,7 @@ aok-engine/src/
 │   └── message.rs        # MessageLogEntry, MessageKind
 ├── replay/
 │   ├── log.rs            # ActionEntry, ActionLog
+│   ├── session.rs        # GameSession: apply_command + log + save callback (§6.3a)
 │   └── playback.rs       # replay_to()
 ├── net/
 │   ├── protocol.rs       # ClientMessage, ServerMessage
@@ -400,7 +401,7 @@ When an experiment flag (currently only `NAVAL`) is off, its records are filtere
 
 ### 5.1 GameState
 
-`GameState` is the root of all mutable match state and is fully `Serialize + Deserialize`. Every field that affects resolution lives here. `ActionLog` is not a field; `GameEngine` (§13.1) and `SaveFile` (§10.3) hold it alongside `GameState`.
+`GameState` is the root of all mutable match state and is fully `Serialize + Deserialize`. Every field that affects resolution lives here. `ActionLog` is not a field; `GameSession` (§6.3a) and `SaveFile` (§10.3) hold it alongside `GameState`.
 
 ```rust
 pub struct GameState {
@@ -574,7 +575,6 @@ It runs twice per player command: once in the UI or network layer (advisory, for
 ```rust
 pub fn apply_command(
     state: GameState,
-    log:   &mut ActionLog,
     data:  &GameData,
     input: &EngineCommand,
 ) -> Result<(GameState, Vec<GameEvent>), CommandError>
@@ -585,11 +585,35 @@ The only function that produces a new `GameState`. Steps:
 1. Re-validates the command (for `EngineCommand::Player`). `EngineCommand::Internal` steps are not subject to player-command validation.
 2. Applies all state mutations.
 3. Produces `Vec<GameEvent>` (audio cues, message log entries, visibility updates).
-4. Appends the `EngineCommand` + PRNG snapshot to `log` as an `ActionEntry`.
-5. Appends that `ActionEntry` to the save file via a registered I/O callback (append-only; the engine never re-serializes full state per command — see §10.2).
-6. Returns `(GameState, Vec<GameEvent>)`.
+4. Returns `(GameState, Vec<GameEvent>)`.
 
-`GameState` is taken by value and consumed.
+`GameState` is taken by value and consumed. `apply_command` does no logging and no I/O, so replays (§11.2) can call it freely. Recording a live match is `GameSession`'s job (below).
+
+### 6.3a GameSession
+
+```rust
+// replay/session.rs
+pub struct GameSession {
+    pub state:    GameState,
+    pub log:      ActionLog,
+    on_entry:     Option<Box<dyn FnMut(&ActionEntry)>>,  // save-file append (§10.2)
+}
+
+impl GameSession {
+    pub fn new(seed_state: GameState, on_entry: Option<Box<dyn FnMut(&ActionEntry)>>) -> Self
+    pub fn from_log(log: ActionLog, data: &GameData, on_entry: Option<Box<dyn FnMut(&ActionEntry)>>) -> Self  // load: replay_to the end
+    pub fn submit(&mut self, data: &GameData, cmd: EngineCommand) -> Result<Vec<GameEvent>, CommandError>
+}
+```
+
+`submit` is how a live match advances:
+
+1. Snapshots `state.prng`.
+2. Calls `apply_command`. On error, nothing changes and nothing is recorded.
+3. On success, appends `ActionEntry { command, prng_snapshot, .. }` to `log` and passes it to `on_entry`, which appends it to the save file (append-only; full state is never re-serialized per command).
+4. Returns the events.
+
+`GameEngine` (§13.1), `MatchServer` and each online client (§12.1) hold a `GameSession`. Tests and replays without recording call `apply_command` directly.
 
 ### 6.4 Turn Lifecycle
 
@@ -1055,9 +1079,9 @@ Every saved blob starts with `format_version: u32`. Migration is to be defined b
 
 ### 10.2 Auto-Save Model
 
-Append-only. `aok-gdext` registers an I/O callback at startup. After each `apply_command`, the engine passes it the new `ActionEntry`, which is appended to the save file. The engine does no I/O itself.
+Append-only. `aok-gdext` passes an I/O callback to `GameSession` (§6.3a). After each successful `GameSession::submit`, the session passes it the new `ActionEntry`, which is appended to the save file. The engine does no I/O itself, and replays never call the callback.
 
-Loading replays the `ActionLog` from its seed state (§11.2). In multiplayer the host's save is authoritative.
+Loading builds a `GameSession` with `GameSession::from_log`, which replays the `ActionLog` from its seed state (§11.2) without recording anything. In multiplayer the host's save is authoritative.
 
 ### 10.3 What Is Saved
 
@@ -1104,7 +1128,7 @@ pub struct ActionLog {
 
 ### 11.2 Forward and Backward Scrubbing
 
-Both directions re-execute `apply_command` from the seed state. Mutations are never inverted.
+Both directions re-execute `apply_command` from the seed state, without logging or saving (§6.3). Mutations are never inverted.
 
 ```rust
 /// State after applying the first `entry_count` entries.
@@ -1120,8 +1144,8 @@ Each backward step costs O(N) in log length, so stepping back through a whole ma
 From any scrub point the player may branch into a live session:
 
 1. Scrub to the branch point (entry index N, state S).
-2. Truncate `ActionLog.entries` to the first N entries.
-3. Current `GameState` = S. Player takes control; new entries appended from N onward.
+2. Copy the `ActionLog` and truncate the copy's entries to the first N.
+3. Build a `GameSession` with state S and the truncated log. Player takes control; new entries are appended from N onward.
 
 A branch is an ordinary `ActionLog` and can be saved, resumed, and branched again.
 
@@ -1135,7 +1159,7 @@ The replay viewer uses `full_visibility_map()` instead of the team's `GameState.
 
 ### 12.1 Model
 
-The host runs a `MatchServer` alongside `aok-engine` and holds the authoritative `GameState`. Every client holds a full copy. The host validates and applies each command, then broadcasts it; clients apply it locally and stay in sync through determinism. Clients generate `StartOfTurn` locally after each broadcast `EndTurn`.
+The host runs a `MatchServer`, which holds the authoritative `GameSession` (§6.3a). Every client holds its own `GameSession` with a full copy of the state and log. The host submits each command, then broadcasts it; clients submit it locally and stay in sync through determinism. Only the host's session writes the authoritative save (REQUIREMENTS.md §14.3). Clients generate `StartOfTurn` locally after each broadcast `EndTurn`.
 
 Because every client holds the full state, fog of war is enforced only by the client UI. There is no anti-cheat; multiplayer is for casual play (REQUIREMENTS.md §14.4).
 
@@ -1179,7 +1203,7 @@ At the end of every turn the host broadcasts `StateHash` (xxHash of the bincode-
 
 ### 13.1 Design
 
-`aok-gdext` exposes one Godot class, `GameEngine`, holding `Box<GameState>`, `ActionLog`, and `Arc<GameData>`.
+`aok-gdext` exposes one Godot class, `GameEngine`, holding a `GameSession` (§6.3a) and `Arc<GameData>`.
 
 No Godot type enters `aok-engine`. Structs cross as `PackedByteArray` (bincode); simple values as primitives.
 
@@ -1271,7 +1295,7 @@ From REQUIREMENTS.md §16.2:
 
 | Requirement                | Target            | Approach                                                                              |
 |----------------------------|-------------------|---------------------------------------------------------------------------------------|
-| Single `apply_command`     | < 16 ms           | No I/O beyond the append callback (§10.2); worst case is `StartOfTurn`               |
+| Single `apply_command`     | < 16 ms           | No I/O beyond `GameSession`'s append callback (§10.2); worst case is `StartOfTurn`               |
 | Pathfinding on 200×200 map | < 5 ms            | A* with integer priority queue; `reachable_tiles` uses Dijkstra BFS with early exit  |
 | Vision recompute           | < 5 ms per team   | Sight BFS with flat bitset visibility accumulator; early exit at budget exhaustion    |
 | State serialization (full) | < 5 ms            | `bincode` on `GameState`; pre-allocated buffer                                        |
@@ -1900,18 +1924,16 @@ fn replay_is_deterministic() {
     let (initial_state, commands) = load_test_fixture("fixtures/scenario_a.ron");
     let data = GameData::load_test();
 
-    let mut state = initial_state.clone();
-    let mut log = ActionLog::new(initial_state.clone());
-    for cmd in &commands {
-        let (new_state, _events) = apply_command(state, &mut log, &data, cmd).unwrap();
-        state = new_state;
+    let mut session = GameSession::new(initial_state, None);
+    for cmd in commands {
+        session.submit(&data, cmd).unwrap();
     }
-    let final_state_a = state;
+    let final_state_a = &session.state;
 
-    let final_state_b = replay_to(&log, &data, log.entries.len());
+    let final_state_b = replay_to(&session.log, &data, session.log.entries.len());
 
     assert_eq!(
-        bincode::serialize(&final_state_a).unwrap(),
+        bincode::serialize(final_state_a).unwrap(),
         bincode::serialize(&final_state_b).unwrap(),
     );
 }

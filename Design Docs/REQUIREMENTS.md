@@ -2,7 +2,7 @@
 ## Requirements Document
 **Version:** 0.91 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.20, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.21, `BACKGROUND.md`
 
 ---
 

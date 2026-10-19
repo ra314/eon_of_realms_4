@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.30 | **Status:** Draft
+**Version:** 1.31 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.99, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.00, `BACKGROUND.md`
 
 ---
 
@@ -1596,7 +1596,7 @@ Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leave
 
 ### 19.3 Villager Repair
 
-`RepairBuilding` requires `BUILD` and the builder standing on a completed own building (REQUIREMENTS.md §5.10), consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
+`RepairBuilding` requires `BUILD` and the builder standing on a completed, active own building below 100 HP (REQUIREMENTS.md §5.10), consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
 
 `FinishBuilding` requires `BUILD` and an unfinished building under the builder (not placed this turn); it consumes the action, sets `is_complete`, and adds 50 HP (capped at 100). TCs and Mills then run `capture_dependents`.
 

@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.99 | **Status:** Draft
+**Version:** 1.00 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.30, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.31, `BACKGROUND.md`
 
 ---
 
@@ -313,7 +313,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). The buildings deactivated when the TC was destroyed form its former **complex**. If none was deactivated, no flag is placed. The flag is removed when a TC is completed on it, or when no building of its complex is still inactive (each has been destroyed or captured). If any other building is completed with a footprint tile on the flag tile (e.g. a Castle), the flag is removed and the buildings of its complex lose their flags: they stay inactive (§5.6 rules for inactive buildings) and can no longer be captured, since no TC can be built there. (DIVERGENCE §18 #19)
 
-**Inactive (neutral) buildings:** Produce no income, cannot be repaired, can be attacked and destroyed by any player.
+**Inactive (neutral) buildings:** A building becomes inactive only when the TC or Mill it depends on is destroyed. Inactive buildings produce no income, cannot be repaired, even by their owner (§5.10), and can be attacked and destroyed by any player.
 
 **Mill-Farm capture:** When a Mill is destroyed, the Farms on the 8 tiles around it become inactive and a Mill flag is placed on the Mill's tile. Completing a Mill on any wheat tile transfers every inactive Farm cardinally adjacent to it to the new Mill's owner, by the same rules as TC capture. (A TC captures whatever inactive town buildings surround it in the same way; the spacing rule of §5.4a means it can only do so on the white flag tile.)
 
@@ -367,7 +367,7 @@ From the Feudal Age, each Market presents a randomly refreshed offer of 3 units.
 **Cost surcharge:** Every unit hired at a Market, mercenaries included, costs an additional +50 gold (+25 with MERCHANTS). No food surcharge. Cost path: §6.4.
 
 ### 5.10 Repair
-A unit with `BUILD` standing on a completed own building (§19) repairs it to 100 HP in one action. Cost per resource, linear in missing HP and rounded down:
+A unit with `BUILD` standing on a completed, active own building below 100 HP repairs it to 100 HP in one action. Allied buildings cannot be repaired. Inactive buildings (§5.6) cannot be repaired; this is from play. `Villager::CanRepair` itself has no activity check (`ROM Findings/T9.md` #11), so the block is presumably in the action-availability code, which was not traced. Cost per resource, linear in missing HP and rounded down:
 
 ```
 repair_cost = floor(build_cost × (100 − current_hp) / 100)
@@ -1297,5 +1297,4 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 |---|----------|--------------------|
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
-| 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, bonus units, §19 #6). | No EP, no profile ranks, no shop |

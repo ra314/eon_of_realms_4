@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.31 | **Status:** Draft
+**Version:** 1.32 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.00, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.01, `BACKGROUND.md`
 
 ---
 
@@ -561,7 +561,7 @@ pub enum Command {
 }
 
 pub enum AttackTarget  { Unit(UnitId), Building(BuildingId) }
-pub enum RelicSource   { Tile(TilePos), Church(BuildingId) }  // REQUIREMENTS.md §10.2
+pub enum RelicSource   { Tile(TilePos), Church(BuildingId) }  // Church: own, completed and active only (REQUIREMENTS.md §10.2, §18 #15)
 pub enum AbilityTarget { Unit(UnitId), Building(BuildingId), Tile(TilePos), None }
 
 pub enum InternalCommand {

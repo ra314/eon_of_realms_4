@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.00 | **Status:** Draft
+**Version:** 1.01 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.31, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.32, `BACKGROUND.md`
 
 ---
 
@@ -319,7 +319,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included) that still belongs to a flag's complex. A Mill flag is placed only if the destroyed Mill deactivated at least one Farm; those Farms are its complex. It is removed when a Mill is completed on it, or when no Farm of its complex is still inactive (destroyed, or captured by another Mill). If any other building is completed on the Mill flag tile, the Mill flag is removed and its Farms lose their flags; they stay inactive, and a Mill completed next to one still captures it (§5.6 Mill-Farm capture). (DIVERGENCE §18 #19)
 
-**Relic in a neutral Church:** The relic remains in place and earns nothing. A Monk on the same team as the Church's owner may capture it (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
+**Relic in a neutral Church:** The relic remains in place and earns nothing. No Monk can take it out; it is freed only when the Church is destroyed (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
 
 **Tower defense:** Each completed, active Tower gives +25% DEF to every building cardinally adjacent to it, whatever the owner of either. There is no cap. Towers sit on the TC's diagonals and town buildings on its cardinals, so in normal play a building touches at most two Towers (+50%).
 
@@ -865,9 +865,7 @@ A Monk heals once per turn, using its action. The target must be a friendly unit
 
 ### 10.2 Relics
 - Static map objects. Moving onto or through a relic's tile does nothing.
-- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes the relic on its own tile (distance 0). A Monk carries at most one relic. Standing on a Church's tile, it can also take the relic out of:
-  - an inactive Church (§5.6) owned by a player on the Monk's team;
-  - an active own Church. The original does not allow this. (DIVERGENCE §18 #15)
+- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes the relic lying on its own tile (distance 0). A Monk carries at most one relic. Standing on a Church's tile, it can also take the relic out of an **active own** Church; the original does not allow this. (DIVERGENCE §18 #15) A relic in an inactive Church cannot be taken out by anyone until the Church is destroyed (as in the original: a housed relic is held by the Church and only the Church's destruction releases it, `ROM Findings/T9.md` #12).
 - **Donate Relic** (a Monk action): a Monk carrying a relic puts it into the own completed, active Church it is standing on (distance 0), if that Church holds no relic.
 - Each action uses the Monk's action for the turn.
 - **A Church holds at most one relic.**
@@ -1266,7 +1264,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
 | 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so a Joan promoted from the Dark Age stops at her Feudal form (250 / 400); a Joan respawned or started in the Castle / Imperial Age gets that age's form | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
-| 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
+| 15 | Relic removal          | A relic in a Church, active or not, stays there until the Church is destroyed | A Monk may capture the relic from an own active Church; from an inactive Church, as in the original, it cannot | §10.2 |
 | 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
 | 17 | Garrison bonus         | ATK bonus always 0 and building range bonus never read: an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC; +1 range for units with range ≥ 2 on a Tower or Castle (the ROM's `attack_range_bonus`) | §9.1, §9.4 |
 | 18 | Genghis Khan Castle form | The respawn / starting-hero table gives the Mongols Genghis's Imperial form in the Castle Age (1000 / 1000, 245 / 350) | Castle form like every other hero (750 / 750, 210 / 315) | §8.4 |

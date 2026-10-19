@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.92 | **Status:** Draft
+**Version:** 0.93 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.23, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.24, `BACKGROUND.md`
 
 ---
 
@@ -798,7 +798,8 @@ ATK % of the striker:
 - research bonuses for the striker's category and type, plus research bonuses vs buildings when the target is a building;
 - veteran bonus (+15 per ribbon, §7.7);
 - hero power ATK bonuses, only if positive (§8.1);
-- random-event omen (§12.1).
+- random-event omen (§12.1);
+- garrison bonus, only when the match option is on (§13.2): the striker is a unit standing on a completed Tower (+25), Castle (+25) or Town Center (+10), whoever owns it and whether or not it is active. It applies to every strike the unit makes from there, attacks and counterattacks, against units and buildings. (DIVERGENCE §18 #17)
 
 DEF % of the target:
 - 0 in total when the striker is not a combat unit (e.g. a Villager);
@@ -1035,7 +1036,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 - Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status, AI personalities, and whether hero respawning is enabled.
 
 ### 13.2 Single Scenario (Freeplay) Mode
-**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off).
+**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), garrison bonus (on/off, default off; §9.4, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus off.
 
 **`civ_specials = false`:** No civ techs are granted. This removes civ cost discounts/upcharges, the resource bonuses (§2.2) and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
 
@@ -1228,6 +1229,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 | 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
 | 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
+| 17 | Garrison ATK bonus     | Always 0: the only wired part of an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC | §9.4  |
 
 
 ### 18.1 Unused Content in the Original
@@ -1236,7 +1238,7 @@ Present in the ROM but unreachable or inert in the shipped game. Not implemented
 | Content | In the ROM | Status here |
 |---|---|---|
 | Elite Light Cavalry | Unit record (Imperial, 150 / 150, cost 195 / 50). No building, Market list or promotion leads to it: Light Cavalry promotes to Knights. | Not implemented |
-| Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and stats 7 / 8 appear in no data file, so it is always 0. It is the only wired part of an unfinished "attack building" feature, with the building range bonus (below) and unreferenced Tower / Castle shooting code. | Not implemented |
+| Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and stats 7 / 8 appear in no data file, so it is always 0. It is the only wired part of an unfinished "attack building" feature, with the building range bonus (below) and unreferenced Tower / Castle shooting code. | Optional match setting, off by default, with our own values (§9.4, DIVERGENCE §18 #17) |
 | Building range bonus | Tower and Castle store `attack_range_bonus = 1`; the code that reads it was not traced, so it may or may not be live. | Not implemented until traced (§19 #11) |
 | "On a Church or Wonder" hero power condition | A power condition exists for a hero standing on an own Church or Wonder; none of the five heroes uses it. | Not implemented |
 | TC walls | Debug-only "Build Walls" / "Upgrade Walls" buttons that the UI never offers. Each purchase would add TC `+0x130` (never written) to the DEF % of the TC and its town buildings, and force attackers of a walled TC to range 1. Always 0 in the shipped game. | Not implemented |

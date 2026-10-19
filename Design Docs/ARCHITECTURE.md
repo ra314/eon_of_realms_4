@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.23 | **Status:** Draft
+**Version:** 1.24 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.92, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.93, `BACKGROUND.md`
 
 ---
 
@@ -254,6 +254,8 @@ pub struct BuildingRecord {
     pub cost_food:         u32,
     pub cost_gold:         u32,
     pub sight:             u8,     // per building, REQUIREMENTS.md §5.2
+    pub garrison_atk_pct:  u8,     // Tower 25, Castle 25, TC 10, else 0; read only when
+                                   // MatchConfig.garrison_bonus (DIVERGENCE §18 #17; ROM value 0)
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
     pub building_category: BuildingCategory,
     pub unit_roster:       BuildingRoster,
@@ -434,7 +436,7 @@ pub fn alloc_unit_id(state: &mut GameState) -> UnitId {
 // alloc_building_id is analogous
 ```
 
-`MatchConfig` holds immutable setup parameters: player count, starting age, map seed, victory condition, experiment flags, civ assignments, difficulty, and boolean toggles for fog/blackmap/heroes/random events/civ specials.
+`MatchConfig` holds immutable setup parameters: player count, starting age, map seed, victory condition, experiment flags, civ assignments, difficulty, and boolean toggles for fog/blackmap/heroes/random events/civ specials/garrison bonus.
 
 ### 5.2 PlayerState
 
@@ -660,6 +662,8 @@ pub enum ModifierSource {
     VeteranBonus      { ribbons: u8 },
     VolleyBonus       { pct: i32 },  // VOLLEY: +33% if pre-battle hp >= 50
     EventOmen         { pct: i32 },  // owner's PlayerState.omen_pct, on any player's turn (REQUIREMENTS.md §12.1)
+    GarrisonBonus     { pct: i32 },  // ATK only: striker on a completed building with garrison_atk_pct > 0, any owner,
+                                      // active or not; only when MatchConfig.garrison_bonus (REQUIREMENTS.md §9.4)
 }
 ```
 
@@ -1338,6 +1342,7 @@ pub struct MatchConfig {
     pub civ_specials:      bool,
     pub hero_respawn:      bool,               // true outside campaigns; MissionConfig.hero_respawn in campaigns
     pub random_events:     bool,
+    pub garrison_bonus:    bool,               // opt-in; always false in campaigns (REQUIREMENTS.md §18 #17)
     pub experiments:       ExperimentFlags,
 }
 

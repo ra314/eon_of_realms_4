@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.41 | **Status:** Draft
+**Version:** 1.42 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.10, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.11, `BACKGROUND.md`
 
 ---
 
@@ -1940,7 +1940,7 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
         (atk: 350, def: 500, cost_food: 1000, cost_gold: 1000),
     ],
     cost_modifiers: [   // REQUIREMENTS.md §2.2
-        // No STABLE entry: the original's Stable discount has no effect (REQUIREMENTS.md §2.2)
+        (target: Building(STABLE), food_delta:  -50, gold_delta:  -50),  // DIVERGENCE §18 #23 (no effect in the ROM)
         (target: Building(CASTLE), food_delta: -100, gold_delta: -100),
         (target: Unit(KNIGHTS),    food_delta:  -10, gold_delta:  -10),
         (target: Unit(CAVALIERS),  food_delta:  -10, gold_delta:  -10),

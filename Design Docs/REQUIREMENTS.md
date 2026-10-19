@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.10 | **Status:** Draft
+**Version:** 1.11 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.41, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.42, `BACKGROUND.md`
 
 ---
 
@@ -89,14 +89,14 @@ Discounts and upcharges are flat deltas applied equally to food and gold. In the
 | Civilization | Discounted                                                                                                          | High-priced                                                                        |
 |--------------|---------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
 | Britons      | ARCHERY_RANGE (−50), CHURCH (−50), LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS, CROSSBOWMEN, ARBALESTERS      | HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, CAMELS, HEAVY_CAMELS, ONAGERS, BOMBARD_CANNONS |
-| Franks       | STABLE (−50, no effect), CASTLE (−100), KNIGHTS, CAVALIERS, PALADINS, MONKS, ELITE_MONKS                          | CAMELS, HEAVY_CAMELS, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, SCORPIONS, HEAVY_SCORPIONS |
-| Mongols      | STABLE (−50, no effect), BLACKSMITH (−75), SCOUT_CAVALRY, LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS       | KNIGHTS, CAVALIERS, PALADINS, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS             |
-| Saracens     | MARKET (−50), STABLE (−50, no effect), LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS    |
+| Franks       | STABLE (−50), CASTLE (−100), KNIGHTS, CAVALIERS, PALADINS, MONKS, ELITE_MONKS                          | CAMELS, HEAVY_CAMELS, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, SCORPIONS, HEAVY_SCORPIONS |
+| Mongols      | STABLE (−50), BLACKSMITH (−75), SCOUT_CAVALRY, LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS       | KNIGHTS, CAVALIERS, PALADINS, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS             |
+| Saracens     | MARKET (−50), STABLE (−50), LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS    |
 | Japanese     | MILL (−30), MINE (−30), SPEARMEN, PIKEMEN, ELITE_PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                | CAMELS, HEAVY_CAMELS, KNIGHTS, CAVALIERS, PALADINS                                 |
 
 Source: `techs.csv` (civ techs). Only the items listed get a delta. Upgraded variants are listed explicitly where they get one; unlisted line members get none (e.g. Briton and Saracen Militia / Men at Arms, Briton Archers and Skirmishers). Promotion on age advance is free, so a delta matters only when a unit is bought.
 
-**STABLE:** the Frank, Mongol and Saracen civ techs name a building type "Stables", which does not exist, so their −50 Stable discount has no effect in the original. The Stable costs 360 / 240 for every civilization.
+**STABLE:** the Frank, Mongol and Saracen civ techs name a building type "Stables", which does not exist, so their −50 Stable discount has no effect in the original (the Stable costs 360 / 240 for everyone). Here the discount applies as intended: those three civilizations pay 310 / 190. (DIVERGENCE §18 #23)
 
 Civ deltas add to the same per-item totals as tech reductions (§6.4).
 
@@ -1307,6 +1307,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 20 | Relics and inactive Churches | A relic earns in any own Church, even unfinished or inactive; Donate needs only an own Church with an empty slot; dropped relics stack on one tile; a Monk already carrying a relic can capture another (outcome untraced) | Relics earn and can be donated only in an own completed, active Church; a dropped relic goes to the nearest tile without one; a Monk carries at most one relic | §10.2 |
 | 21 | Bonus units            | Eight bonus units, locked until unlocked in the player profile (Empire Points shop, §19 #12) | Available to every player when the bonus-units match option is on (off by default and in campaigns); no profile unlock | §5.2a |
 | 22 | Start positions        | Start positions are shuffled among the players; pre-placed map objects belong to a player slot (not traced whether they follow the shuffle) | Pre-placed objects belong to a starting position and go to whoever starts there; with 2 players on a 4-position map the two starts are diagonally opposite | §13.2 |
+| 23 | Stable civ discount    | Franks, Mongols and Saracens get no Stable discount: their civ techs name a nonexistent "Stables" type | −50 / −50 on the Stable for those three civilizations (310 / 190) | §2.2 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1331,5 +1332,4 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, and bonus units, which are a match option here, §18 #21). | No EP, no profile ranks, no shop |

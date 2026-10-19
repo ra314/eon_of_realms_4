@@ -88,6 +88,16 @@ Confirms each divergence is real.
       Military, Economy, Research and Exploration are combined so that a
       balanced empire scores best, not simply added. Needed for Time Limit
       victory and for ranking (§13.6) and Empire Points.
+  [ ] TC "wall bonus" (§9.4, §19 #3): building DEF % += TC[+0x130] x
+      TC[+0x124]. Find what sets +0x130 and which purchases FUN_020d284c
+      counts in +0x124. Treated as 0 until then.
+  [ ] Building range bonus (§19 #11): find the consumer of
+      `attack_range_bonus` (Tower 1, Castle 1, TC 0 in buildings.csv) and
+      whether a unit on a Tower or Castle gets +1 range. Same area: the ATK
+      bonus for a unit on a Tower/Castle/TC (FUN_020d9a7c) is
+      floor((attack_bonus + stat7) x (100 + stat8) / 100); attack_bonus is 0
+      for all three and no tech writes stats 7/8, so it is 0 in the shipped
+      data. Check nothing else (e.g. scenario files) sets them.
 
 
 2. AI system

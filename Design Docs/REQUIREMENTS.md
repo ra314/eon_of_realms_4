@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.84 | **Status:** Draft
+**Version:** 0.85 | **Status:** Draft
 
 **Companion documents:** `ARCHITECTURE.md` v1.16, `BACKGROUND.md`
 
@@ -802,7 +802,7 @@ DEF % of the target:
 - 0 in total when the striker is not a combat unit (e.g. a Villager);
 - otherwise: type advantage from the target's side, only when the striker is a unit (§9.5); ability bonuses (§7.4); research; veteran bonus; hero power DEF bonuses, only if positive; random-event omen;
 - units only, and only when the target's owner is **not** the player whose turn it is: the location bonus. This is the terrain DEF% of the target's tile, replaced by the DEF% of a completed building on that tile (any owner) when that value is above 0. A unit of the active player that is countered gets no terrain or building DEF;
-- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6), and the Town Center's own bonus for TCs and town buildings next to a TC (§19).
+- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6), and the Town Center "wall bonus" for TCs and the 1×1 town buildings next to a TC. The original has this term, but its inputs are not traced, so it counts as 0 until §19 #3 is resolved.
 
 ### 9.5 Attack Advantages & Matchup Modifiers
 
@@ -1234,3 +1234,4 @@ To verify against the original game (emulator) or decide.
 | 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |
 | 9 | Moving through tiles held by allied units was not traced. | Allowed: friendly (same-team) units do not block movement (§7.8) |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
+| 11 | Tower and Castle store `attack_range_bonus = 1` (TC 0) in `buildings.csv`, which suggests +1 range for a unit standing on one. The code that reads it was not traced. | No building range bonus (§9.1) until traced |

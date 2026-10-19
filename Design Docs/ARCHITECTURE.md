@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.36 | **Status:** Draft
+**Version:** 1.37 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.05, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.06, `BACKGROUND.md`
 
 ---
 
@@ -1175,7 +1175,7 @@ A branch is an ordinary `ActionLog` and can be saved, resumed, and branched agai
 
 ### 11.4 Replay Viewer Fog Bypass
 
-The replay viewer uses `full_visibility_map()` instead of the team's `GameState.visibility` entry. `GameState` is not modified.
+The replay viewer uses `full_visibility_map()` instead of the team's `GameState.visibility` entry. `GameState` is not modified. The same query serves a defeated human's view for the rest of the match (REQUIREMENTS.md §13.6).
 
 ---
 
@@ -1394,7 +1394,7 @@ bitflags! {
 }
 ```
 
-In every mode, a player is eliminated when they have no units, no Town Centers and no Castles (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left. At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
+In every mode, a player is eliminated when they have no units, no Town Centers and no Castles, unfinished ones included (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left, or when every player with `is_ai == false` has `defeated_round` set (REQUIREMENTS.md §19 #14). A defeated player keeps its buildings (no income: `EndTurn` skips its turns) and is skipped in turn order; the frontend shows a defeated local human `full_visibility_map` (§11.4). At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
 
 ### 18.2 CivRecord
 

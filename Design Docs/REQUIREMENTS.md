@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.05 | **Status:** Draft
+**Version:** 1.06 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.36, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.37, `BACKGROUND.md`
 
 ---
 
@@ -1123,12 +1123,13 @@ The timer starts when construction completes and counts day rollovers. The Wonde
 
 | Condition  | Win condition                                                                                            |
 |------------|----------------------------------------------------------------------------------------------------------|
-| Conquest   | Eliminate every opposing team. A player is eliminated when they have no units, no Town Centers and no Castles; other buildings (Wonders included) do not keep them in the game. Zero TCs alone does not eliminate a player. |
+| Conquest   | Eliminate every opposing team. A player is eliminated when they have no units, no Town Centers and no Castles (unfinished TCs and Castles count); other buildings (Wonders included) do not keep them in the game. Zero TCs alone does not eliminate a player. |
 | Wonder     | Advance to Imperial Age, build a Wonder, keep it standing for more than 15 days (§13.5).                 |
 | Time Limit | Fixed duration (25, 35, or 45 days). The game ends at the day rollover where the day number passes the limit. |
 
 These rules follow the original (`GameRules::CheckVictory`):
-- **Elimination** is checked at every day rollover and after every battle and conversion, in every mode. A player is eliminated per the Conquest row and records the day it happened. The game ends in every mode once only one team has players left.
+- **Elimination** is checked at every day rollover and after every battle and conversion, in every mode. A player is eliminated per the Conquest row and records the day it happened. The game ends in every mode once only one team has players left, **or once every human player is eliminated**, even if several AI teams remain (§19 #14); the remaining players are then ranked as below.
+- **Defeated players:** their turns are skipped for the rest of the match. Their remaining buildings stay on the map under their ownership: they earn nothing and do nothing, and any player can attack and destroy them. A defeated human sees the whole map from then on (the original reveals it).
 - **Wonder:** when a Wonder passes 15 days, the game ends and every player who does not own such a Wonder is marked defeated that day, the Wonder owner's allies included.
 - **Ranking at game end:** players are sorted by the day they were defeated (never defeated ranks highest), then by their latest score (§13.4). The first player wins. Scores are per player; teammates' scores are not combined.
 
@@ -1308,3 +1309,4 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, bonus units, §19 #6). | No EP, no profile ranks, no shop |
 | 13 | A map's pre-placed objects belong to a player slot, and start positions are shuffled (§13.2). Not traced: whether those objects follow their player's shuffled start position, and whether pre-placed town buildings with no adjacent TC start active. Test: play map `f67b33a8` several times and check where player 3's Barracks group appears relative to player 3's start, and whether it trains. | Objects stay at their tiles and belong to the player in that slot; they start active |
+| 14 | The original also ends the game when no human player has anything left, gated on an unidentified flag (`world+0x140`, perhaps a "keep watching" or multiplayer setting; `ROM Findings/T9.md` #19). Test: in a 4-player free-for-all, lose with the human while two or more AIs survive; check whether the game ends at once or offers to keep watching. | The flag is always 0: the game ends when every human is eliminated (§13.6) |

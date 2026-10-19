@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.15 | **Status:** Draft
+**Version:** 1.16 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.83, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.84, `BACKGROUND.md`
 
 ---
 
@@ -346,11 +346,11 @@ pub enum PowerCondition {
     Always,
     HasVisibleEnemies,
     HasAdjOrDiagEnemies,      // enemy in the 8 immediately surrounding tiles
-    HasAdjacentFriendlies,    // friendly in the 4 cardinal tiles
-    HasAdjDiagFriendlies,     // friendly in the 8 immediately surrounding tiles
-    HasVisibleFriendlyRanged,
+    HasAdjacentOwn,    // own unit in the 4 cardinal tiles
+    HasAdjDiagOwn,     // own unit in the 8 immediately surrounding tiles
+    HasVisibleOwnRanged,
     IsOnTownCenter,
-    HasVisibleFriendlies,
+    HasVisibleOwn,
 }
 
 pub enum PowerEffect {
@@ -367,18 +367,18 @@ pub enum PowerEffect {
 
 pub enum PowerScope {
     SelfOnly,
-    SelfAndCardinalAdjFriendly,
-    CardinalAdjFriendly,
-    AllFriendly,
-    VisibleFriendly,       // hero excluded
-    VisibleFriendlyRanged, // Rgd unit_type; hero excluded
-    AdjDiagFriendly,   // 8 immediately surrounding friendlies, hero excluded
+    SelfAndCardinalAdjOwn,
+    CardinalAdjOwn,
+    AllOwn,
+    VisibleOwn,       // hero excluded
+    VisibleOwnRanged, // Rgd unit_type; hero excluded
+    AdjDiagOwn,   // own units in the 8 surrounding tiles, hero excluded
     AdjOrDiagEnemy,    // 8 immediately surrounding enemies
     VisibleEnemy,
 }
 ```
 
-"Friendly" means same owner, not same team. `CardinalAdjFriendly` excludes the hero; `SelfAndCardinalAdjFriendly` and `AllFriendly` include it.
+"Own" means same owner, not same team (REQUIREMENTS.md §1.3). `CardinalAdjOwn` excludes the hero; `SelfAndCardinalAdjOwn` and `AllOwn` include it.
 
 `MarketPool` (REQUIREMENTS.md §5.9):
 
@@ -774,7 +774,7 @@ pub fn path_movement_cost(
 2. Else if unit has `SCOUT` and the terrain has `ROUGH`: **2**.
 3. Else: `TerrainRecord.speed_cost`.
 
-Tiles occupied by enemy units or buildings are impassable. A unit may pass through friendly-occupied tiles but not stop there.
+Tiles occupied by enemy units or buildings are impassable. A unit may pass through tiles held by friendly (same-team) units but not stop there (REQUIREMENTS.md §7.8).
 
 `TerrainSpecialFlags` bars applied in the A* neighbor check: `IMPASSABLE` bars every unit; `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
 
@@ -841,11 +841,11 @@ damage = if striker_hp == 0 { 0 } else { max(1, atk × striker_hp / (2 × def)) 
 ```rust
 pub struct HeroPrecompute {
     pub vis_en_units:      Vec<UnitId>,  // enemies in sight range
-    pub vis_fr_units:      Vec<UnitId>,  // friendlies in sight range
-    pub vis_fr_rgd_units:  Vec<UnitId>,  // friendly ranged units in sight
+    pub vis_own_units:      Vec<UnitId>,  // own units in sight range
+    pub vis_own_rgd_units:  Vec<UnitId>,  // own ranged units in sight
     pub adj_diag_en_units: Vec<UnitId>,  // enemies in 8 immediately surrounding tiles
-    pub adj_diag_fr_units: Vec<UnitId>,  // friendlies in 8 immediately surrounding tiles
-    pub adj_fr_units:      Vec<UnitId>,  // friendlies in 4 cardinal tiles
+    pub adj_diag_own_units: Vec<UnitId>,  // own units in 8 immediately surrounding tiles
+    pub adj_own_units:      Vec<UnitId>,  // own units in 4 cardinal tiles
     pub is_on_tc:          bool,
 }
 // "adj_diag" = the 8 tiles at Chebyshev distance 1, not an 8-tile radius.
@@ -892,7 +892,7 @@ Per-building order (REQUIREMENTS.md §5.8), integer, flooring:
 
 Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over relics in own Churches, rounded up to a multiple of 5 once; no HP scaling, no gold %.
 
-When NAVAL is enabled: for each friendly `UnitInstance` with `FISHING_NET` on a `MapState.fish` tile, +150 food is added (scaled by the boat's `current_hp / 100`).
+When NAVAL is enabled: for each own `UnitInstance` with `FISHING_NET` on a `MapState.fish` tile, +150 food is added (scaled by the boat's `current_hp / 100`).
 
 `unit_cap` is recomputed after income: `clamp(7 + (food + gold income − 600) / 125, 7, 40 or 30)` (REQUIREMENTS.md §5.7).
 
@@ -1027,7 +1027,7 @@ pub struct MessageLogEntry {
 
 pub enum MessageKind {
     TurnIncome       { food: u32, gold: u32 },
-    AttackOnFriendly { attacker_owner: PlayerId, target_id: UnitId, off_screen: bool },
+    AttackOnOwn { attacker_owner: PlayerId, target_id: UnitId, off_screen: bool },
     ResearchDone     { tech_id: TechId },
     RuinExplored     { outcome: RuinOutcome },
     RandomEvent      { event: RandomEventKind },
@@ -1540,7 +1540,7 @@ Flags are removed: a white flag per REQUIREMENTS.md §5.6; a Mill flag when a Mi
 
 ### 19.3 Villager Repair
 
-`RepairBuilding` requires `BUILD` and the builder standing on the completed friendly building, consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
+`RepairBuilding` requires `BUILD` and the builder standing on a completed own building (REQUIREMENTS.md §5.10), consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
 
 `FinishBuilding` requires `BUILD` and an unfinished building under the builder (not placed this turn); it consumes the action, sets `is_complete`, and adds 50 HP (capped at 100). TCs and Mills then run `capture_dependents`.
 
@@ -1809,12 +1809,12 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
     (   // power 0: Inspiration
         condition: Always,
         effects: [HpDelta(amount: 20)],
-        scope: SelfAndCardinalAdjFriendly,
+        scope: SelfAndCardinalAdjOwn,
     ),
     (   // power 1: Divine Purpose
         condition: Always,
         effects: [HpDelta(amount: 5)],
-        scope: AllFriendly,
+        scope: AllOwn,
     ),
     (   // power 2: Blinding Faith (no combat effect: negative DefPct is ignored)
         condition: HasVisibleEnemies,

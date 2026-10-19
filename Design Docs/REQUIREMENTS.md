@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.83 | **Status:** Draft
+**Version:** 0.84 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.15, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.16, `BACKGROUND.md`
 
 ---
 
@@ -50,6 +50,10 @@ PC clone of *Age of Empires: The Age of Kings* (Nintendo DS, 2006, Backbone Ente
 ### 1.3 Terminology
 - **Turn:** one player's action phase.
 - **Round:** one turn for every non-eliminated player, in turn order. The original game and the UI call a round a **day**; durations in days (§13.6) are rounds.
+- **Own:** owned by the same player.
+- **Allied:** on the same team, owned by a different player.
+- **Friendly:** own or allied, i.e. on the same team. A player with no team is a team of one.
+- **Enemy:** on a different team.
 
 ---
 
@@ -361,7 +365,7 @@ From the Feudal Age, each Market presents a randomly refreshed offer of 3 units.
 **Cost surcharge:** Every unit hired at a Market, mercenaries included, costs an additional +50 gold (+25 with MERCHANTS). No food surcharge. Cost path: §6.4.
 
 ### 5.10 Repair
-A unit with `BUILD` standing on a completed friendly building repairs it to 100 HP in one action. Cost per resource, linear in missing HP and rounded down:
+A unit with `BUILD` standing on a completed own building (§19) repairs it to 100 HP in one action. Cost per resource, linear in missing HP and rounded down:
 
 ```
 repair_cost = floor(build_cost × (100 − current_hp) / 100)
@@ -607,7 +611,7 @@ All units, including heroes retrained at a Church, enter the map on the training
 
 ### 7.8 Unit Passability
 - A unit may not end its move on a tile occupied by another unit or building.
-- A unit may pass through friendly-occupied tiles but not enemy-occupied tiles.
+- A unit may pass through tiles occupied by friendly units (allies included, §19) but not enemy-occupied tiles.
 - Two units can never occupy the same tile simultaneously.
 
 ### 7.9 Unit Merging
@@ -632,14 +636,14 @@ new_battles = floor(
 Each hero power is a data record with:
 - **Condition:** Predicate over precomputed spatial context.
 - **Effect:** Typed delta (HP, ATK%, DEF%, move, range, resources, training/research cost).
-- **Scope:** Affected entity set (self, adjacent friendly, visible friendly, adjacent enemy, etc.).
+- **Scope:** Affected entity set (self, adjacent own, visible own, adjacent enemy, etc.).
 - **Duration:** Until the end of the owner's current turn. HP and resource effects apply once, at activation. Cost discounts last while the power is active and apply to any number of purchases that turn.
 
 **Activation:** A hero may activate one power per turn. Activation uses the hero's action: the hero may move first, but cannot attack or use another ability that turn, and a hero that has attacked cannot activate a power. Every power is activated, including those with condition None. The affected units are fixed at activation.
 
 A power can be activated only if its condition holds at the hero's current tile and, for powers that affect units, at least one unit is in scope. Rules for all powers (from the ROM):
-- **Scopes:** *adjacent* = the 4 orthogonal tiles; *adjacent or diagonal* = the 8 surrounding tiles; *in sight* = the hero's sight tiles. These exclude the hero. *Hero + adjacent* includes the hero; *all friendly units* covers the whole map, the hero included.
-- **Friendly** means owned by the hero's owner (allies are not affected). **Enemy** means any unit of another team. Buildings are never affected.
+- **Scopes:** *adjacent* = the 4 orthogonal tiles; *adjacent or diagonal* = the 8 surrounding tiles; *in sight* = the hero's sight tiles. These exclude the hero. *Hero + adjacent* includes the hero; *all own units* covers the whole map, the hero included.
+- Powers that help affect **own** units only; allies are not affected (§1.3). Powers that hurt affect **enemy** units. Buildings are never affected.
 - ATK, DEF and range effects are **assigned**, not added: a power overwrites the previous hero-power values on its targets. Negative ATK and DEF values have no effect in combat (§9.4).
 - Move effects set the unit's bonus and refill its move points to `speed + bonus`, so a unit that has already moved but not acted can move again.
 - *On a Town Center* means the hero stands on its owner's live Town Center at activation; at purchase time the hero must still stand on a Town Center.
@@ -667,7 +671,7 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 | Power            | Condition                        | Effect                                |
 |------------------|----------------------------------|---------------------------------------|
 | Inspiration      | None                             | Joan + adjacent units +20 HP          |
-| Divine Purpose   | None                             | All friendly units +5 HP              |
+| Divine Purpose   | None                             | All own units +5 HP              |
 | Blinding Faith   | Enemy units in sight             | No effect (stored −25% DEF is ignored) |
 | Weakened Resolve | Enemy units adjacent or diagonal | Adjacent/diagonal enemies −25 HP      |
 
@@ -675,9 +679,9 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 
 | Power             | Condition                      | Effect                                               |
 |-------------------|--------------------------------|------------------------------------------------------|
-| Pillage           | None                           | All friendly units +50% ATK vs. Mills, Mines, Farms  |
+| Pillage           | None                           | All own units +50% ATK vs. Mills, Mines, Farms  |
 | Warrior Code      | Minamoto on a Town Center      | This turn: unit, building and repair cost −20 food / −20 gold |
-| Guard             | Friendlies cardinally adjacent | Adjacent friendly units +33% ATK and DEF             |
+| Guard             | Own units cardinally adjacent | Adjacent own units +33% ATK and DEF             |
 | Inspiring General | None                           | Minamoto + adjacent units +15 HP                     |
 
 **Genghis Khan (Mongols)**
@@ -685,8 +689,8 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 | Power              | Condition                       | Effect                                         |
 |--------------------|---------------------------------|------------------------------------------------|
 | Patron of the Arts | Genghis on a Town Center        | This turn: research cost −50 food / −50 gold (clamped at 0) |
-| Nomadic Travel     | Friendlies adjacent or diagonal | Adjacent/diagonal friendly units +5 move and move points refilled |
-| Overwhelming Siege | Friendlies in sight             | Friendly units in sight +33% ATK vs. buildings |
+| Nomadic Travel     | Own units adjacent or diagonal | Adjacent/diagonal own units +5 move and move points refilled |
+| Overwhelming Siege | Own units in sight             | Own units in sight +33% ATK vs. buildings |
 | Mongol Terror      | Enemies in sight                | No effect (stored −25% DEF is ignored)         |
 
 **Saladin (Saracens)**
@@ -694,18 +698,18 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 | Power                 | Condition                      | Effect                                       |
 |-----------------------|--------------------------------|----------------------------------------------|
 | Benefactor            | Saladin on a Town Center       | +100 gold to treasury immediately (cap 999,999) |
-| Rain of Arrows        | Friendly ranged units in sight | RGD units in sight +33% ATK                  |
-| Aura of Invincibility | Friendly units in sight        | Friendly units in sight +33% DEF             |
-| Hit and Run           | Friendlies cardinally adjacent | Adjacent friendly units +2 move (move points refilled) and +25% ATK |
+| Rain of Arrows        | Own ranged units in sight | RGD units in sight +33% ATK                  |
+| Aura of Invincibility | Own units in sight        | Own units in sight +33% DEF             |
+| Hit and Run           | Own units cardinally adjacent | Adjacent own units +2 move (move points refilled) and +25% ATK |
 
 **Richard the Lionheart (Britons)**
 
 | Power                 | Condition                       | Effect                                       |
 |-----------------------|---------------------------------|----------------------------------------------|
 | Reckless and Fierce   | Enemies adjacent or diagonal    | Adjacent/diagonal enemies −20 HP             |
-| Superb Leader         | Friendly units in sight         | Friendly units in sight +25% ATK             |
+| Superb Leader         | Own units in sight         | Own units in sight +25% ATK             |
 | Recruit for the Cause | Richard on a Town Center        | This turn: unit, building and repair cost −20 food / −20 gold |
-| Firing Line           | Friendly ranged units in sight  | RGD units in sight +1 range                  |
+| Firing Line           | Own ranged units in sight  | RGD units in sight +1 range                  |
 
 ### 8.4 Hero Respawn Rules
 The manual: "players may heal (resurrect) a defeated hero at any friendly Church for a princely cost of food and gold. The hero will return at full-strength on the next turn, just as though he was a newly-created unit." The ROM code for this was not traced (§19).
@@ -844,7 +848,7 @@ heal = base + floor(base × tech_pct / 100)       // tech_pct = 0, 15 or 30
 | `HEAL` (Monk, base 20)    | 20      | 23                            | 26   |
 | `IMPROVED_HEAL` (Elite Monk, base 30) | 30 | 34                    | 39   |
 
-A Monk heals once per turn, using its action. The target must be a friendly unit of the same team (allies included), not the Monk itself, at Manhattan distance ≤ 1, below 100 HP, and not trained this turn.
+A Monk heals once per turn, using its action. The target must be a friendly unit (allies included, §1.3), not the Monk itself, at Manhattan distance ≤ 1, below 100 HP, and not trained this turn.
 
 ### 10.2 Relics
 - Static map objects; picked up by any Monk moving onto their tile.
@@ -1152,7 +1156,7 @@ Adding new civilizations, units, terrain, techs, or abilities requires only a ne
 - Completed and in-progress matches can be replayed from the seed state. The replay viewer provides a bird's-eye view (fog/blackmap bypassed) and supports scrubbing forward and backward. From any replay point the player may branch into a live session. (DIVERGENCE §18 #9)
 
 ### 16.8 Message Log
-Persistent on-screen log, scrollable and clearable. Records: start-of-turn income summaries, off-screen attacks on friendly units/buildings, tech research completions, ruin exploration results (including failure messages), and random event details.
+Persistent on-screen log, scrollable and clearable. Records: start-of-turn income summaries, off-screen attacks on own units/buildings, tech research completions, ruin exploration results (including failure messages), and random event details.
 
 ---
 
@@ -1228,3 +1232,5 @@ To verify against the original game (emulator) or decide.
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§13.4) as the unlock? | Not included |
 | 7 | Heroes carry `convert_rate = 45` and a separate conversion check (Manhattan distance 1; once per target per turn; no visibility check), but the hero's conversion attempt was not traced. Can heroes convert in the original, and how? | Heroes cannot convert |
 | 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |
+| 9 | Moving through tiles held by allied units was not traced. | Allowed: friendly (same-team) units do not block movement (§7.8) |
+| 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |

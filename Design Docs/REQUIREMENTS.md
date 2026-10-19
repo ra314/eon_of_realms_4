@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.07 | **Status:** Draft
+**Version:** 1.08 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.38, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.39, `BACKGROUND.md`
 
 ---
 
@@ -255,7 +255,17 @@ Units each building can train in each age. A unit listed in one age is not autom
 
 Source: ROM training lists and unit age masks. Blacksmith, University, Mill, Farm, Mine, Tower and Wonder train nothing. Heroes are in no training list; a Church also offers the owner's dead hero (§8.4).
 
-The original also has eight bonus units that stay locked until unlocked in the player profile (§19).
+**Bonus units** (only with the bonus-units match option, §13.2; DIVERGENCE §18 #21): the original's eight bonus units, added to the rosters above (ROM training lists, `ROM Findings/ALL.md`):
+
+| Building       | Feudal       | Castle                             | Imperial                                               |
+|----------------|--------------|------------------------------------|--------------------------------------------------------|
+| BARRACKS       | —            | SWISS_PIKEMEN                      | DOPPLEHANDERS                                          |
+| STABLE         | —            | KNIGHTS_OF_THE_ROUND               | —                                                      |
+| ARCHERY_RANGE  | WELSH_BOWMEN | WELSH_BOWMEN, GENOESE_CROSSBOWMEN  | —                                                      |
+| SIEGE_WORKSHOP | —            | —                                  | DARK_RAM {SIEGE_ENG}, MONS_MEG {SIEGE_ENG + CHEMISTRY} |
+| CASTLE         | —            | —                                  | DOPPLEHANDERS, WAR_WOLF {SIEGE_ENG} (§5.3a)            |
+
+They are available to every civilization, get no civ deltas and are not in any Market pool.
 
 **PORT** (Experimental, §17): Dark — FISHING_BOAT, TRANSPORT_BOAT; Feudal — SAILING_SHIP; Castle — BATTLE_SHIP
 
@@ -274,6 +284,7 @@ The Castle's offer is assembled dynamically each time it is queried. It contains
 1. **Age-appropriate sword unit:** Castle Age → LONGSWORDSMEN; Imperial Age → DOUBLE_HANDED_SWORDSMEN.
 2. **Trebuchet:** Imperial Age only, after SIEGE_ENG.
 3. **Civilization special unit** for the current age (see §5.3 table).
+4. **Bonus units** (bonus-units option only, §5.2a): Imperial Age only, DOPPLEHANDERS and, after SIEGE_ENG, WAR_WOLF.
 
 When `civ_specials` is off: the single civ special is replaced by all five civilizations' special units for the current age.
 
@@ -599,10 +610,18 @@ Max HP is a global constant (100) — not stored per unit.
 | ELITE_LONGBOWMEN            | 7     | 3     | 275 | 200 | 7     | 260/110    | RGD   | VOLLEY                                            | —                           |
 | ELITE_MANGUDAI              | 10    | 2     | 200 | 200 | 7     | 265/110    | RGD   | FIRST_STRIKE                                      | —                           |
 | ELITE_MAMELUKES             | 10    | 1     | 300 | 250 | 7     | 310/75     | CAV   | DESERT_CHARGE, SCARES_HORSES                      | —                           |
+| WELSH_BOWMEN ‡              | 7     | 3     | 175 | 125 | 7     | 145/60     | RGD   | —                                                 | ELITE_ARCHERS               |
+| GENOESE_CROSSBOWMEN ‡       | 7     | 3     | 225 | 200 | 7     | 170/70     | RGD   | NO_MOVE_AND_ATTACK                                | ARBALESTERS                 |
+| SWISS_PIKEMEN ‡             | 7     | 1     | 175 | 225 | 7     | 185/60     | INF   | ANTI_CAVALRY                                      | ELITE_PIKEMEN               |
+| KNIGHTS_OF_THE_ROUND ‡      | 10    | 1     | 225 | 225 | 7     | 210/55     | CAV   | PLAINS_CHARGE                                     | —                           |
+| DOPPLEHANDERS ‡             | 7     | 1     | 275 | 275 | 7     | 220/75     | INF   | —                                                 | —                           |
+| DARK_RAM ‡                  | 7     | 1     | 525 | 400 | 7     | 95/275     | SIEGE | BUILDINGS_ONLY, NO_COUNTERATTACK                  | —                           |
+| MONS_MEG ‡                  | 7     | 3     | 350 | 350 | 7     | 100/300    | SIEGE | NO_COUNTERATTACK, NO_MOVE_AND_ATTACK              | —                           |
+| WAR_WOLF ‡                  | 7     | 3     | 400 | 375 | 7     | 100/305    | SIEGE | MIN_RANGE_2, NO_COUNTERATTACK, NO_MOVE_AND_ATTACK | —                           |
 
-Source: `units.csv` (ROM unit registry and per-unit data files). Costs are base costs, before civ deltas and techs (§6.4). Type is the combat category used by §9.5: INF, RGD (ranged), CAV or SIEGE. Hero ATK/DEF and costs: §8.2. Each hero is one record here; the ROM stores four forms (§8.2). The ROM's Minamoto forms lack the Hero Powers ability bit although his powers are defined and used; HERO_POWERS is set for him here.
+‡ Bonus unit: trainable only with the bonus-units option (§5.2a, DIVERGENCE §18 #21). Source: `units.csv` (ROM unit registry and per-unit data files). Costs are base costs, before civ deltas and techs (§6.4). Type is the combat category used by §9.5: INF, RGD (ranged), CAV or SIEGE. Hero ATK/DEF and costs: §8.2. Each hero is one record here; the ROM stores four forms (§8.2). The ROM's Minamoto forms lack the Hero Powers ability bit although his powers are defined and used; HERO_POWERS is set for him here.
 
-Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit. A gated unit needs 2 unlock points; a full unlock gives 2, a half unlock 1: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers (full), Bombard Cannons (half); SIEGE_ENG → Siege Rams, Heavy Scorpions, Trebuchet (full), Bombard Cannons (half). Bombard Cannons therefore need both CHEMISTRY and SIEGE_ENG.
+Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit. A gated unit needs 2 unlock points; a full unlock gives 2, a half unlock 1: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers (full), Bombard Cannons (half); SIEGE_ENG → Siege Rams, Heavy Scorpions, Trebuchet, War Wolf, Dark Ram (full), Bombard Cannons, Mons Meg (half); CHEMISTRY also half-unlocks Mons Meg. Bombard Cannons and Mons Meg therefore need both CHEMISTRY and SIEGE_ENG.
 
 ### 7.6 Newly Trained Unit Status
 All units, including heroes retrained at a Church, enter the map on the training building's tile at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this. At the start of the owner's next turn a newly trained unit that is still alive gains +50 HP (capped at 100). Until then it cannot be healed or converted. A building cannot train while a unit stands on its tile.
@@ -844,7 +863,7 @@ Naval units have no type-based bonus or penalty. Unlisted combinations default t
 | SAPPERS        | All infantry   | INFANTRY vs BUILDING   | +0.50 (+0.17 research bonus vs buildings) |
 | BOMBARDMENT    | Battleships    | BATTLESHIP vs BUILDING | +0.50               |
 
-`BALLISTICS` gives Onagers, Scorpions, Heavy Scorpions, Bombard Cannons and Trebuchets +25% ATK, additive with the type-advantage modifier.
+`BALLISTICS` gives Onagers, Scorpions, Heavy Scorpions, Bombard Cannons and Trebuchets (and the bonus units Mons Meg and War Wolf, §5.2a) +25% ATK, additive with the type-advantage modifier.
 
 ---
 
@@ -999,7 +1018,7 @@ Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and P
 | SIEGE_ENG      | University     | 250 / 750  | Unlocks Heavy Scorpions, Siege Rams, Trebuchets; half-unlocks Bombard Cannons (§7.5) |
 | ARCHITECTURE   | University     | 250 / 750  | All buildings +5% DEF                                                                               |
 | CHEMISTRY      | University     | 250 / 750  | Unlocks Hand Cannoneers; half-unlocks Bombard Cannons (§7.5) |
-| BALLISTICS     | University     | 300 / 900  | Onagers, Scorpions, Heavy Scorpions, Bombard Cannons, Trebuchets +25% ATK (see §9.5) |
+| BALLISTICS     | University     | 300 / 900  | Onagers, Scorpions, Heavy Scorpions, Bombard Cannons, Trebuchets (and the bonus units Mons Meg and War Wolf) +25% ATK (see §9.5) |
 
 ---
 
@@ -1053,7 +1072,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 - Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status and AI personalities. Hero respawn is never available in campaign missions (§8.4).
 
 ### 13.2 Single Scenario (Freeplay) Mode
-**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus off.
+**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), bonus units (on/off, default off; §5.2a, DIVERGENCE §18 #21), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus and bonus units off.
 
 **`civ_specials = false`:** No civ techs are granted. This removes civ cost discounts/upcharges, the resource bonuses (§2.2) and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
 
@@ -1282,6 +1301,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 18 | Genghis Khan Castle form | The respawn / starting-hero table gives the Mongols Genghis's Imperial form in the Castle Age (1000 / 1000, 245 / 350) | Castle form like every other hero (750 / 750, 210 / 315) | §8.4 |
 | 19 | Flag removal           | White flag: removed when any building completes on its tile, or when a building next to it is destroyed and none of its 8 neighbours still holds a flag (any inactive building, Mill flag or white flag). Mill flag: removed only when a building completes on its tile, never because its Farms are gone | Each flag tracks its own complex (the buildings its anchor's destruction deactivated) and is removed when its anchor is rebuilt on it or no complex member is still inactive. Another building completed on the flag tile removes the flag and the flags of its complex (those buildings stay inactive) | §5.6 |
 | 20 | Relics and inactive Churches | A relic earns in any own Church, even unfinished or inactive; Donate needs only an own Church with an empty slot; dropped relics stack on one tile; a Monk already carrying a relic can capture another (outcome untraced) | Relics earn and can be donated only in an own completed, active Church; a dropped relic goes to the nearest tile without one; a Monk carries at most one relic | §10.2 |
+| 21 | Bonus units            | Eight bonus units, locked until unlocked in the player profile (Empire Points shop, §19 #12) | Available to every player when the bonus-units match option is on (off by default and in campaigns); no profile unlock | §5.2a |
 
 
 ### 18.1 Unused Content in the Original
@@ -1307,7 +1327,6 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 | # | Question | Current assumption |
 |---|----------|--------------------|
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
-| 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
-| 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, bonus units, §19 #6). | No EP, no profile ranks, no shop |
+| 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, and bonus units, which are a match option here, §18 #21). | No EP, no profile ranks, no shop |
 | 13 | A map's pre-placed objects belong to a player slot, and start positions are shuffled (§13.2). Not traced: whether those objects follow their player's shuffled start position, and whether pre-placed town buildings with no adjacent TC start active. Test: play map `f67b33a8` several times and check where player 3's Barracks group appears relative to player 3's start, and whether it trains. | Objects stay at their tiles and belong to the player in that slot; they start active |
 | 14 | The original also ends the game when no human player has anything left, gated on an unidentified flag (`world+0x140`, perhaps a "keep watching" or multiplayer setting; `ROM Findings/T9.md` #19). Test: in a 4-player free-for-all, lose with the human while two or more AIs survive; check whether the game ends at once or offers to keep watching. | The flag is always 0: the game ends when every human is eliminated (§13.6) |

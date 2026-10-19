@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.38 | **Status:** Draft
+**Version:** 1.39 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.07, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.08, `BACKGROUND.md`
 
 ---
 
@@ -227,6 +227,7 @@ pub struct UnitRecord {
     pub locked:       bool,          // needs 2 unlock points from techs (TechEffect::UnlockUnit)
     pub is_mercenary: bool,
     pub is_hero:      bool,
+    pub bonus_unit:   bool,          // the eight bonus units: trainable only with MatchConfig.bonus_units (REQUIREMENTS.md §18 #21)
     pub civ_exclusive:Option<CivId>,
 }
 ```
@@ -441,7 +442,7 @@ pub fn alloc_unit_id(state: &mut GameState) -> UnitId {
 // alloc_building_id is analogous
 ```
 
-`MatchConfig` holds immutable setup parameters: player count, starting age, map seed, victory condition, experiment flags, civ assignments, difficulty, and boolean toggles for fog/blackmap/heroes/random events/civ specials/garrison bonus.
+`MatchConfig` holds immutable setup parameters: player count, starting age, map seed, victory condition, experiment flags, civ assignments, difficulty, and boolean toggles for fog/blackmap/heroes/random events/civ specials/bonus units/garrison bonus.
 
 ### 5.2 PlayerState
 
@@ -748,7 +749,7 @@ The same lookup gives DEF: a unit adds the value for (its own type, the striker'
 | FLAMING_ARROWS | `AtkVsBuildingsPct { target: Category(Ranged), pct: 50 }` (cancels −50) |
 | SAPPERS        | `AtkVsBuildingsPct { target: Category(Infantry), pct: 17 }` (+33 → +50) |
 | BOMBARDMENT    | `MatchupOverride { attacker: Kinds([BATTLE_SHIP]), target: AnyBuilding, pct: 50 }` |
-| BALLISTICS     | `UnitStatPct { target: Kinds([ONAGERS, SCORPIONS, HEAVY_SCORPIONS, BOMBARD_CANNONS, TREBUCHET]), stat: Atk, pct: 25 }` |
+| BALLISTICS     | `UnitStatPct { target: Kinds([ONAGERS, SCORPIONS, HEAVY_SCORPIONS, BOMBARD_CANNONS, TREBUCHET, MONS_MEG, WAR_WOLF]), stat: Atk, pct: 25 }` |
 
 Hero-power `StatMod`s with `vs: Some(..)` (e.g. Pillage, Overwhelming Siege) are added only when the defender matches.
 
@@ -997,7 +998,7 @@ pub fn castle_training_offer(
 ) -> Vec<UnitKind>
 ```
 
-Implements REQUIREMENTS.md §5.3a; `civ_specials` semantics in §13.2. Called by `validate_command`, `query_train_options`, and the `TrainUnit` apply path. No state stored on `BuildingInstance`.
+Implements REQUIREMENTS.md §5.3a; `civ_specials` semantics in §13.2. Rosters in `buildings.ron` list the bonus units; every training offer (`BuildingRoster` and `castle_training_offer`) drops units with `bonus_unit` unless `config.bonus_units`. Called by `validate_command`, `query_train_options`, and the `TrainUnit` apply path. No state stored on `BuildingInstance`.
 
 ```rust
 pub fn church_training_offer(
@@ -1361,6 +1362,7 @@ pub struct MatchConfig {
     pub heroes_enabled:    bool,
     pub civ_specials:      bool,
     pub random_events:     bool,
+    pub bonus_units:       bool,               // opt-in; always false in campaigns (REQUIREMENTS.md §18 #21)
     pub garrison_bonus:    bool,               // opt-in; always false in campaigns (REQUIREMENTS.md §18 #17)
     pub experiments:       ExperimentFlags,
 }

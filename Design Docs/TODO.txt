@@ -15,21 +15,31 @@ against the docs automatically.
 For each item: fix the doc if the ROM disagrees, and remove any matching row
 from §19 Open Questions.
 
+Ticked items keep their original wording; a "-> ROM:" line gives the
+verified rule where the guess was wrong. REQUIREMENTS.md has the final rule.
+
 1.1 Data tables (ported from the earlier Rust implementation; least trusted)
   [x] Unit costs (§7.5). §7.5 now uses the ROM values from units.csv.
   [x] Other unit columns (§7.5): speed, range, ATK, DEF, sight, abilities,
       promoted_unit. DEF and sight were not in the ported data at all.
   [x] Naval units (§17.2), if present in the ROM.
+      -> ROM: none (only the campaign-only C_Ship); naval stays experimental (§17).
   [x] Hero ATK/DEF per age (§8.2), incl. Genghis Khan's flat Castle->Imperial.
+      -> ROM: Genghis is not flat; he rises to 245 / 350 in the Imperial Age.
   [x] Buildings (§5.2): income, DEF%, defense, cost, sight (all 7?).
+      -> ROM: sight is per building (3, 5 or 7), not all 7.
   [x] Terrain (§4.2): all columns and flags. Confirm which terrains SCOUT
       treats as rough (DESERT_HILLS and DESERT_MOUNTAIN are assumed).
+      -> ROM: SCOUT rough = Mountain, Hills, Forest, Swamp only; DESERT_HILLS and
+         DESERT_MOUNTAIN are not rough.
   [x] Technologies (§11.2): every cost and effect.
   [x] Age advancement (§3.2): tech counts and food/gold costs.
 
 1.2 Formulas
   [x] Damage (§9.3): (atk x 100) / (2 x def); ATK scales with HP, DEF does
       not; clamping.
+      -> ROM: max(1, ...); not clamped to the target's HP; HP floored at 0
+         after the battle.
   [x] Rounding: the original reportedly rounds stats to multiples of 5
       (§18 #11). Find where and how.
       Not in the ROM; divergence #11 removed, stats are never rounded to 5.
@@ -39,10 +49,14 @@ from §19 Open Questions.
       ZEAL, FRENZY.
   [x] Type-advantage table (§9.5) and ability percentages (§7.4).
       ANTI_CAVALRY's +83% looks odd.
+      -> ROM: +83% is real.
   [x] Cost order (§6.4): percentage reductions before flat deltas.
+      -> ROM: there are no percentage cost reductions; every modifier is flat.
   [x] Repair cost (§5.10): assumed ceil(build_cost x missing_hp / 100).
       Confirm the base (base cost vs civ-adjusted cost).
+      -> ROM: floor, not ceil; base is the player's current adjusted cost.
   [x] Unit cap (§5.7): min(7, income / 100).
+      -> ROM: clamp(7 + trunc((income - 600) / 125), 7, 40; 30 with 4 players).
   [x] Income HP scaling (§5.8) and civ resource bonuses: 55 food, 160 gold
       (§2.2).
   [x] Trade rates (§6.3).
@@ -50,7 +64,10 @@ from §19 Open Questions.
 1.3 Civilization data
   [x] Discounted / high-priced lists and delta magnitudes
       (±10 / ±20 / ±30 / ±50 / ±100) (§2.2).
+      -> ROM: units -10 / +20; buildings -30 / -50 / -75 / -100.
   [x] Whether elite/heavy variants take the base unit's delta (§18 #12).
+      -> ROM: each variant is listed explicitly; unlisted ones get no delta
+         (#12 removed).
   [x] Mongol research discount: 15 / 15.
   [x] Hero powers (§8.3): every value, condition and scope.
   [x] Hero power activation (§8.1): one power per turn; uses the hero's action.
@@ -60,28 +77,39 @@ from §19 Open Questions.
       Elite Archers in the Imperial Age; general promotion timing.
   [x] Construction (§5.4c): new buildings at 50 HP; operational (and earning)
       from the owner's next turn.
+      -> ROM: completes at the next turn start only if a Villager still stands
+         on it; otherwise it needs Finish Building.
   [x] Newly trained units (§7.6): 50 HP, inactive that turn.
   [x] Tower DEF bonus (§5.6): +25% per adjacent Tower, max +50%.
+      -> ROM: no cap; +50% is only a placement limit in normal play.
   [x] Random events (§12.1): every day, rolled per player; event list and
       values; Plague can kill.
+      -> ROM: from Day 3, 12% per turn, human players only, never in campaigns.
   [x] Ruins (§12.2): five outcomes at equal odds, values, tech selection,
       unit spawned per age.
+      -> ROM: weighted 35 / 35 / 10 / 5 / 15, not equal odds.
   [x] Market (§5.9): 3-unit offer, pool contents, refresh triggers, +50 gold
       surcharge.
   [x] TC placement and capture (§5.4a, §5.6): 7-tile spacing, white flag.
+      -> ROM: spacing is Manhattan distance >= 6, not 7.
   [x] Building caps (§5.7).
   [x] Monk healing values (§10.1).
   [x] Unit availability by age (§5.2a).
   [x] Wonder timer of 15 days and time limits of 20 / 40 / 60 days (§13.6).
+      -> ROM: Wonder > 15 days confirmed; time limits are 25 / 35 / 45.
 
 1.5 "Original" column of the divergence table (§18)
 Confirms each divergence is real.
   [x] Relic income: 100 gold/turn (#10).
   [x] Conversion range: 1, cardinal only (#4).
+      -> ROM: Manhattan distance <= 2 (#4 removed; §10.3).
   [x] Original conversion chances (#5).
       Adopted in §10.3 (row #5 removed); base 20 Monk / 40 Elite Monk.
   [x] SPIES: static reveal at research time (#3).
+      -> ROM: live vision of the 3x3 around every enemy TC, incl. later TCs
+         (#3 kept as a divergence).
   [x] Converted units lose ribbons / battle history (#7).
+      -> ROM: they keep HP and battles_entered (#7 removed).
 
 1.6 Still to trace
   [ ] Score formula (§13.4): FUN_020f9afc (per-player total). The manual says
@@ -93,11 +121,16 @@ Confirms each divergence is real.
       counts in +0x124. Treated as 0 until then.
   [ ] Building range bonus (§19 #11): find the consumer of
       `attack_range_bonus` (Tower 1, Castle 1, TC 0 in buildings.csv) and
-      whether a unit on a Tower or Castle gets +1 range. Same area: the ATK
-      bonus for a unit on a Tower/Castle/TC (FUN_020d9a7c) is
-      floor((attack_bonus + stat7) x (100 + stat8) / 100); attack_bonus is 0
-      for all three and no tech writes stats 7/8, so it is 0 in the shipped
-      data. Check nothing else (e.g. scenario files) sets them.
+      whether a unit on a Tower or Castle gets +1 range.
+  [ ] Garrison bonus on attack buildings (§18, unused content): a unit
+      attacking from a Tower, Castle or TC gets ATK % =
+      floor((attack_bonus + stat7) x (100 + stat8) / 100)
+      (AttackBuilding::GetAttackBonus, FUN_020d9a7c). attack_bonus is 0 for
+      all three and no tech writes player stats 7/8, so it is always 0 in the
+      shipped data: likely an unfinished "garrisoned units fight better"
+      feature. Check whether anything else (scenario files, campaign data)
+      sets these values, and whether it ties in with the range bonus above.
+      Decide afterwards whether to enable it as a divergence.
 
 
 2. AI system

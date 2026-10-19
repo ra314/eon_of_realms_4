@@ -36,11 +36,11 @@ The backend and frontend are **strictly separated**. Godot calls into Rust via G
 The agreed sequencing is:
 
 1. **Requirements document** (`REQUIREMENTS.md`) — ✅ complete
-2. **Architecture document** — next step; defines module boundaries, data flow, state model, and API surface between backend and Godot
-3. **Backend implementation** — Rust; correctness-first, no Godot integration initially
+2. **Architecture document** (`ARCHITECTURE.md`) — ✅ complete (draft); defines module boundaries, data flow, state model, and API surface between backend and Godot
+3. **Backend implementation** — next step; Rust, correctness-first, no Godot integration initially
 4. **Frontend integration** — Godot rendering, input, audio hooks
 
-The architecture document should be produced before any code is written.
+The requirements were verified against the decompiled ROM before implementation (`TODO.txt` §1).
 
 ---
 
@@ -64,7 +64,7 @@ These are non-negotiable and must be reflected in the architecture document:
 
 ## 5. Data Source: Prior Rust Implementation
 
-The following game data was extracted from the prior Rust implementation. It is meant to match the original NDS game. Intentional differences are tagged `DIVERGENCE` and listed in `REQUIREMENTS.md §18`; some unit costs are suspected to be wrong (see below).
+The following game data was extracted from the prior Rust implementation. It is meant to match the original NDS game. Intentional differences are tagged `DIVERGENCE` and listed in `REQUIREMENTS.md §18`. All of it has since been checked against the decompiled ROM and corrected where it differed (`TODO.txt` §1.1).
 
 - **Tile data** — 17 terrain types with `speed_cost`, `sight_cost`, `defense_boost`, `range_boost`, `sight_boost`, `terrain_id`, `buildings_allowed`, and special rules. Now in `REQUIREMENTS.md §4.2`.
 - **Unit data** — ~70 units with `speed`, `attack_range`, `attack_stat`, `is_horse`, `abilities`, `promoted_unit_name`, `required_tech`. Now in `REQUIREMENTS.md §7.5`.
@@ -73,7 +73,7 @@ The following game data was extracted from the prior Rust implementation. It is 
 - **Age advancement data** — tech thresholds and food/gold costs. Now in `REQUIREMENTS.md §3.2`.
 - **Hero power conditions** — expressed as precomputed spatial predicates (`vis_en_units`, `oct_fr_units`, `adj_fr_units`, `is_on_tc`, `vis_fr_rgd_units`). Now `PowerCondition` in `ARCHITECTURE.md §4.2` and `HeroPrecompute` in §8.4; rules in `REQUIREMENTS.md §8`.
 
-**Data added since** (absent from the proto data): per-unit defense and sight (`REQUIREMENTS.md §7.5`); max HP is a global constant of 100 (§7.3). Some ported unit costs appear to include Castle Age cost-tech discounts; see `REQUIREMENTS.md §19`.
+**Data added since** (absent from the proto data): per-unit defense and sight (`REQUIREMENTS.md §7.5`); max HP is a global constant of 100 (§7.3). The ported unit costs turned out to include Castle Age cost-tech discounts; they were replaced with the ROM's base costs (`units.csv`, `TODO.txt` §1.1).
 
 ---
 

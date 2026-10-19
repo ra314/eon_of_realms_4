@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.85 | **Status:** Draft
+**Version:** 0.86 | **Status:** Draft
 
 **Companion documents:** `ARCHITECTURE.md` v1.16, `BACKGROUND.md`
 
@@ -94,7 +94,7 @@ Discounts and upcharges are flat deltas applied equally to food and gold. In the
 | Saracens     | MARKET (−50), STABLE (−50, no effect), LIGHT_CAVALRY, HORSE_ARCHERS, HEAVY_HORSE_ARCHERS, ONAGERS, BOMBARD_CANNONS | KNIGHTS, CAVALIERS, PALADINS, LONGSWORDSMEN, DOUBLE_HANDED_SWORDSMEN, CHAMPIONS    |
 | Japanese     | MILL (−30), MINE (−30), SPEARMEN, PIKEMEN, ELITE_PIKEMEN, CROSSBOWMEN, ARBALESTERS, HAND_CANNONEERS                | CAMELS, HEAVY_CAMELS, KNIGHTS, CAVALIERS, PALADINS                                 |
 
-Source: `techs.csv` (civ techs). Only the items listed get a delta. Upgraded variants are listed explicitly where they get one; unlisted line members get none (e.g. Mongol and Saracen Elite Light Cavalry, Briton and Saracen Militia / Men at Arms, Briton Archers and Skirmishers). Promotion on age advance is free, so a delta matters only when a unit is bought.
+Source: `techs.csv` (civ techs). Only the items listed get a delta. Upgraded variants are listed explicitly where they get one; unlisted line members get none (e.g. Briton and Saracen Militia / Men at Arms, Briton Archers and Skirmishers). Promotion on age advance is free, so a delta matters only when a unit is bought.
 
 **STABLE:** the Frank, Mongol and Saracen civ techs name a building type "Stables", which does not exist, so their −50 Stable discount has no effect in the original. The Stable costs 360 / 240 for every civilization.
 
@@ -1215,6 +1215,19 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
 | 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
+
+
+### 18.1 Unused Content in the Original
+Present in the ROM but unreachable or inert in the shipped game. Not implemented here unless noted. These are not divergences: the original never uses them either.
+
+| Content | In the ROM | Status here |
+|---|---|---|
+| Elite Light Cavalry | Unit record (Imperial, 150 / 150, cost 195 / 50). No building, Market list or promotion leads to it: Light Cavalry promotes to Knights. | Not implemented |
+| Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and no tech writes those stats, so it is always 0. | Not implemented; TODO.txt §1.6 |
+| Building range bonus | Tower and Castle store `attack_range_bonus = 1`; the code that reads it was not traced, so it may or may not be live. | Not implemented until traced (§19 #11) |
+| "On a Church or Wonder" hero power condition | A power condition exists for a hero standing on an own Church or Wonder; none of the five heroes uses it. | Not implemented |
+| "Upgrade" command | An unlocalised menu action that promotes a unit for free, with no age check; looks like a debug command. | Not implemented |
+| Terrain `specials` key | Stored per terrain but never read; the terrain flag `0dce6960` is false on all 17 terrains. | Not implemented |
 
 ---
 

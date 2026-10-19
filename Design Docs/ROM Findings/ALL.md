@@ -79,10 +79,10 @@ Hash names found by sdbm brute force in this session (they fit the code that rea
 - Scout Cavalry is Feudal at the Stable in the tech tree, but its file lists age_available 1–4.
 - Market regular lists include Scout_Cavalry in all three ages.
 
-## Still unknown (7 items, none blocks a CSV column)
+## Still unknown (6 items left, none blocks a CSV column)
 1. Names and exact behaviour of ammo enum 6 (ecec4bb8), 7 (af07c16f) and the second value mapped to 8 (04884208).
 2. The consumer of terrain flag 0dce6960 (+0x20). It is false on all 17 terrains. The terrain `specials` key (raw values in `specials_ui_raw`) is never read by any code: LoadTerrainDefs ignores it, and the only reference to that hash is in Unit::LoadProps.
-3. Initial value of the player food-exchange rate (+0x439c). The player initializer that sets it was not found.
+3. ~~Initial value of the player food-exchange rate (+0x439c).~~ Found later: the player constructor sets it to 640 (Q8 = 2.5); see T3, "Initial rate".
 4. Hero-power hashes without names: effect_type 7cfd4349 (Saladin "Benefactor", +100 gold) and conditions 7512a3d0 / 4e045a7d. Their meaning is given only by the description strings, which are included in the CSV.
 5. Names of hashes 4e02ec61 (income type, Farm/Mill only), b462bc5d (effect class) and 75fe2156 (Market hire type). Their behaviour is decoded.
 6. The exact visual meaning of cc149044 and 77ee9a9c. They are graphics-only (battle scene); confidence medium.

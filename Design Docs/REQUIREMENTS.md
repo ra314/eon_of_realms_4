@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.78 | **Status:** Draft
+**Version:** 0.79 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.10, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.11, `BACKGROUND.md`
 
 ---
 
@@ -179,6 +179,8 @@ Source: `terrain.csv`, in ROM id order. Speed — = no land unit may enter. Buil
 - **Fog of War:** Previously-seen tiles; terrain visible, units/buildings hidden.
 
 Sight is computed via each unit's `sight` stat and tile `sight_cost`. Recomputed at the start of each player's turn and after every action that moves, adds, or removes a friendly unit or building. Both blackmap and fog of war are independently togglable per scenario.
+
+Visibility belongs to the **team**, as in the original: allies see everything any of their units and buildings see, and share Blackmap/Fog memory. A player with no team is a team of one.
 
 ### 4.4 Map Pickups
 Goats (+100 Food) and Coin Piles (+100 Gold) trigger when a unit **stops** on their tile — not when passing through. Same trigger mechanic as Ruins (§12.2).
@@ -718,7 +720,7 @@ Source: `heroes.csv`. Powers are the same in all four forms of a hero.
 - Buildings never attack or counterattack.
 - A unit may move and then attack unless it has `NO_MOVE_AND_ATTACK`.
 - A unit can target a cell at Manhattan distance ≤ its effective range: base `attack_range` + the range modifier of the tile it stands on (§4.2) + hero range bonuses (§8.3). Range 1 therefore means cardinal targets only.
-- `MIN_RANGE_2` units cannot target distance 1. Targets must be enemy, alive and on a tile visible to the striker's owner.
+- `MIN_RANGE_2` units cannot target distance 1. Targets must be enemy, alive and on a tile visible to the striker's team (§4.3).
 - A melee (range 1) CAV or SIEGE unit cannot attack a unit on a tile it could not enter (e.g. CAV into Swamp). This does not stop it counterattacking.
 - **Naval targeting restriction:** Naval units may only be targeted by ranged units (range ≥ 2) or other naval units.
 
@@ -1093,7 +1095,7 @@ Multiplayer is for casual play, not competition. There is no anti-cheat: every c
 - The transport is the only valid attack target; carried units cannot be singled out.
 
 ### 15.2 SPIES Technology Visibility
-Permanently and dynamically reveals (recomputed each turn from current map state):
+Permanently and dynamically reveals to the researcher's team (§4.3), recomputed each turn from current map state:
 - All enemy Town Center complexes (TC tile + all cardinally adjacent town buildings).
 - All enemy-owned Towers.
 

@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.10 | **Status:** Draft
+**Version:** 1.11 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.78, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.79, `BACKGROUND.md`
 
 ---
 
@@ -89,7 +89,7 @@ aok-engine/src/
 ├── state/
 │   ├── mod.rs
 │   ├── game_state.rs     # GameState (root), MatchConfig, ExperimentFlags
-│   ├── player_state.rs   # PlayerState: resources, age, techs, unit cap, visibility
+│   ├── player_state.rs   # PlayerState: resources, age, techs, unit cap
 │   ├── map_state.rs      # MapState: 2D grid of TileState
 │   ├── unit_state.rs     # UnitInstance: id, kind, owner, hp, pos, ribbons, status
 │   └── building_state.rs # BuildingInstance: id, kind, owner, hp, pos
@@ -417,6 +417,7 @@ pub struct GameState {
     pub pending_research: Vec<PendingResearch>,
     pub wonder_timers:    BTreeMap<PlayerId, WonderTimer>,
     pub message_log:      Vec<MessageLogEntry>,
+    pub visibility:       BTreeMap<TeamId, VisibilityMap>,  // per team; serialized and hashed (§18.3)
 }
 ```
 
@@ -445,8 +446,6 @@ pub struct PlayerState {
     pub food:               u32,
     pub gold:               u32,
     pub researched_techs:   BTreeSet<TechId>,
-    #[serde(skip, default)]
-    pub visibility:         VisibilityMap,  // not serialized; rebuilt by StartOfTurn
     pub unit_cap:           u32,            // cached; recomputed on income events
     pub tc_count:           u8,             // cached; updated on build/destroy
     pub trade_improvements: u8,             // researched trade techs; owning a Market adds 1 at query time
@@ -454,7 +453,7 @@ pub struct PlayerState {
     pub is_eliminated:      bool,
     pub is_ai:              bool,
     pub damage_dealt:       u32,  // cumulative; Military score
-    pub tiles_revealed:     u32,  // cumulative tiles out of Blackmap; Exploration score
+    pub tiles_revealed:     u32,  // cumulative tiles this player's sources took out of the team's Blackmap (§8.2)
     pub ruins_explored:     u8,   // Exploration score
 }
 ```
@@ -785,18 +784,18 @@ Tiles occupied by enemy units or buildings are impassable. A unit may pass throu
 ```rust
 pub fn recompute_visibility(
     state: &GameState, data: &GameData,
-    player_id: PlayerId,
+    team: TeamId,
 ) -> VisibilityMap
 ```
 
 Algorithm:
 
-1. Clone the player's `VisibilityMap`. Downgrade `Visible` → `FogOfWar`. `Blackmap` stays `Blackmap`.
-2. Collect all friendly sight sources (units + buildings with vision radius).
+1. Clone the team's `VisibilityMap`. Downgrade `Visible` → `FogOfWar`. `Blackmap` stays `Blackmap`.
+2. Collect the sight sources of every player on the team (units + buildings with vision radius).
 3. For each source, run sight-budget BFS: each step consumes `TerrainRecord.sight_cost`. Tiles within budget → `Visible`.
-4. Apply SPIES visibility (§18.3): if player has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call.
+4. Apply SPIES visibility (§18.3): if any player on the team has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call.
 
-Called by `StartOfTurn` and after every command that moves, adds, or removes one of the player's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `PlayerState.visibility`, newly revealed tiles are added to `tiles_revealed`, and a `VisibilityUpdate` event is emitted.
+Called by `StartOfTurn` and after every command that moves, adds, or removes one of the team's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `state.visibility[team]` and a `VisibilityUpdate` event is emitted. Each tile leaving Blackmap is added to the `tiles_revealed` of the player owning the first source that sees it (sources in `UnitId`, then `BuildingId` order), so the team's `tiles_revealed` values sum to its explored tiles.
 
 The replay viewer calls `full_visibility_map(state) -> VisibilityMap` (all tiles `Visible`) for bird's-eye view.
 
@@ -989,7 +988,7 @@ pub enum RuinOutcome {          // weights 35 / 35 / 10 / 5 / 15
 pub enum GameEvent {
     Audio(AudioEvent),
     Message(MessageLogEntry),
-    VisibilityUpdate     { player_id: PlayerId, map: VisibilityMap },
+    VisibilityUpdate     { team: TeamId, map: VisibilityMap },
     UnitDied             { unit_id: UnitId },
     BuildingDestroyed    { building_id: BuildingId },
     UnitConverted        { unit_id: UnitId, new_owner: PlayerId },
@@ -1114,7 +1113,7 @@ A branch is an ordinary `ActionLog` and can be saved, resumed, and branched agai
 
 ### 11.4 Replay Viewer Fog Bypass
 
-The replay viewer uses `full_visibility_map()` instead of `PlayerState.visibility`. `GameState` is not modified.
+The replay viewer uses `full_visibility_map()` instead of the team's `GameState.visibility` entry. `GameState` is not modified.
 
 ---
 
@@ -1158,7 +1157,7 @@ Full state is sent only on join and resync.
 
 ### 12.3 Determinism & Desync Detection
 
-At the end of every turn the host broadcasts `StateHash` (xxHash of the bincode-serialized `GameState`). A client whose hash differs sends `RequestResync`. `VisibilityMap` is not serialized, so it is not hashed (§18.3).
+At the end of every turn the host broadcasts `StateHash` (xxHash of the bincode-serialized `GameState`). A client whose hash differs sends `RequestResync`. Visibility is part of `GameState`, so it is hashed and travels with every snapshot (§18.3).
 
 ---
 
@@ -1189,12 +1188,12 @@ func query_hero_powers(hero_id: int) -> PackedByteArray
 
 # State access
 func get_state_snapshot() -> PackedByteArray
-func get_visibility_map(player_id: int) -> PackedByteArray
+func get_visibility_map(player_id: int) -> PackedByteArray  # that player's team map
 
 ```
 
 **Godot signals emitted by `GameEngine`** (the only event channel; emitted from the `GameEvent`s returned by each command):
-`unit_died(unit_id)`, `building_destroyed(building_id)`, `audio_event(event)`, `message_log_entry(entry)`, `visibility_updated(player_id)`, `turn_started(player_id)`, `match_over(winner_player_id)`
+`unit_died(unit_id)`, `building_destroyed(building_id)`, `audio_event(event)`, `message_log_entry(entry)`, `visibility_updated(team_id)`, `turn_started(player_id)`, `match_over(winner_player_id)`
 
 ### 13.3 Rendering Responsibility
 
@@ -1260,7 +1259,7 @@ From REQUIREMENTS.md §16.2:
 |----------------------------|-------------------|---------------------------------------------------------------------------------------|
 | Single `apply_command`     | < 16 ms           | No I/O beyond the append callback (§10.2); worst case is `StartOfTurn`               |
 | Pathfinding on 200×200 map | < 5 ms            | A* with integer priority queue; `reachable_tiles` uses Dijkstra BFS with early exit  |
-| Vision recompute           | < 5 ms per player | Sight BFS with flat bitset visibility accumulator; early exit at budget exhaustion    |
+| Vision recompute           | < 5 ms per team   | Sight BFS with flat bitset visibility accumulator; early exit at budget exhaustion    |
 | State serialization (full) | < 5 ms            | `bincode` on `GameState`; pre-allocated buffer                                        |
 
 The engine is single-threaded with no async I/O.
@@ -1388,7 +1387,9 @@ pub enum VisibilityState {
 }
 ```
 
-`PlayerState.visibility` is `#[serde(skip, default)]`: all-Blackmap at `MatchInit`, rebuilt by `StartOfTurn` (including during replay). SPIES handling: §8.2 step 4.
+`GameState.visibility` holds one map per team. It starts all-Blackmap at `MatchInit` and is updated by `recompute_visibility` (§8.2). It is serialized and hashed like the rest of `GameState`: attack, conversion and placement validity depend on it, and Fog memory cannot be rebuilt from the current state. A 200×200 map is 40 KB per team. SPIES handling: §8.2 step 4.
+
+`TeamId` is derived from `PlayerConfig.team`: players sharing a non-zero value share a `TeamId`; a player with `team == 0` (free-for-all) gets a `TeamId` of its own.
 
 ### 18.4 BattleBreakdown
 
@@ -1913,7 +1914,7 @@ In `aok-engine/tests/fixtures/`:
 In `aok-engine/benches/`:
 - `pathfinding.rs` — `find_path` and `reachable_tiles` on 200×200; must remain < 5 ms.
 - `command_resolution.rs` — worst-case single commands (`StartOfTurn`, `EndTurn`, large `MoveUnit`) with realistic unit counts; each < 16 ms.
-- `vision_recompute.rs` — `recompute_visibility` for all players on 200×200.
+- `vision_recompute.rs` — `recompute_visibility` for all teams on 200×200.
 - `serialize.rs` — round-trip `bincode` encode/decode of a realistic `GameState`.
 - `backward_scrub.rs` — step backward through a full-length match log (§11.2).
 

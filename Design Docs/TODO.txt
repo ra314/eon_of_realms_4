@@ -112,17 +112,23 @@ Confirms each divergence is real.
       -> ROM: they keep HP and battles_entered (#7 removed).
 
 1.6 Still to trace
-  [ ] Score formula (§13.4): FUN_020f9afc (per-player total). The manual says
+  [x] Score formula (§13.4): FUN_020f9afc (per-player total). The manual says
       Military, Economy, Research and Exploration are combined so that a
       balanced empire scores best, not simply added. Needed for Time Limit
       victory and for ranking (§13.6) and Empire Points.
-  [ ] TC "wall bonus" (§9.4, §19 #3): building DEF % += TC[+0x130] x
+      -> ROM: each category capped at 9999, total = floor(sum / 4); weights in
+         game file 0x732. EP come from finishing rank / mission data, not score
+         (ROM Findings/T9.md #1).
+  [x] TC "wall bonus" (§9.4, §19 #3): building DEF % += TC[+0x130] x
       TC[+0x124]. Find what sets +0x130 and which purchases FUN_020d284c
       counts in +0x124. Treated as 0 until then.
-  [ ] Building range bonus (§19 #11): find the consumer of
+      -> ROM: always 0; +0x124 counts debug-only "Build Walls" purchases that
+         the UI never offers; +0x130 is never written (T9 #4).
+  [x] Building range bonus (§19 #11): find the consumer of
       `attack_range_bonus` (Tower 1, Castle 1, TC 0 in buildings.csv) and
       whether a unit on a Tower or Castle gets +1 range.
-  [ ] Garrison bonus on attack buildings (§18, unused content): a unit
+      -> ROM: no; the only reader is an unreferenced getter (dead code) (T9 #2).
+  [x] Garrison bonus on attack buildings (§18, unused content): a unit
       attacking from a Tower, Castle or TC gets ATK % =
       floor((attack_bonus + stat7) x (100 + stat8) / 100)
       (AttackBuilding::GetAttackBonus, FUN_020d9a7c). attack_bonus is 0 for
@@ -131,6 +137,8 @@ Confirms each divergence is real.
       feature. Check whether anything else (scenario files, campaign data)
       sets these values, and whether it ties in with the range bonus above.
       Decide afterwards whether to enable it as a divergence.
+      -> ROM: always 0; stats 7/8 appear in no data file. Same unfinished
+         feature as the range bonus and Tower/Castle shooting (T9 #3).
 
 
 2. AI system

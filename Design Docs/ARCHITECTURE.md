@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.37 | **Status:** Draft
+**Version:** 1.38 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.06, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.07, `BACKGROUND.md`
 
 ---
 
@@ -1575,6 +1575,7 @@ At most one per player. Rules: §20.
 
 - `pos` is the builder's own tile (Castle and Wonder: a chosen anchor whose footprint includes it).
 - Every footprint tile is free of other units and of buildings.
+- With `config.blackmap`, the anchor `pos` is not `Blackmap` in the builder's team `VisibilityMap` (REQUIREMENTS.md §5.4 rule 10); `Visible` is not required.
 - The player can afford `effective_cost`.
 
 ### 19.2 Town and Mill Capture

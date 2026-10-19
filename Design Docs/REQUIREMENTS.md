@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.06 | **Status:** Draft
+**Version:** 1.07 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.37, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.38, `BACKGROUND.md`
 
 ---
 
@@ -287,6 +287,7 @@ When `civ_specials` is off: the single civ special is replaced by all five civil
 7. Mills must be placed on wheat resource tiles; Mines on gold deposit tiles.
 8. Farms may only be placed cardinally adjacent to an own completed Mill.
 9. A building is placed on the builder's own tile (Castles and Wonders: on a chosen anchor).
+10. When Blackmap is on, the anchor tile must be out of the builder's team's Blackmap (explored, §4.3). It need not be currently visible. Only the anchor is checked, as in the original (`Player::CanPlaceBuilding`, `ROM Findings/T9.md` #21); in practice this matters only for Castle and Wonder anchors.
 
 ### 5.4a Town Center Placement Constraints
 In addition to the constraints in §5.4:

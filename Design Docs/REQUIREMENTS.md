@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.09 | **Status:** Draft
+**Version:** 1.10 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.40, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.41, `BACKGROUND.md`
 
 ---
 
@@ -1152,7 +1152,7 @@ The timer starts when construction completes and counts day rollovers. The Wonde
 | Time Limit | Fixed duration (25, 35, or 45 days). The game ends at the day rollover where the day number passes the limit. |
 
 These rules follow the original (`GameRules::CheckVictory`):
-- **Elimination** is checked at every day rollover and after every battle and conversion, in every mode. A player is eliminated per the Conquest row and records the day it happened. The game ends in every mode once only one team has players left, **or once every human player is eliminated**, even if several AI teams remain (§19 #14); the remaining players are then ranked as below.
+- **Elimination** is checked at every day rollover and after every battle and conversion, in every mode. A player is eliminated per the Conquest row and records the day it happened. The game ends in every mode once only one team has players left, **or once every human player is eliminated**, even if several AI teams remain; the remaining players are then ranked as below. (The original gates the second case on an unidentified flag, `world+0x140`, `ROM Findings/T9.md` #19; here it always applies.)
 - **Defeated players:** their turns are skipped for the rest of the match. Their remaining buildings stay on the map under their ownership: they earn nothing and do nothing, and any player can attack and destroy them. A defeated human sees the whole map from then on (the original reveals it).
 - **Wonder:** when a Wonder passes 15 days, the game ends and every player who does not own such a Wonder is marked defeated that day, the Wonder owner's allies included.
 - **Ranking at game end:** players are sorted by the day they were defeated (never defeated ranks highest), then by their latest score (§13.4). The first player wins. Scores are per player; teammates' scores are not combined.
@@ -1333,4 +1333,3 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 |---|----------|--------------------|
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, and bonus units, which are a match option here, §18 #21). | No EP, no profile ranks, no shop |
-| 14 | The original also ends the game when no human player has anything left, gated on an unidentified flag (`world+0x140`, perhaps a "keep watching" or multiplayer setting; `ROM Findings/T9.md` #19). Test: in a 4-player free-for-all, lose with the human while two or more AIs survive; check whether the game ends at once or offers to keep watching. | The flag is always 0: the game ends when every human is eliminated (§13.6) |

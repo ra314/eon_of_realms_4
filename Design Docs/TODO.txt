@@ -83,6 +83,12 @@ Confirms each divergence is real.
   [x] SPIES: static reveal at research time (#3).
   [x] Converted units lose ribbons / battle history (#7).
 
+1.6 Still to trace
+  [ ] Score formula (§13.4): FUN_020f9afc (per-player total). The manual says
+      Military, Economy, Research and Exploration are combined so that a
+      balanced empire scores best, not simply added. Needed for Time Limit
+      victory and for ranking (§13.6) and Empire Points.
+
 
 2. AI system
 ------------

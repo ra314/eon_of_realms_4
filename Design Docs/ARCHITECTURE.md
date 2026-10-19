@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.11 | **Status:** Draft
+**Version:** 1.12 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.79, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.80, `BACKGROUND.md`
 
 ---
 
@@ -450,7 +450,7 @@ pub struct PlayerState {
     pub tc_count:           u8,             // cached; updated on build/destroy
     pub trade_improvements: u8,             // researched trade techs; owning a Market adds 1 at query time
     pub turn_cost_mods:     Vec<TurnCostMod>,  // hero-power cost deltas; cleared by EndTurn (§7.4)
-    pub is_eliminated:      bool,
+    pub defeated_round:     Option<u32>,  // round of elimination or defeat; None while in the game (§18.1)
     pub is_ai:              bool,
     pub damage_dealt:       u32,  // cumulative; Military score
     pub tiles_revealed:     u32,  // cumulative tiles this player's sources took out of the team's Blackmap (§8.2)
@@ -1327,7 +1327,7 @@ bitflags! {
 }
 ```
 
-Under `Conquest`, a player is eliminated when they have no units and no buildings (REQUIREMENTS.md §13.6).
+In every mode, a player is eliminated when they have no units, no Town Centers and no Castles (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left. At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `EmpirePoints.total` (§21); the first is the winner.
 
 ### 18.2 CivRecord
 
@@ -1539,7 +1539,7 @@ Active when `MatchConfig.victory_condition == VictoryCondition::Wonder { rounds_
 - **Create:** `BuildBuilding` for a Wonder inserts a `WonderTimer`.
 - **Advance:** each round rollover increments `rounds_elapsed` of every completed Wonder; when it exceeds `rounds_required` (15), emit `MatchOver`.
 - **Reset:** destruction removes the timer; damage does not (REQUIREMENTS.md §13.5). A new Wonder starts a new timer.
-- **Ties:** if several Wonders pass the threshold on the same rollover, ranking falls back to score (REQUIREMENTS.md §13.6).
+- **End:** every player without a qualifying Wonder, allies of its owner included, gets `defeated_round` = the current round; players are then ranked as in §18.1, so several Wonder owners passing on the same rollover are separated by score (REQUIREMENTS.md §13.6).
 
 ---
 

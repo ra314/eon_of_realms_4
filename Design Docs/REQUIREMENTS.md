@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.79 | **Status:** Draft
+**Version:** 0.80 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.11, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.12, `BACKGROUND.md`
 
 ---
 
@@ -1056,9 +1056,14 @@ The timer starts when construction completes and counts day rollovers. The Wonde
 
 | Condition  | Win condition                                                                                            |
 |------------|----------------------------------------------------------------------------------------------------------|
-| Conquest   | Destroy every unit **and** building of all opposing players. Zero TCs alone does not eliminate a player. |
+| Conquest   | Eliminate every opposing team. A player is eliminated when they have no units, no Town Centers and no Castles; other buildings (Wonders included) do not keep them in the game. Zero TCs alone does not eliminate a player. |
 | Wonder     | Advance to Imperial Age, build a Wonder, keep it standing for more than 15 days (§13.5).                 |
-| Time Limit | Fixed duration (25, 35, or 45 days). Highest score when the limit is reached wins.                       |
+| Time Limit | Fixed duration (25, 35, or 45 days). The game ends at the day rollover where the day number passes the limit. |
+
+These rules follow the original (`GameRules::CheckVictory`):
+- **Elimination** is checked at every day rollover and after every battle and conversion, in every mode. A player is eliminated per the Conquest row and records the day it happened. The game ends in every mode once only one team has players left.
+- **Wonder:** when a Wonder passes 15 days, the game ends and every player who does not own such a Wonder is marked defeated that day, the Wonder owner's allies included.
+- **Ranking at game end:** players are sorted by the day they were defeated (never defeated ranks highest), then by score (§13.4). The first player wins. Scores are per player; teammates' scores are not combined.
 
 ---
 

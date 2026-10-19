@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.95 | **Status:** Draft
+**Version:** 0.96 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.26, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.27, `BACKGROUND.md`
 
 ---
 
@@ -663,7 +663,7 @@ In the original each hero is four per-age unit records (forms) with stored stats
 
 \* In the original, Joan's Feudal, Castle and Imperial forms are all tagged with the Imperial Age only, so the promotion rule (§3.3) turns her Dark form into the Feudal one and she stays at 250 / 400 for the rest of the game. Here hero stats follow the owner's age, so Joan gains stats every age like the other heroes. (DIVERGENCE §18 #13)
 
-Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; how these costs are used is open (§19). Heroes can only be retrained at a Church (§8.4), which needs the Castle Age, so the Dark and Feudal costs can never apply.
+Stored cost of each form (food / gold): Dark 500 / 500, Feudal 500 / 500, Castle 750 / 750, Imperial 1000 / 1000, for every hero. Heroes appear in no building's training list; the Castle and Imperial costs are the respawn price (§8.4). Heroes can only be retrained at a Church (§8.4), which needs the Castle Age, so the Dark and Feudal costs can never apply.
 
 ### 8.3 Hero Power Reference
 Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
@@ -714,12 +714,13 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 | Firing Line           | Own ranged units in sight  | RGD units in sight +1 range                  |
 
 ### 8.4 Hero Respawn Rules
-The manual: "players may heal (resurrect) a defeated hero at any friendly Church for a princely cost of food and gold. The hero will return at full-strength on the next turn, just as though he was a newly-created unit." The ROM code for this was not traced (§19).
+The manual calls this "healing" a defeated hero at a Church. In the original it is the Church's "Heal Hero" action, an ordinary training order (`Church::GetActionFlags`, `ROM Findings/T9.md` #5).
 
 - A player has at most one hero.
-- A completed, active own Church offers the player's hero for training when heroes are on (§13.2), hero respawn is allowed in the match, and the player owns no living hero (an embarked hero counts as alive). Respawn is allowed in freeplay, hotseat and online games; each campaign mission sets it, normally off.
-- **Cost:** the stored cost for the owner's current age: Castle 750 food / 750 gold, Imperial 1000 / 1000 (§8.2). A Church needs the Castle Age, so the Dark and Feudal costs never apply. The cost goes through §6.4 like any unit: category cost techs (e.g. CONSCRIPTION for Joan and Minamoto, HUSBANDRY for Saladin and Richard, TOURNAMENTS for Genghis) and Warrior Code / Recruit for the Cause apply; no civ lists a hero, so there is no civ delta.
-- Enters per §7.6 (50 HP, full on the owner's next turn), with current-age stats (§8.2). Counts toward the unit cap.
+- A completed, active own Church offers the player's hero for training when heroes are on (§13.2), the game is **not** a campaign mission, the player owns no living hero (an embarked hero counts as alive), and the Church can train (its tile is free, §7.6). There is no other setting: respawn is always available in freeplay, hotseat and online games and never in campaign missions.
+- **Cost:** the stored cost of the hero form for the owner's current age: Castle 750 food / 750 gold, Imperial 1000 / 1000 (§8.2). A Church needs the Castle Age, so the Dark and Feudal costs never apply. The cost goes through §6.4 like any unit: category cost techs (e.g. CONSCRIPTION for Joan and Minamoto, HUSBANDRY for Saladin and Richard, TOURNAMENTS for Genghis) apply; no civ lists a hero, so there is no civ delta. Warrior Code and Recruit for the Cause never apply, since they need the hero standing on a Town Center.
+- Enters per §7.6 (50 HP, +50 HP on the owner's next turn), with current-age stats (§8.2). Counts toward the unit cap; the purchase is refused at the cap.
+- In the original a Mongol Castle-age respawn (and a Mongol freeplay start in the Castle Age) gives Genghis's Imperial form, at 1000 / 1000 and 245 / 350, because of a data error in its form table. Here he comes back like every other hero, at 750 / 750 and 210 / 315. (DIVERGENCE §18 #18)
 
 ---
 
@@ -1040,7 +1041,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 - Five campaigns (one per civilization), 5–6 missions each.
 - Campaign 1 (Franks / Joan of Arc) is the introductory tutorial.
 - Mission, dialog, and objective data are external data files. Adding a campaign requires no engine changes unless it needs a new objective type.
-- Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status, AI personalities, and whether hero respawning is enabled.
+- Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status and AI personalities. Hero respawn is never available in campaign missions (§8.4).
 
 ### 13.2 Single Scenario (Freeplay) Mode
 **Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus off.
@@ -1261,11 +1262,12 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
-| 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
+| 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so a Joan promoted from the Dark Age stops at her Feudal form (250 / 400); a Joan respawned or started in the Castle / Imperial Age gets that age's form | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
 | 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
 | 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
 | 17 | Garrison bonus         | ATK bonus always 0 and building range bonus never read: an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC; +1 range for units with range ≥ 2 on a Tower or Castle (the ROM's `attack_range_bonus`) | §9.1, §9.4 |
+| 18 | Genghis Khan Castle form | The respawn / starting-hero table gives the Mongols Genghis's Imperial form in the Castle Age (1000 / 1000, 245 / 350) | Castle form like every other hero (750 / 750, 210 / 315) | §8.4 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1290,7 +1292,6 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 
 | # | Question | Current assumption |
 |---|----------|--------------------|
-| 1 | Heroes appear in no training list, yet each hero form stores a cost (500 / 500 Dark and Feudal, 750 / 750 Castle, 1000 / 1000 Imperial, §8.2). The manual says a dead hero can be resurrected at a Church in single scenarios; the ROM code, its cost and whether cost modifiers apply were not traced. | §8.4: offered by a Church; cost is the stored cost for the owner's age (Castle 750 / 750, Imperial 1000 / 1000) through §6.4; current-age stats |
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
 | 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |

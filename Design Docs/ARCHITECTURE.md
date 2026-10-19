@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.26 | **Status:** Draft
+**Version:** 1.27 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.95, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.96, `BACKGROUND.md`
 
 ---
 
@@ -999,7 +999,7 @@ pub fn church_training_offer(
 ) -> Vec<UnitKind>
 ```
 
-The Church's roster for the current age, plus the owner's `CivRecord.hero_unit` when `config.heroes_enabled`, `config.hero_respawn`, and the owner has no living unit with `is_hero` (embarked units count). This is hero respawn (REQUIREMENTS.md §8.4): an ordinary `TrainUnit`, so cost, spawn, newly-trained status and unit cap follow the normal path. "Hero is dead" is derived; nothing is stored. Same callers as `castle_training_offer`.
+The Church's roster for the current age, plus the owner's `CivRecord.hero_unit` when `config.heroes_enabled`, `config.mode` is not `Campaign`, and the owner has no living unit with `is_hero` (embarked units count). This is hero respawn (REQUIREMENTS.md §8.4): an ordinary `TrainUnit`, so cost, spawn, newly-trained status and unit cap follow the normal path. "Hero is dead" is derived; nothing is stored. Same callers as `castle_training_offer`.
 
 ### 8.10 Market Training Offer (`systems/building.rs`)
 
@@ -1353,7 +1353,6 @@ pub struct MatchConfig {
     pub fog_of_war:        bool,
     pub heroes_enabled:    bool,
     pub civ_specials:      bool,
-    pub hero_respawn:      bool,               // true outside campaigns; MissionConfig.hero_respawn in campaigns
     pub random_events:     bool,
     pub garrison_bonus:    bool,               // opt-in; always false in campaigns (REQUIREMENTS.md §18 #17)
     pub experiments:       ExperimentFlags,
@@ -1406,7 +1405,8 @@ pub struct CivRecord {
 pub struct HeroAgeStat {
     pub atk:       u32,
     pub def:       u32,
-    pub cost_food: u32,  // respawn cost in this age (REQUIREMENTS.md §8.4); Dark/Feudal never used
+    pub cost_food: u32,  // respawn cost in this age (REQUIREMENTS.md §8.4); Dark/Feudal never used;
+                         // Mongol Castle = Castle form, not the ROM's Imperial (DIVERGENCE §18 #18)
     pub cost_gold: u32,
 }
 
@@ -1669,7 +1669,6 @@ pub struct MissionConfig {
     pub starting_units:   Vec<StartingUnit>,
     pub blackmap:         bool,
     pub fog_of_war:       bool,
-    pub hero_respawn:     bool,
     pub player_civ:       CivId,
     pub ai_configs:       Vec<AiConfig>,
     pub objectives:       Vec<Objective>,

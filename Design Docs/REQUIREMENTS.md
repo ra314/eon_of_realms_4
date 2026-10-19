@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.86 | **Status:** Draft
+**Version:** 0.87 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.16, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.17, `BACKGROUND.md`
 
 ---
 
@@ -317,7 +317,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included), as in the original. A Mill flag is removed when a Mill is completed on it or when no inactive Farm remains cardinally adjacent to it (§19).
 
-**Relic in a neutral Church:** The relic remains in place and may be recovered by any Monk.
+**Relic in a neutral Church:** The relic remains in place and earns nothing. A Monk on the same team as the Church's owner may capture it (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
 
 **Tower defense:** Each completed, active Tower gives +25% DEF to every building cardinally adjacent to it, whatever the owner of either. There is no cap. Towers sit on the TC's diagonals and town buildings on its cardinals, so in normal play a building touches at most two Towers (+50%).
 
@@ -518,7 +518,7 @@ Max HP is a global constant (100) — not stored per unit.
 | NO_COUNTERATTACK   | May not counterattack when attacked                                                 |
 | NO_MOVE_AND_ATTACK | May not move and attack in the same turn                                            |
 | PLAINS_CHARGE      | +33% ATK on its own attack strike (not on counters) vs. a unit standing on PLAINS or PLAINS_ROAD that lacks PLAINS_CHARGE |
-| RELIC_CAPTURE      | May pick up relics and carry them to a Church                                      |
+| RELIC_CAPTURE      | May capture relics and donate them to a Church (Capture Relic / Donate Relic, §10.2) |
 | RAPID_FIRE         | Strikes a second time: after the counter, or straight after the first strike if there is no counter; lost if the defender strikes first (§9.4) |
 | SCARES_HORSES      | +33% ATK and DEF vs. units with PLAINS_CHARGE                                      |
 | SCOUT              | Move cost on `ROUGH` tiles is 2 (§4.2)                                             |
@@ -851,9 +851,16 @@ heal = base + floor(base × tech_pct / 100)       // tech_pct = 0, 15 or 30
 A Monk heals once per turn, using its action. The target must be a friendly unit (allies included, §1.3), not the Monk itself, at Manhattan distance ≤ 1, below 100 HP, and not trained this turn.
 
 ### 10.2 Relics
-- Static map objects; picked up by any Monk moving onto their tile.
-- Dropped on the carrier's tile if the Monk is killed.
-- Held in an own Church: **+200 gold/turn** per relic. (DIVERGENCE §18 #10)
+- Static map objects. Moving onto or through a relic's tile does nothing.
+- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes a relic from a tile at Manhattan distance ≤ 1 (§19). A Monk carries at most one relic. It can also take the relic out of:
+  - an inactive Church (§5.6) owned by a player on the Monk's team;
+  - an active own Church. The original does not allow this. (DIVERGENCE §18 #15)
+- **Donate Relic** (a Monk action): a Monk carrying a relic puts it into an own completed, active Church at Manhattan distance ≤ 1 that holds no relic (§19).
+- Each action uses the Monk's action for the turn.
+- **A Church holds at most one relic.**
+- If the carrier is killed, the relic drops on its tile; if the Church holding it is destroyed, the relic drops on the Church's tile. A relic that would land on a tile already holding one goes to the nearest tile without one.
+- A converted Monk keeps its relic, which changes sides with it (§10.3).
+- Held in an own active Church: **+200 gold/turn** per relic. (DIVERGENCE §18 #10) A relic in an inactive Church earns nothing.
 - `ILLUMINATION` tech: +50% relic gold, i.e. **300 gold/turn** per relic.
 - Relic gold is summed over all housed relics, then rounded up to a multiple of 5. It is not scaled by the Church's HP and not affected by gold income techs or civ bonuses (§5.8).
 - A relic carried by a Monk earns nothing but gives that Monk +15 conversion chance (§10.3).
@@ -1215,6 +1222,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 10 | Relic income           | 100 gold/turn per relic (150 with ILLUMINATION)        | 200 gold/turn per relic, 300 with ILLUMINATION (balance improvement)             | §10.2 |
 | 13 | Joan of Arc promotion  | Feudal, Castle and Imperial forms all tagged Imperial-only, so Joan stops at her Feudal form (250 / 400) | Hero stats follow the owner's age; Joan gains stats every age (300 / 450 Castle, 350 / 500 Imperial) | §8.2 |
 | 14 | Market offers on load  | Re-rolled when a save is loaded (offers are not saved) | Restored exactly; loading replays the action log (§16.6) | §5.9 |
+| 15 | Relic removal          | A relic in an active Church stays there until the Church is destroyed or goes inactive | A Monk may capture the relic from an own active Church | §10.2 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1248,3 +1256,4 @@ To verify against the original game (emulator) or decide.
 | 9 | Moving through tiles held by allied units was not traced. | Allowed: friendly (same-team) units do not block movement (§7.8) |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
 | 11 | Tower and Castle store `attack_range_bonus = 1` (TC 0) in `buildings.csv`, which suggests +1 range for a unit standing on one. The code that reads it was not traced. | No building range bonus (§9.1) until traced |
+| 12 | Relic action ranges were not traced. The ROM's `Placeable::OnEnter` (run when a unit ends a move) has a relic case, but in the game relics are captured with an explicit action. | Capture Relic and Donate Relic reach Manhattan distance ≤ 1 (the Monk's own tile or a cardinally adjacent one) |

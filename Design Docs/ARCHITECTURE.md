@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.16 | **Status:** Draft
+**Version:** 1.17 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.86, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.87, `BACKGROUND.md`
 
 ---
 
@@ -502,7 +502,7 @@ pub struct MapState {
     pub tiles:            Vec<TerrainType>,                   // flat [y * width + x]
     pub units:            BTreeMap<TilePos, UnitId>,           // spatial index
     pub buildings:        BTreeMap<TilePos, BuildingId>,
-    pub relics:           BTreeSet<TilePos>,
+    pub relics:           BTreeSet<TilePos>,                  // relics lying on the map (at most one per tile)
     pub ruins:            BTreeSet<TilePos>,
     pub pickups:          BTreeMap<TilePos, PickupKind>,       // one-time, consumed on use
     pub resource_tiles:   BTreeMap<TilePos, ResourceTileKind>, // permanent
@@ -541,10 +541,13 @@ pub enum Command {
     DisembarkUnit    { unit_id: UnitId, target_pos: TilePos },
     BeginAgeAdvance  { player_id: PlayerId },
     MergeUnit        { initiator_id: UnitId, target_id: UnitId },
+    CaptureRelic     { monk_id: UnitId, from: RelicSource },
+    DonateRelic      { monk_id: UnitId, church_id: BuildingId },
     EndTurn          { player_id: PlayerId },
 }
 
 pub enum AttackTarget  { Unit(UnitId), Building(BuildingId) }
+pub enum RelicSource   { Tile(TilePos), Church(BuildingId) }  // REQUIREMENTS.md §10.2
 pub enum AbilityTarget { Unit(UnitId), Building(BuildingId), Tile(TilePos), None }
 
 pub enum InternalCommand {
@@ -890,7 +893,7 @@ Per-building order (REQUIREMENTS.md §5.8), integer, flooring:
 3. **Scale by HP:** `v = b × current_hp / 100`.
 4. **Round:** round `v` up to a multiple of 5.
 
-Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over relics in own Churches, rounded up to a multiple of 5 once; no HP scaling, no gold %.
+Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over own completed, active Churches with `has_relic`, rounded up to a multiple of 5 once; no HP scaling, no gold %.
 
 When NAVAL is enabled: for each own `UnitInstance` with `FISHING_NET` on a `MapState.fish` tile, +150 food is added (scaled by the boat's `current_hp / 100`).
 
@@ -1478,7 +1481,7 @@ pub struct BuildingInstance {
     pub owner:           PlayerId,
     pub hp:              u32,                  // 0..=100; 0 = destroyed
     pub pos:             TilePos,              // top-left tile for 2×2 buildings
-    pub held_relics:     u8,                   // Church only
+    pub has_relic:       bool,                 // Church only; at most one relic (REQUIREMENTS.md §10.2)
     pub market_offer:    Option<MarketOffer>,  // Some only for MARKET buildings
     pub anchor_id:       Option<BuildingId>,   // town building → its TC; Farm → its Mill (§19.2)
     pub is_complete:     bool,                 // false = unfinished: no income, training or research (§6.4)
@@ -1531,6 +1534,8 @@ fn capture_dependents(state: &mut GameState, new_anchor: BuildingId)
 When an anchor is destroyed, `deactivate_dependents`:
 1. Sets `is_active = false` and `anchor_id = None` on every own town building in the TC's 8-neighbourhood (Mill: every Farm in its 8-neighbourhood). Owners do not change.
 2. For a TC with at least one deactivated building, adds the tile to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal needs no adjacency rescan. For a Mill with at least one deactivated Farm, adds the tile to `MapState.mill_flag_tiles`.
+
+When a Church is destroyed, its relic (if any) is added to `MapState.relics` on its tile, or the nearest tile without one (REQUIREMENTS.md §10.2). A deactivated Church keeps its relic; it earns nothing until the Church is active again.
 
 When a TC or Mill completes with inactive dependents around it, `capture_dependents` takes every inactive dependent (TC: 8-neighbourhood town buildings; Mill: cardinally adjacent Farms): it kills any unit of another owner standing on it, then sets `owner`, `anchor_id` and `is_active = true`. HP is unchanged. A TC or Mill that has inactive dependents (own or another player's) and completes in `StartOfTurn` does so after income (§6.4 step 5), so neither it nor the buildings it takes over earn that turn. Completed by `FinishBuilding` mid-turn, it runs `capture_dependents` at once; income starts next turn either way.
 

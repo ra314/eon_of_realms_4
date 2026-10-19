@@ -2,7 +2,7 @@
 ## Architecture Document
 **Version:** 1.8 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.75, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.76, `BACKGROUND.md`
 
 ---
 
@@ -1676,7 +1676,7 @@ Validated at load: positions in bounds, no overlapping special tiles, starting p
 
 ### 23.2 MapState Initialization
 
-`MapState::from_file(&MapFile)` copies terrain and map objects; `units` and `buildings` start empty. `MatchInit` consumes `starting_positions` to place each player's TC and starting units, and sets each player's food and gold to 1500 (REQUIREMENTS.md §13.2), or to the mission's `initial_resources`.
+`MapState::from_file(&MapFile)` copies terrain and map objects; `units` and `buildings` start empty. `MatchInit` consumes `starting_positions` to place each player's starting units on and around that tile (no buildings; REQUIREMENTS.md §13.2), and sets each player's food and gold to 1500 (REQUIREMENTS.md §13.2), or to the mission's `initial_resources`.
 
 ### 23.3 Procedural Maps
 

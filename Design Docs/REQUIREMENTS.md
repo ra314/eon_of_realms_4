@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.75 | **Status:** Draft
+**Version:** 0.76 | **Status:** Draft
 
 **Companion documents:** `ARCHITECTURE.md` v1.8, `BACKGROUND.md`
 
@@ -1026,6 +1026,8 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 *Basic unit mapping:* Dark = Militia; Feudal = Men at Arms; Castle = Longswordsmen; Imperial = Double-Handed Swordsmen.
 
 **Starting resources:** 1500 food and 1500 gold per player (the original's player constructor). Campaign missions and scenarios may set their own.
+
+**No starting buildings:** players start with no Town Center or other building. The Villager may build the first Town Center (§5.4 rule 1) on any turn; nothing forces it on turn 1.
 
 ### 13.3 AI Personalities & Difficulties
 Three difficulties (Easy, Medium, Hard) × three personalities:

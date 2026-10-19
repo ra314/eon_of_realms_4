@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.27 | **Status:** Draft
+**Version:** 1.28 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.96, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.97, `BACKGROUND.md`
 
 ---
 
@@ -521,8 +521,8 @@ pub struct MapState {
     pub pickups:          BTreeMap<TilePos, PickupKind>,       // one-time, consumed on use
     pub resource_tiles:   BTreeMap<TilePos, ResourceTileKind>, // permanent
     pub fish:             BTreeSet<TilePos>,                   // experimental
-    pub white_flag_tiles: BTreeMap<TilePos, BuildingId>,       // former TC tile → destroyed TC's BuildingId
-    pub mill_flag_tiles:  BTreeSet<TilePos>,                   // former Mill tiles with inactive Farms (§19.2)
+    pub white_flag_tiles: BTreeMap<TilePos, BTreeSet<BuildingId>>,  // former TC tile → its complex members still inactive (§19.2)
+    pub mill_flag_tiles:  BTreeMap<TilePos, BTreeSet<BuildingId>>,  // former Mill tile → its Farms still inactive (§19.2)
 }
 
 pub enum PickupKind       { Goat, Coin }
@@ -1581,7 +1581,7 @@ fn capture_dependents(state: &mut GameState, new_anchor: BuildingId)
 
 When an anchor is destroyed, `deactivate_dependents`:
 1. Sets `is_active = false` and `anchor_id = None` on every own town building in the TC's 8-neighbourhood (Mill: every Farm in its 8-neighbourhood). Owners do not change.
-2. For a TC with at least one deactivated building, adds the tile to `MapState.white_flag_tiles` with the TC's `BuildingId`, so its removal needs no adjacency rescan. For a Mill with at least one deactivated Farm, adds the tile to `MapState.mill_flag_tiles`.
+2. For a TC with at least one deactivated building, inserts `MapState.white_flag_tiles[tile]` = the set of deactivated `BuildingId`s (its complex). For a Mill with at least one deactivated Farm, inserts `MapState.mill_flag_tiles[tile]` likewise.
 
 When a Church is destroyed, its relic (if any) is added to `MapState.relics` on its tile, or the nearest tile without one (REQUIREMENTS.md §10.2). A deactivated Church keeps its relic; it earns nothing until the Church is active again.
 
@@ -1589,7 +1589,7 @@ When a TC or Mill completes with inactive dependents around it, `capture_depende
 
 The dependents are whatever inactive buildings surround the new building, with no check of the flag or of the old anchor's position (a TC can only be on the white flag tile anyway, REQUIREMENTS.md §5.4a; a Mill may be on any wheat tile).
 
-Flags are removed: a white flag per REQUIREMENTS.md §5.6; a Mill flag when a Mill completes on it or when no inactive Farm remains cardinally adjacent to it (REQUIREMENTS.md §19 #8). Flags on inactive buildings are not stored: the frontend draws one on every building with `is_active == false`.
+Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leaves every complex set it is in when it is destroyed or reactivated (captured); a flag whose set becomes empty is removed. A TC completing on a white flag tile, or a Mill on a Mill flag tile, removes that flag after `capture_dependents`. Nothing else removes a flag. Flags on inactive buildings are not stored: the frontend draws one on every building with `is_active == false`.
 
 ### 19.3 Villager Repair
 

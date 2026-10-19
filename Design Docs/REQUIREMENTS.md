@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.96 | **Status:** Draft
+**Version:** 0.97 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.27, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.28, `BACKGROUND.md`
 
 ---
 
@@ -311,13 +311,13 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Capture:** When a TC is destroyed, the owner's town buildings (including Towers) on the 8 tiles around it become **inactive**: still owned, but they produce nothing and cannot train. If any building was affected, a white flag is placed on the TC tile. When any player completes a new TC on the flag tile, every inactive town building on the 8 tiles around it passes to that player and becomes active again; HP is unchanged. A unit of any other player (allies included) standing on a captured building is killed. Mines, Mills, Farms, Castles and Wonders are never deactivated or captured this way. Rebuilding your own TC on your own flag reactivates your buildings. Completion timing at turn start: §5.4c.
 
-**White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). Disappears when all buildings in its former complex are destroyed, or immediately if the TC had no connected town buildings at destruction.
+**White flag tile:** Blocks new TC construction at distance 1–5 (a TC may be built on the flag tile itself). The buildings deactivated when the TC was destroyed form its former **complex**. If none was deactivated, no flag is placed. The flag is removed when a TC is completed on it, or when no building of its complex is still inactive (each has been destroyed or captured). (DIVERGENCE §18 #19)
 
 **Inactive (neutral) buildings:** Produce no income, cannot be repaired, can be attacked and destroyed by any player.
 
 **Mill-Farm capture:** When a Mill is destroyed, the Farms on the 8 tiles around it become inactive and a Mill flag is placed on the Mill's tile. Completing a Mill on any wheat tile transfers every inactive Farm cardinally adjacent to it to the new Mill's owner, by the same rules as TC capture. (A TC captures whatever inactive town buildings surround it in the same way; the spacing rule of §5.4a means it can only do so on the white flag tile.)
 
-**Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included), as in the original. A Mill flag is removed when a Mill is completed on it or when no inactive Farm remains cardinally adjacent to it (§19).
+**Map markers:** the player sees a white flag on each white flag tile, a Mill flag on each Mill flag tile, and a flag on every inactive building (Farms included), as in the original. A Mill flag is placed only if the destroyed Mill deactivated at least one Farm; those Farms are its complex. It is removed when a Mill is completed on it, or when no Farm of its complex is still inactive (destroyed, or captured by another Mill). Building anything else on a flag tile (e.g. a Castle footprint) does not remove the flag. (DIVERGENCE §18 #19)
 
 **Relic in a neutral Church:** The relic remains in place and earns nothing. A Monk on the same team as the Church's owner may capture it (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
 
@@ -1268,6 +1268,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 16 | Random events for AI   | Human players only; in wireless games only the host rolls, for its own player, so wireless clients never get events | Every player, AI included, in every non-campaign game | §12.1 |
 | 17 | Garrison bonus         | ATK bonus always 0 and building range bonus never read: an unfinished feature (§18.1) | Optional match setting, off by default: +25% ATK from a Tower or Castle, +10% from a TC; +1 range for units with range ≥ 2 on a Tower or Castle (the ROM's `attack_range_bonus`) | §9.1, §9.4 |
 | 18 | Genghis Khan Castle form | The respawn / starting-hero table gives the Mongols Genghis's Imperial form in the Castle Age (1000 / 1000, 245 / 350) | Castle form like every other hero (750 / 750, 210 / 315) | §8.4 |
+| 19 | Flag removal           | White flag: removed when any building completes on its tile, or when a building next to it is destroyed and none of its 8 neighbours still holds a flag (any inactive building, Mill flag or white flag). Mill flag: removed only when a building completes on its tile, never because its Farms are gone | Each flag tracks its own complex (the buildings its anchor's destruction deactivated) and is removed when its anchor is rebuilt on it or no complex member is still inactive | §5.6 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1294,6 +1295,5 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 |---|----------|--------------------|
 | 4 | The STABLE discount of the Franks, Mongols and Saracens has no effect in the original (data names a "Stables" type, §2.2). Reproduce the bug or apply the −50 / −50 as a divergence? | Reproduce: no Stable discount |
 | 6 | The original has eight bonus units, locked until unlocked in the player profile: Dopplehanders (Barracks, Imperial), Welsh Bowmen (Archery Range, Feudal and Castle), Genoese Crossbowmen (Archery Range, Castle), Swiss Pikemen (Barracks, Castle), Knights of the Round (Stable, Castle), Dark Ram and Mons Meg (Siege Workshop, Imperial), War Wolf (Castle, Imperial). Stats are in `units.csv`. Add them, with the Empire Points shop (§19 #12) as the unlock? | Not included |
-| 8 | The original's flag markers (white flag, Mill flag, flags on inactive buildings and Farms) were found in the ROM, but the code that removes the white flag and the Mill flag was not traced. | White flag: §5.6. Mill flag: removed when a Mill is completed on it or no inactive Farm remains cardinally adjacent |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, bonus units, §19 #6). | No EP, no profile ranks, no shop |

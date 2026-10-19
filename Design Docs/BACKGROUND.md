@@ -25,7 +25,7 @@ The goal this time is to do it properly: data-driven, modular, testable, and AI-
 | Frontend    | Godot (GDExtension binding to Rust)           |
 | Networking  | Dedicated server; host player acts as server  |
 | Serialisation | `bincode` (binary, byte-stable) + RON/JSON for debug |
-| Data format | Protocol Buffers (proto3) used in prior Rust impl; new impl format TBD |
+| Data format | RON, one file per table (`ARCHITECTURE.md` §24); the prior Rust impl used Protocol Buffers (proto3) |
 
 The backend and frontend are **strictly separated**. Godot calls into Rust via GDExtension. The Rust backend has no knowledge of Godot types, rendering, or the Godot runtime. This is the central architectural constraint that enables headless testing and deterministic replay.
 

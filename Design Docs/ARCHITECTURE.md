@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.7 | **Status:** Draft
+**Version:** 1.8 | **Status:** Draft
 
 **Companion documents:** `REQUIREMENTS.md` v0.75, `BACKGROUND.md`
 
@@ -59,7 +59,10 @@
 ```
 workspace/
 ├── aok-engine/         # Pure Rust game logic library (no Godot deps)
-└── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust)
+│   └── data/           # static game data, one RON file per table (§24)
+├── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust)
+└── tools/
+    └── csv_to_ron.py   # one-off bootstrap of data/ from the ROM CSVs (§24); not part of the build
 ```
 
 `aok-engine` is a library crate. All game tests live here and run without Godot.
@@ -1683,12 +1686,34 @@ When `MatchConfig.map_id` is `None`, `data/map_gen.rs` generates a `MapFile` fro
 
 ## 24. Data File Format
 
-Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::load(path: &Path)`. Development builds can hot-reload; release builds embed the files with `include_str!`.
+Static data lives in RON files under `aok-engine/data/`, one file per table, loaded and validated by `GameData::load` (§4.1). All builds embed the files with `include_str!`; there is no hot reload.
+
+| File                | Contents                                                        | First draft         |
+|---------------------|-----------------------------------------------------------------|---------------------|
+| `terrain.ron`       | `TerrainRecord`s (REQUIREMENTS.md §4.2)                         | generated           |
+| `units.ron`         | `UnitRecord`s (§7.5, §17.2)                                     | generated           |
+| `buildings.ron`     | `BuildingRecord`s and rosters (§5.2, §5.2a)                     | generated           |
+| `techs.ron`         | `TechRecord`s (§11.2, §17.5); costs, ages and buildings         | generated; effects by hand |
+| `ages.ron`          | `AgeAdvanceRecord`s (§3.2)                                      | generated           |
+| `market_pools.ron`  | `MarketPool`s (§5.9)                                            | generated           |
+| `civs.ron`          | `CivRecord`s: hero, special units, hero stats, cost deltas, resource bonus (§2, §8.2) | hero stats generated; rest by hand |
+| `hero_powers.ron`   | `HeroPowerRecord`s per civ (§8.3)                               | by hand             |
+| `matchups.ron`      | `MatchupRecord`s (§9.5)                                         | by hand             |
+| `ruins.ron`         | Ruin outcomes, weights and units per age (§12.2)                | by hand             |
+| `events.ron`        | `RandomEventRecord`s (§12.1)                                    | by hand             |
+
+Naval records (REQUIREMENTS.md §17) live in the same files and are filtered out at load when `NAVAL` is off (§4.3).
+
+**Bootstrap.** `tools/csv_to_ron.py` wrote the first draft of the generated tables from `Design Docs/*.csv`, keeping only rows with an `our_name` and converting ROM names to ours. It also checked once that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one). From then on the RON files are the source: they are edited by hand and never regenerated over. The script is kept for reference and is not run by the build or CI.
+
+**Divergences.** A value that differs from the ROM carries a `// DIVERGENCE §18 #n` comment in the RON (REQUIREMENTS.md §18).
+
+There is no automated check of the RON against the CSVs yet (TODO.txt §4).
 
 ### 24.1 Terrain Record
 
 ```ron
-// data/terrain/plains.ron
+// data/terrain.ron (one entry)
 (
     type: PLAINS,
     speed_cost: 2,
@@ -1705,7 +1730,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
 ### 24.2 Unit Record
 
 ```ron
-// data/units/knights.ron
+// data/units.ron (one entry)
 (
     kind: KNIGHTS,
     ages: [Castle],
@@ -1733,7 +1758,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
 ### 24.3 Technology Record
 
 ```ron
-// data/techs/iron_casting.ron
+// data/techs.ron (one entry)
 (
     id: IRON_CASTING,
     building: BLACKSMITH,
@@ -1758,7 +1783,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
 ### 24.4 Hero Power Record
 
 ```ron
-// data/hero_powers/joan_of_arc.ron
+// data/hero_powers.ron (the FRANKS entry)
 [
     (   // power 0: Inspiration
         condition: Always,
@@ -1786,7 +1811,7 @@ Static data lives in RON files under `aok-engine/data/`, loaded by `GameData::lo
 ### 24.5 Civilization Record
 
 ```ron
-// data/civs/franks.ron
+// data/civs.ron (one entry)
 (
     id: FRANKS,
     hero_unit: JOAN_OF_ARC,
@@ -1835,6 +1860,7 @@ All tests run under `cargo test` with no Godot, graphics, or network.
 - `systems::income`: income at various HP percentages, relic income ±ILLUMINATION, trade rate per improvement level.
 - `systems::merge`: `merge_eligible` rejects mismatched kinds, full-HP units, non-owned units; `merge_result` HP cap; weighted `battles_entered` formula.
 - `data::registry`: `GameData::load` validates cross-references and rejects invalid records.
+- `data` tables: the hand-written tables (hero powers, tech effects, civ deltas and resource bonuses, matchups, ruins, events) match the REQUIREMENTS.md tables they come from (golden tests).
 
 **Command integration tests** — construct minimal `GameState`, submit commands via `validate_command` + `apply_command`, assert resulting state. Covers: full combat round with ribbon accumulation; age advance (prerequisites, auto-upgrade, hero stats, tech grant); research (cost deduction, pending queue, effect application next turn); building capture (TC destruction + new TC transfers connected buildings); transport embark/disembark (including destruction with passengers); hero power activation (one per turn, blocks attack, condition, effect, StatMod and `turn_cost_mods` cleared at EndTurn); turn income with HP-scaled buildings; unit merge (initiator removed, HP capped, weighted `battles_entered`, `has_acted = true`).
 

@@ -97,3 +97,6 @@ Confirms each divergence is real.
 4. Automated validation against the NDS game
 --------------------------------------------
   [ ] Design and implement.
+  [ ] ROM parity test: check aok-engine/data/*.ron against Design Docs/*.csv,
+      allowing only the rows tagged (DIVERGENCE §18 #n). Deferred: the first
+      draft of the data is generated from the CSVs (ARCHITECTURE.md §24).

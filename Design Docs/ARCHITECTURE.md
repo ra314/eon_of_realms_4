@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.18 | **Status:** Draft
+**Version:** 1.19 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.88, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.89, `BACKGROUND.md`
 
 ---
 
@@ -414,7 +414,6 @@ pub struct GameState {
     pub buildings:        BTreeMap<BuildingId, BuildingInstance>,
     pub next_unit_id:     u32,          // monotonic; advanced by alloc_unit_id()
     pub next_building_id: u32,          // monotonic; advanced by alloc_building_id()
-    pub pending_research: Vec<PendingResearch>,
     pub wonder_timers:    BTreeMap<PlayerId, WonderTimer>,
     pub message_log:      Vec<MessageLogEntry>,
     pub visibility:       BTreeMap<TeamId, VisibilityMap>,  // per team; serialized and hashed (§18.3)
@@ -450,6 +449,7 @@ pub struct PlayerState {
     pub tc_count:           u8,             // cached; updated on build/destroy
     pub trade_improvements: u8,             // researched trade techs; owning a Market adds 1 at query time
     pub turn_cost_mods:     Vec<TurnCostMod>,  // hero-power cost deltas; cleared by EndTurn (§7.4)
+    pub pending_research:   Option<PendingResearch>,  // one tech or age advance at a time (§8.6)
     pub omen_pct:           i32,  // random-event omen: 0, +5 or −5; cleared at the player's StartOfTurn (§6.4)
     pub defeated_round:     Option<u32>,  // round of elimination or defeat; None while in the game (§18.1)
     pub is_ai:              bool,
@@ -607,7 +607,7 @@ Each player's turn is a sequence of `apply_command` calls:
 1. Clears `has_moved` and `has_acted` on the active player's units.
 2. Completes each unfinished building of the player with a Villager standing on it (+50 HP, capped at 100); unfinished buildings without one stay unfinished (REQUIREMENTS.md §5.4c). A TC or Mill with inactive dependents (§19.2) is deferred to step 5.
 3. Gives each `is_newly_trained` unit +50 HP and clears the flag (REQUIREMENTS.md §7.6).
-4. Sets the player's `omen_pct` to 0, applies income, resolves due `pending_research`: techs first, then a pending age advance (§8.7).
+4. Sets the player's `omen_pct` to 0, applies income, resolves the player's `pending_research` if due (a tech, or an age advance, §8.7).
 5. Completes the TCs and Mills deferred in step 2 and runs `capture_dependents` for each (§19.2). They and the buildings they take over first earn at the next `StartOfTurn`.
 6. Rolls the player's random event (if enabled, human player, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
 7. Recomputes visibility and logs income.
@@ -907,7 +907,7 @@ pub fn tech_cost(state: &GameState, data: &GameData, player_id: PlayerId, tech_i
 pub fn apply_pending_research(state: &GameState, data: &GameData, player_id: PlayerId) -> Vec<TechEffect>
 ```
 
-`StartResearch` deducts cost and queues `PendingResearch { kind: Tech(tech_id), ready_after: round_number }`. `StartOfTurn` resolves entries where `round_number > ready_after`, i.e. at the researching player's next turn.
+`StartResearch` deducts cost and sets `PlayerState.pending_research = Some(PendingResearch { kind: Tech(tech_id), ready_after: round_number })`. It and `BeginAgeAdvance` are rejected while `pending_research` is `Some` (REQUIREMENTS.md §11.1). `StartOfTurn` resolves it when `round_number > ready_after`, i.e. at the researching player's next turn, and clears it. A Ruin's free tech (§8.11) is applied at once and never uses this slot.
 
 ### 8.7 Age Advance (`systems/age.rs`)
 
@@ -918,7 +918,7 @@ pub fn auto_upgrade_list(
 ) -> Vec<(UnitId, UnitKind)>
 ```
 
-`age_advance_eligible` counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2) and is false while a `PendingKind::AgeAdvance` is queued. `BeginAgeAdvance` pays the cost and queues `PendingResearch { kind: AgeAdvance, .. }`; `StartOfTurn` completes it after the player's pending techs (REQUIREMENTS.md §3.3), then applies `auto_upgrade_list` for the new age.
+`age_advance_eligible` counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2) and is false while the player has any `pending_research`. `BeginAgeAdvance` pays the cost and sets `pending_research` to `PendingResearch { kind: AgeAdvance, .. }`; `StartOfTurn` completes it (REQUIREMENTS.md §3.3) and applies `auto_upgrade_list` for the new age.
 
 `auto_upgrade_list` returns `(unit, promoted_kind)` for each unit with a `promoted_unit` whose `age_bits` contain the previous age but not `new_age` (REQUIREMENTS.md §3.3). The apply step swaps `kind`, ORs the new kind's `ages` into `age_bits`, and keeps HP, `battles_entered`, and position. One step per advance. Hero stats follow from `hero_age_stats[age]` with no extra state, so every hero, Joan included, gains stats each age (REQUIREMENTS.md §18 #13). Market offers are refreshed after the age changes (§8.10).
 
@@ -1449,8 +1449,8 @@ pub enum ModifierLabel {
 ### 18.5 PendingResearch
 
 ```rust
+/// Held in PlayerState.pending_research; at most one per player.
 pub struct PendingResearch {
-    pub player_id:   PlayerId,
     pub kind:        PendingKind,
     pub ready_after: u32,  // round_number at submission; effect active when state.round_number > ready_after
 }

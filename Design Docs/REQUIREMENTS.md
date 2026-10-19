@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.88 | **Status:** Draft
+**Version:** 0.89 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.18, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.19, `BACKGROUND.md`
 
 ---
 
@@ -123,7 +123,7 @@ Dark Age → Feudal Age → Castle Age → Imperial Age
 Only techs whose `min_age` matches the player's **current age** count toward the threshold. Hidden civ techs (§2.2) never count. Source: `ages.csv`. Age advancement costs are never discounted (the Mongol research discount and Patron of the Arts apply to techs only).
 
 ### 3.3 Effects on Advance
-**Timing:** advancing works like research (§11.1), as in the original, where Age Up is a research record. The player pays when they choose Age Up at a Town Center; the new age and every effect below take hold at the start of their next turn, after any pending techs complete. Until then the player stays in the current age. Only one advance can be pending at a time.
+**Timing:** advancing works like research (§11.1), as in the original, where Age Up is a research record. The player pays when they choose Age Up at a Town Center; the new age and every effect below take hold at the start of their next turn. Until then the player stays in the current age. Age Up uses the player's one research per turn (§11.1), so no tech can be started in the same turn.
 
 - New buildings, units, and techs become available.
 - Promotion: on advancing to age N, each unit with a `promoted_unit` becomes that unit if its own `age` set (§7.3) contains age N−1 but not age N. Promotion is instant and free, at most one step per advance, and the next step is tested against the new unit's ages. Example: Archers (Feudal and Castle) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over; ATK, DEF, range, move, sight and abilities become the new unit's. Units placed by a scenario that starts in a later age are promoted the same way, age by age.
@@ -896,6 +896,8 @@ Technologies are data records. Each effect is a typed modifier delta scoped to a
 
 **Timing:** Cost paid when research begins; effects become active at the start of the **following turn**.
 
+**One research per turn:** a player can have one research pending at a time, tech or Age Up (§3.3), as in the original (a single pending-research slot per player). Since it completes at the next turn start, this is one research per turn. A tech granted by a Ruin (§12.2) completes instantly and does not use the slot.
+
 **Age-scoped effects:** an effect written "Age N" applies only while the researching player is in Age N. It stops applying when the player advances (e.g. SCALE_MAIL helps Infantry only during the Feudal Age; CHAIN_MAIL takes over in the Castle Age).
 
 Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and Patron of the Arts and clamped at 0 (§6.4).
@@ -1016,7 +1018,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 | Wisdom of the Ancients | 5%     | Receive one free technology (below)              |
 | Unit Lost!             | 15%    | The exploring unit is killed (heroes included)   |
 
-**TECH selection:** pick uniformly among techs the player could research now: not yet researched, `age` ≤ the player's current age, prerequisites done. Cost and required building are ignored. The tech completes instantly. If there is no candidate, or the player has already started a research this turn, the ruin rolls another outcome instead. Log the tech name if one is granted.
+**TECH selection:** pick uniformly among techs the player could research now: not yet researched, `age` ≤ the player's current age, prerequisites done. Cost and required building are ignored. The tech completes instantly. If there is no candidate, or the player already has a research or Age Up pending (§11.1), the ruin rolls another outcome instead. Log the tech name if one is granted.
 
 **UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` at the nearest free tile to the exploring unit, searching outward in rings, at 100 HP and able to act this turn (not subject to §7.6). If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
 

@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.87 | **Status:** Draft
+**Version:** 0.88 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.17, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.18, `BACKGROUND.md`
 
 ---
 
@@ -123,6 +123,8 @@ Dark Age → Feudal Age → Castle Age → Imperial Age
 Only techs whose `min_age` matches the player's **current age** count toward the threshold. Hidden civ techs (§2.2) never count. Source: `ages.csv`. Age advancement costs are never discounted (the Mongol research discount and Patron of the Arts apply to techs only).
 
 ### 3.3 Effects on Advance
+**Timing:** advancing works like research (§11.1), as in the original, where Age Up is a research record. The player pays when they choose Age Up at a Town Center; the new age and every effect below take hold at the start of their next turn, after any pending techs complete. Until then the player stays in the current age. Only one advance can be pending at a time.
+
 - New buildings, units, and techs become available.
 - Promotion: on advancing to age N, each unit with a `promoted_unit` becomes that unit if its own `age` set (§7.3) contains age N−1 but not age N. Promotion is instant and free, at most one step per advance, and the next step is tested against the new unit's ages. Example: Archers (Feudal and Castle) stay Archers in the Castle Age and become Elite Archers in the Imperial Age. HP and `battles_entered` carry over; ATK, DEF, range, move, sight and abilities become the new unit's. Units placed by a scenario that starts in a later age are promoted the same way, age by age.
 - Units placed at match start (freeplay starting units, scenario and mission units) start at 100 HP unless the scenario sets a lower HP, and may act on their owner's first turn. §7.6 applies only to trained units (the original sets 50 HP only in its paid-training path).
@@ -852,10 +854,10 @@ A Monk heals once per turn, using its action. The target must be a friendly unit
 
 ### 10.2 Relics
 - Static map objects. Moving onto or through a relic's tile does nothing.
-- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes a relic from a tile at Manhattan distance ≤ 1 (§19). A Monk carries at most one relic. It can also take the relic out of:
+- **Capture Relic** (a Monk action; units with `RELIC_CAPTURE`): the Monk takes the relic on its own tile (distance 0). A Monk carries at most one relic. Standing on a Church's tile, it can also take the relic out of:
   - an inactive Church (§5.6) owned by a player on the Monk's team;
   - an active own Church. The original does not allow this. (DIVERGENCE §18 #15)
-- **Donate Relic** (a Monk action): a Monk carrying a relic puts it into an own completed, active Church at Manhattan distance ≤ 1 that holds no relic (§19).
+- **Donate Relic** (a Monk action): a Monk carrying a relic puts it into the own completed, active Church it is standing on (distance 0), if that Church holds no relic.
 - Each action uses the Monk's action for the turn.
 - **A Church holds at most one relic.**
 - If the carrier is killed, the relic drops on its tile; if the Church holding it is destroyed, the relic drops on the Church's tile. A relic that would land on a tile already holding one goes to the nearest tile without one.
@@ -1256,4 +1258,3 @@ To verify against the original game (emulator) or decide.
 | 9 | Moving through tiles held by allied units was not traced. | Allowed: friendly (same-team) units do not block movement (§7.8) |
 | 10 | Whether a Villager may repair an allied building was not traced (the ROM checks only that the building is completed and on the Villager's tile). | Own buildings only (§5.10) |
 | 11 | Tower and Castle store `attack_range_bonus = 1` (TC 0) in `buildings.csv`, which suggests +1 range for a unit standing on one. The code that reads it was not traced. | No building range bonus (§9.1) until traced |
-| 12 | Relic action ranges were not traced. The ROM's `Placeable::OnEnter` (run when a unit ends a move) has a relic case, but in the game relics are captured with an explicit action. | Capture Relic and Donate Relic reach Manhattan distance ≤ 1 (the Monk's own tile or a cardinally adjacent one) |

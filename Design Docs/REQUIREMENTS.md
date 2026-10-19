@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 0.97 | **Status:** Draft
+**Version:** 0.98 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.28, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.29, `BACKGROUND.md`
 
 ---
 
@@ -185,7 +185,7 @@ Source: `terrain.csv`, in ROM id order. Speed — = no land unit may enter. Buil
 - **Blackmap:** Never-seen tiles; terrain and units both hidden.
 - **Fog of War:** Previously-seen tiles; terrain visible, units/buildings hidden.
 
-Sight is computed via each unit's `sight` stat and tile `sight_cost`. Recomputed at the start of each player's turn and after every action that moves, adds, or removes a friendly unit or building. Both blackmap and fog of war are independently togglable per scenario.
+Sight is computed via each unit's `sight` stat and tile `sight_cost`. Recomputed at the start of each player's turn and after every action that moves, adds, or removes a friendly unit or building. Both blackmap and fog of war are independently togglable per scenario. Movement treats only visible enemies as obstacles (§7.8).
 
 Visibility belongs to the **team**, as in the original: allies see everything any of their units and buildings see, and share Blackmap/Fog memory. A player with no team is a team of one.
 
@@ -614,6 +614,8 @@ All units, including heroes retrained at a Church, enter the map on the training
 ### 7.8 Unit Passability
 - A unit may not end its move on a tile occupied by another unit or building.
 - A unit may pass through tiles occupied by friendly units (allies included) but not enemy-occupied tiles.
+- Movement knows only the enemies its team can see (§4.3): an enemy unit or building on a tile not currently Visible to the mover's team does not block a planned path or the reachable-tile display. Human and AI players path the same way.
+- **Ambush stop:** when a move reaches a tile that holds an enemy unit or building, the unit stops on the last tile before it that it may end on (stepping back past tiles held by friendly units). Its turn is over: its remaining move points are lost and it cannot attack or use an action. As in the original (`ROM Findings/T9.md` #10; the loss of move points and action is from play).
 - Two units can never occupy the same tile simultaneously.
 
 ### 7.9 Unit Merging

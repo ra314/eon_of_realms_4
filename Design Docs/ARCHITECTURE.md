@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.28 | **Status:** Draft
+**Version:** 1.29 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v0.97, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v0.98, `BACKGROUND.md`
 
 ---
 
@@ -818,7 +818,9 @@ pub fn path_movement_cost(
 2. Else if unit has `SCOUT` and the terrain has `ROUGH`: **2**.
 3. Else: `TerrainRecord.speed_cost`.
 
-Tiles occupied by enemy units or buildings are impassable. A unit may pass through tiles held by friendly (same-team) units but not stop there (REQUIREMENTS.md §7.8).
+Tiles occupied by enemy units or buildings are impassable only when `Visible` in the mover's team `VisibilityMap`; hidden occupants are ignored, so paths and `reachable_tiles` reveal nothing (the AI uses the same functions). A unit may pass through tiles held by friendly (same-team) units but not stop there (REQUIREMENTS.md §7.8).
+
+**Ambush stop.** `MoveUnit` is validated against visible occupancy only. The apply step walks the path and stops before the first tile holding an enemy unit or building, backing up past friendly-occupied tiles to the last tile the unit may end on. The unit is moved there, pays move points for the tiles entered, and gets `has_moved = true` and `has_acted = true` (remaining move points and its action are lost). An `AmbushStop` event is emitted, then visibility is recomputed (REQUIREMENTS.md §7.8).
 
 `TerrainSpecialFlags` bars applied in the A* neighbor check: `IMPASSABLE` bars every unit; `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
 
@@ -1047,6 +1049,7 @@ pub enum GameEvent {
     Message(MessageLogEntry),
     VisibilityUpdate     { team: TeamId, map: VisibilityMap },
     UnitDied             { unit_id: UnitId },
+    AmbushStop           { unit_id: UnitId, stopped_at: TilePos, blocker: TilePos },  // REQUIREMENTS.md §7.8
     BuildingDestroyed    { building_id: BuildingId },
     UnitConverted        { unit_id: UnitId, new_owner: PlayerId },
     AgeAdvanced          { player_id: PlayerId, new_age: Age },

@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.21 | **Status:** Draft
+**Version:** 1.22 | **Status:** Draft
 
 **Companion documents:** `REQUIREMENTS.md` v0.91, `BACKGROUND.md`
 
@@ -1161,6 +1161,8 @@ The replay viewer uses `full_visibility_map()` instead of the team's `GameState.
 
 The host runs a `MatchServer`, which holds the authoritative `GameSession` (§6.3a). Every client holds its own `GameSession` with a full copy of the state and log. The host submits each command, then broadcasts it; clients submit it locally and stay in sync through determinism. Only the host's session writes the authoritative save (REQUIREMENTS.md §14.3). Clients generate `StartOfTurn` locally after each broadcast `EndTurn`.
 
+**AI players:** only the host runs the AI (§14.1). On an AI player's turn the host's `MatchServer` calls `next_ai_command` until it returns `None`, submits each command (then `EndTurn`) through its `GameSession` and broadcasts it like any other command. Clients never run the AI; they apply the broadcast commands. Hotseat and single-player games run the AI on the one machine.
+
 Because every client holds the full state, fog of war is enforced only by the client UI. There is no anti-cheat; multiplayer is for casual play (REQUIREMENTS.md §14.4).
 
 ```
@@ -1256,7 +1258,7 @@ pub fn next_ai_command(
 ) -> Option<Command>
 ```
 
-The caller applies each returned command and calls again until `None`.
+The caller submits each returned command through its `GameSession` and calls again until `None`, then submits `EndTurn`. Online, only the host does this (§12.1), so the AI's own code need not be deterministic across machines; its moves reach clients as ordinary commands.
 
 The AI has its own PRNG, seeded at the start of its turn from `match_id`, `round_number`, and `player_id`. It is not stored in `GameState` or the log; replays re-apply the logged AI commands without running the AI.
 

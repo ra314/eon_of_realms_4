@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.34 | **Status:** Draft
+**Version:** 1.35 | **Status:** Draft
 
-**Companion documents:** `REQUIREMENTS.md` v1.03, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.04, `BACKGROUND.md`
 
 ---
 
@@ -551,7 +551,8 @@ pub enum Command {
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
     CancelResearch   { player_id: PlayerId },  // tech or age advance chosen this turn; refunds PendingResearch.paid (§8.6)
-    TradeResources   { player_id: PlayerId, receive: ResourceKind },  // receives exactly 100; pays the other resource (REQUIREMENTS.md §6.3)
+    TradeResources   { player_id: PlayerId, receive: ResourceKind },  // receives exactly 100; pays the other resource; needs an own completed
+                                                                    // TC or completed, active Market (REQUIREMENTS.md §6.3)
     EmbarkUnit       { unit_id: UnitId, transport_id: UnitId },
     DisembarkUnit    { unit_id: UnitId, target_pos: TilePos },
     BeginAgeAdvance  { player_id: PlayerId },  // pays now; completes at the next StartOfTurn (§8.7)

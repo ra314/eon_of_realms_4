@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.03 | **Status:** Draft
+**Version:** 1.04 | **Status:** Draft
 
-**Companion documents:** `ARCHITECTURE.md` v1.34, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.35, `BACKGROUND.md`
 
 ---
 
@@ -230,7 +230,7 @@ Max HP is a global constant (100) shared by all units and buildings — not stor
 | TOWER          | Feudal   | Yes*  | 0 / 0        | 40   | 300     | 225 / 150   | 7     | Defensive structure near towns                         |
 | ARCHERY_RANGE  | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Trains ranged units                                    |
 | BLACKSMITH     | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Unlocks ground unit research                           |
-| MARKET         | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Resource trading; trains mercenaries                   |
+| MARKET         | Feudal   | Yes   | 0 / 0        | 20   | 300     | 360 / 240   | 5     | Resource trading (§6.3); trains mercenaries            |
 | CHURCH         | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | 5     | Trains Monks; relic income; hero respawn               |
 | SIEGE_WORKSHOP | Castle   | Yes   | 0 / 0        | 20   | 300     | 450 / 300   | 5     | Trains siege units                                     |
 | CASTLE         | Castle   | No    | 0 / 0        | 40   | 750     | 900 / 600   | 7     | Trains special + civ units; 2×2 footprint              |
@@ -398,7 +398,7 @@ repair_cost = floor(build_cost × (100 − current_hp) / 100)
 - Income is reported via message log each turn.
 
 ### 6.3 Resource Trading
-Town Centers support food ↔ gold trading: the player must own at least one completed, active Town Center. Each trade receives exactly **100** of the chosen resource and pays the other at the current rate. To trade more, the player repeats the trade; there is no per-turn limit and no unit or building action is used. Owning a completed, active Market improves the rate once (however many Markets), and so does each of TRADING / BANKING / GUILDS (and OPEN_PORTS when NAVAL is enabled, §17.5). Both directions use the same rate; there is no fee.
+Food ↔ gold trading is offered by Town Centers and Markets: the player must own at least one completed Town Center or completed, active Market (`ROM Findings/T9.md` #15). Each trade receives exactly **100** of the chosen resource and pays the other at the current rate. To trade more, the player repeats the trade; there is no per-turn limit and no unit or building action is used. Owning a completed, active Market improves the rate once (however many Markets), and so does each of TRADING / BANKING / GUILDS (and OPEN_PORTS when NAVAL is enabled, §17.5). Both directions use the same rate; there is no fee.
 
 **Trade rate formula:**
 

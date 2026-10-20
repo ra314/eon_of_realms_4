@@ -1,9 +1,11 @@
 //! Pure functions over `&GameState` and `&GameData` (ARCHITECTURE.md §8). Systems never mutate
 //! state; `mutation/` applies their results.
 
+pub mod building;
 pub mod combat;
 pub mod income;
 pub mod movement;
+pub mod research;
 pub mod vision;
 
 use crate::data::map::TilePos;

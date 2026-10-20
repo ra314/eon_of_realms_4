@@ -63,9 +63,9 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 
 ## Roadmap
 
-1. ✅ Requirements document (v1.12)
-2. ✅ Architecture document (v1.43)
-3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG, modifier stack, combat, movement, vision and income done; commands and the turn loop next)
+1. ✅ Requirements document (v1.13)
+2. ✅ Architecture document (v1.44)
+3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and the movement, combat, trade, building, training, research and Age Up commands done; hero powers, Monks, relics, ruins, events and scoring next)
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system
 6. End-to-end test suite

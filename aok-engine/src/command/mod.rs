@@ -6,8 +6,10 @@ use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::data::{TechId, UnitKind};
 use crate::state::{AttackTarget, BuildingId, UnitId};
+use crate::systems::building::PlacementError;
 use crate::systems::combat::AttackError;
 use crate::systems::movement::MoveError;
+use crate::systems::research::ResearchError;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +115,28 @@ pub enum CommandError {
     CannotAfford { food: u32, gold: u32 },
     #[error("trading needs an own completed Town Center or completed, active Market")]
     NoTradingPost,
+    #[error(transparent)]
+    Placement(#[from] PlacementError),
+    #[error(transparent)]
+    Research(#[from] ResearchError),
+    #[error("this unit cannot build or repair")]
+    NotABuilder,
+    #[error("the unit has already acted this turn")]
+    AlreadyActed,
+    #[error("a newly trained unit cannot act until its owner's next turn")]
+    NewlyTrained,
+    #[error("there is no unfinished own building under the builder that can be finished now")]
+    NothingToFinish,
+    #[error("the builder must stand on a damaged, completed, active own building")]
+    NothingToRepair,
+    #[error("the building must be completed and active")]
+    BuildingNotWorking,
+    #[error("this building does not offer that unit now")]
+    NotOffered,
+    #[error("a unit stands on the building's tile")]
+    TileOccupied,
+    #[error("the unit cap is reached")]
+    UnitCap,
     #[error("not implemented yet")]
     NotImplemented,
 }

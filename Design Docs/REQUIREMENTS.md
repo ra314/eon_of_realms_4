@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.12 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.13 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.43, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.44, `BACKGROUND.md`
 
 ---
 
@@ -364,7 +364,7 @@ Applies without exception, including the Wonder. Unfinished or inactive building
 ### 5.9 Market Training Mechanic
 From the Feudal Age, each Market presents a randomly refreshed offer of 3 units.
 
-**Refresh triggers:** At the end of the owner's turn (so every turn brings a new offer); on age advance; when the Market becomes active again (§5.6); at match start, for Markets placed by a scenario. Loading a save restores the offers instead of re-rolling them. (DIVERGENCE §18 #14) Purchasing a unit does not refresh the remaining slots.
+**Refresh triggers:** At the end of the owner's turn (so every turn brings a new offer); on age advance; when the Market is completed (so it can hire on the turn it completes); when the Market becomes active again (§5.6); at match start, for Markets placed by a scenario. Loading a save restores the offers instead of re-rolling them. (DIVERGENCE §18 #14) Purchasing a unit does not refresh the remaining slots.
 
 **Pools:** fixed per age (ROM Market data, `buildings.csv`):
 

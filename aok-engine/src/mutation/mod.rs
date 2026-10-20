@@ -2,6 +2,7 @@
 //! this module writes `GameState`.
 
 mod commands;
+pub mod economy;
 pub mod setup;
 pub mod turn;
 pub mod world;

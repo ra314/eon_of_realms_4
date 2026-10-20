@@ -1,26 +1,59 @@
 //! Each command's checks and effects. `check` is pure and returns what `apply` needs, so the
 //! checks the UI sees are exactly the ones applied.
 
+use super::economy::{cancel_research, complete_building};
 use super::turn::end_turn;
 use super::world::{
     add_food, add_gold, check_elimination, destroy_building, kill_unit, message, refresh_visibility,
 };
 use crate::command::{Command, CommandError, Resource};
 use crate::data::GameData;
+use crate::data::ResourceCost;
 use crate::data::building::BuildingKind;
 use crate::data::map::PickupKind;
+use crate::data::map::TilePos;
 use crate::data::tech::TechEffect;
+use crate::data::unit::{Ability, MAX_HP};
 use crate::events::{GameEvent, MessageKind};
+use crate::modifier::{CostKind, effective_cost, repair_cost};
 use crate::state::{AttackTarget, GameState, UnitId, UnitInstance};
+use crate::state::{
+    BuildingId, BuildingInstance, PendingKind, PendingResearch, VictoryCondition, WonderTimer,
+};
+use crate::systems::building::{anchor_for, placement_valid, train_cost, training_offer};
 use crate::systems::combat::{BattleResult, can_attack, resolve_battle};
 use crate::systems::movement::{check_path, walk_path};
+use crate::systems::research::{ResearchError, can_advance, can_research};
 use crate::systems::target_owner;
 
 /// What a passed check hands to `apply`.
 pub(super) enum Checked {
+    Build {
+        cost: ResourceCost,
+    },
+    Finish {
+        building: BuildingId,
+    },
+    Repair {
+        building: BuildingId,
+        cost: ResourceCost,
+    },
+    Train {
+        building: BuildingId,
+        cost: ResourceCost,
+    },
+    Research {
+        cost: ResourceCost,
+    },
+    Cancel,
+    AgeUp {
+        cost: ResourceCost,
+    },
     Move,
     Attack(Box<BattleResult>),
-    Trade { give: u32 },
+    Trade {
+        give: u32,
+    },
     EndTurn,
 }
 
@@ -90,6 +123,90 @@ pub(super) fn check(
             Ok(Checked::Trade { give })
         }
         Command::EndTurn => Ok(Checked::EndTurn),
+        Command::BuildBuilding {
+            builder_id,
+            kind,
+            pos,
+        } => {
+            own_unit(state, *builder_id)?;
+            placement_valid(state, data, *builder_id, *kind, *pos)?;
+            let cost = effective_cost(state, data, state.active_player, &CostKind::Build(*kind));
+            afford(state, cost)?;
+            Ok(Checked::Build { cost })
+        }
+        Command::FinishBuilding { builder_id } => {
+            let u = ready_builder(state, data, *builder_id)?;
+            let b = u
+                .pos
+                .and_then(|p| state.building_at(p))
+                .filter(|b| b.owner == u.owner && !b.is_complete && !b.placed_this_turn)
+                .ok_or(CommandError::NothingToFinish)?;
+            Ok(Checked::Finish { building: b.id })
+        }
+        Command::RepairBuilding {
+            builder_id,
+            target_id,
+        } => {
+            let u = ready_builder(state, data, *builder_id)?;
+            let b = state
+                .buildings
+                .get(target_id)
+                .ok_or(CommandError::UnknownBuilding)?;
+            let on_it = u.pos.and_then(|p| state.map.buildings.get(&p)) == Some(target_id);
+            if !on_it || b.owner != u.owner || !b.is_working() || b.hp >= MAX_HP {
+                return Err(CommandError::NothingToRepair);
+            }
+            let cost = repair_cost(state, data, u.owner, *target_id);
+            afford(state, cost)?;
+            Ok(Checked::Repair {
+                building: *target_id,
+                cost,
+            })
+        }
+        Command::TrainUnit { building_id, kind } => {
+            let b = own_building(state, *building_id)?;
+            if !b.is_working() {
+                return Err(CommandError::BuildingNotWorking);
+            }
+            if state.unit_at(b.pos).is_some() {
+                return Err(CommandError::TileOccupied);
+            }
+            if !training_offer(state, data, b).contains(kind) {
+                return Err(CommandError::NotOffered);
+            }
+            let p = state.player(b.owner);
+            if state.units.values().filter(|u| u.owner == p.id).count() as u32 >= p.unit_cap {
+                return Err(CommandError::UnitCap);
+            }
+            let cost = train_cost(state, data, b, kind);
+            afford(state, cost)?;
+            Ok(Checked::Train {
+                building: *building_id,
+                cost,
+            })
+        }
+        Command::StartResearch {
+            building_id,
+            tech_id,
+        } => {
+            let b = own_building(state, *building_id)?;
+            can_research(state, data, b, tech_id)?;
+            let cost = effective_cost(state, data, b.owner, &CostKind::Research(tech_id.clone()));
+            afford(state, cost)?;
+            Ok(Checked::Research { cost })
+        }
+        Command::CancelResearch => {
+            let round = state.round_number;
+            match &state.player(state.active_player).pending_research {
+                Some(p) if p.ready_after == round => Ok(Checked::Cancel),
+                _ => Err(ResearchError::NothingToCancel.into()),
+            }
+        }
+        Command::BeginAgeAdvance => {
+            let cost = can_advance(state, data, state.active_player)?;
+            afford(state, cost)?;
+            Ok(Checked::AgeUp { cost })
+        }
         _ => Err(CommandError::NotImplemented),
     }
 }
@@ -121,6 +238,48 @@ pub(super) fn apply(
             }
         }
         (Command::EndTurn, Checked::EndTurn) => end_turn(state, data, events),
+        (
+            Command::BuildBuilding {
+                builder_id,
+                kind,
+                pos,
+            },
+            Checked::Build { cost },
+        ) => build(state, data, *builder_id, *kind, *pos, cost, events),
+        (Command::FinishBuilding { builder_id }, Checked::Finish { building }) => {
+            act(state, *builder_id);
+            complete_building(state, data, building, events);
+            refresh_visibility(state, data, events);
+        }
+        (Command::RepairBuilding { builder_id, .. }, Checked::Repair { building, cost }) => {
+            pay(state, cost);
+            act(state, *builder_id);
+            state.buildings.get_mut(&building).expect("checked").hp = MAX_HP;
+        }
+        (Command::TrainUnit { kind, .. }, Checked::Train { building, cost }) => {
+            pay(state, cost);
+            train(state, data, building, kind.clone());
+            refresh_visibility(state, data, events);
+        }
+        (Command::StartResearch { tech_id, .. }, Checked::Research { cost }) => {
+            pay(state, cost);
+            let round = state.round_number;
+            state.players[state.active_player.index()].pending_research = Some(PendingResearch {
+                kind: PendingKind::Tech(tech_id.clone()),
+                ready_after: round,
+                paid: cost,
+            });
+        }
+        (Command::CancelResearch, Checked::Cancel) => cancel_research(state, state.active_player),
+        (Command::BeginAgeAdvance, Checked::AgeUp { cost }) => {
+            pay(state, cost);
+            let round = state.round_number;
+            state.players[state.active_player.index()].pending_research = Some(PendingResearch {
+                kind: PendingKind::AgeAdvance,
+                ready_after: round,
+                paid: cost,
+            });
+        }
         _ => unreachable!("check returned a result for another command"),
     }
 }
@@ -234,4 +393,142 @@ fn attack(state: &mut GameState, data: &GameData, r: &BattleResult, events: &mut
     }
     check_elimination(state, events);
     refresh_visibility(state, data, events);
+}
+
+fn own_building(state: &GameState, id: BuildingId) -> Result<&BuildingInstance, CommandError> {
+    let b = state
+        .buildings
+        .get(&id)
+        .ok_or(CommandError::UnknownBuilding)?;
+    if b.owner != state.active_player {
+        return Err(CommandError::NotYours);
+    }
+    Ok(b)
+}
+
+/// An own unit with BUILD that can act now.
+fn ready_builder<'a>(
+    state: &'a GameState,
+    data: &GameData,
+    id: UnitId,
+) -> Result<&'a UnitInstance, CommandError> {
+    let u = own_unit(state, id)?;
+    if !data.units[&u.kind].abilities.contains(Ability::Build) {
+        return Err(CommandError::NotABuilder);
+    }
+    if u.is_newly_trained {
+        return Err(CommandError::NewlyTrained);
+    }
+    if u.has_acted {
+        return Err(CommandError::AlreadyActed);
+    }
+    Ok(u)
+}
+
+fn afford(state: &GameState, cost: ResourceCost) -> Result<(), CommandError> {
+    let p = state.player(state.active_player);
+    if p.food < cost.food || p.gold < cost.gold {
+        return Err(CommandError::CannotAfford {
+            food: cost.food,
+            gold: cost.gold,
+        });
+    }
+    Ok(())
+}
+
+fn pay(state: &mut GameState, cost: ResourceCost) {
+    let p = &mut state.players[state.active_player.index()];
+    p.food -= cost.food;
+    p.gold -= cost.gold;
+}
+
+/// The unit uses its action, which also ends its move.
+fn act(state: &mut GameState, id: UnitId) {
+    let u = state.units.get_mut(&id).expect("checked");
+    u.has_acted = true;
+    u.move_points = 0;
+}
+
+/// Places an unfinished building at 50 HP on a checked spot (REQUIREMENTS.md §5.4c).
+fn build(
+    state: &mut GameState,
+    data: &GameData,
+    builder: UnitId,
+    kind: BuildingKind,
+    pos: TilePos,
+    cost: ResourceCost,
+    events: &mut Vec<GameEvent>,
+) {
+    pay(state, cost);
+    act(state, builder);
+    let owner = state.active_player;
+    let id = state.alloc_building_id();
+    let anchor_id = anchor_for(state, data, owner, kind, pos);
+    for tile in state.map.footprint(pos, data.buildings[&kind].footprint) {
+        state.map.buildings.insert(tile, id);
+    }
+    state.buildings.insert(
+        id,
+        BuildingInstance {
+            id,
+            kind,
+            owner,
+            hp: MAX_HP / 2,
+            pos,
+            has_relic: false,
+            market_offer: None,
+            anchor_id,
+            is_complete: false,
+            placed_this_turn: true,
+            is_active: true,
+        },
+    );
+    if let VictoryCondition::Wonder { rounds_required } = state.config.victory_condition
+        && kind == BuildingKind::Wonder
+    {
+        state.wonder_timers.insert(
+            owner,
+            WonderTimer {
+                owner,
+                building_id: id,
+                rounds_required,
+                rounds_elapsed: 0,
+            },
+        );
+    }
+    refresh_visibility(state, data, events);
+}
+
+/// A new unit on the building's tile at 50 HP, waiting for its owner's next turn (§7.6).
+fn train(
+    state: &mut GameState,
+    data: &GameData,
+    building: BuildingId,
+    kind: crate::data::UnitKind,
+) {
+    let b = &state.buildings[&building];
+    let (owner, pos) = (b.owner, b.pos);
+    let id = state.alloc_unit_id();
+    let ages = data.units[&kind].ages;
+    state.map.units.insert(pos, id);
+    state.units.insert(
+        id,
+        UnitInstance {
+            id,
+            kind,
+            owner,
+            hp: MAX_HP / 2,
+            pos: Some(pos),
+            age_bits: ages,
+            battles_entered: 0,
+            has_moved: false,
+            has_acted: false,
+            move_points: 0,
+            is_newly_trained: true,
+            carried_relic: false,
+            transport_passengers: Vec::new(),
+            embarked_in: None,
+            stat_mod: None,
+        },
+    );
 }

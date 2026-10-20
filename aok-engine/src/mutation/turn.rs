@@ -1,6 +1,9 @@
 //! The turn cycle (ARCHITECTURE.md §6.4). `EndTurn` ends the active player's turn and starts the
 //! next player's, so a turn always begins inside the command that ended the previous one.
 
+use super::economy::{
+    complete_building, complete_with_builders, refresh_markets, resolve_research,
+};
 use super::world::{add_food, add_gold, check_elimination, message, refresh_visibility};
 use crate::data::GameData;
 use crate::data::unit::MAX_HP;
@@ -33,6 +36,8 @@ pub fn start_of_turn(
         u.has_acted = false;
         u.move_points = speed;
     }
+    // 2. Construction: TCs and Mills that will capture wait until step 5.
+    let deferred = complete_with_builders(state, data, player, events);
     // 3. Last turn's trainees are ready.
     for id in &ids {
         let u = state.units.get_mut(id).expect("listed above");
@@ -50,6 +55,11 @@ pub fn start_of_turn(
     let p = &mut state.players[player.index()];
     p.turn_income = income.food + income.gold;
     p.unit_cap = cap;
+    resolve_research(state, data, player, events);
+    // 5. Deferred completions capture their dependents; they first earn next turn.
+    for id in deferred {
+        complete_building(state, data, id, events);
+    }
     // 7. Visibility, and the income line of the message log.
     refresh_visibility(state, data, events);
     message(
@@ -71,6 +81,7 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
         u.stat_mod = None;
     }
     state.players[player.index()].turn_cost_mods.clear();
+    refresh_markets(state, data, player);
     events.push(GameEvent::TurnEnded { player_id: player });
 
     let n = state.players.len();

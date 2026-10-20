@@ -1,5 +1,6 @@
 //! Match setup (REQUIREMENTS.md §3.3, §13.2, ARCHITECTURE.md §23.2): the seed state of a match.
 
+use super::economy::refresh_markets;
 use super::turn::start_of_turn;
 use crate::data::building::BuildingKind;
 use crate::data::map::{MapFile, MapObjectKind, TilePos};
@@ -7,6 +8,7 @@ use crate::data::{Age, AgeSet, GameData, UnitKind};
 use crate::events::GameEvent;
 use crate::state::game_state::SetupError;
 use crate::state::{BuildingInstance, GameState, MatchConfig, MatchMode, PlayerId, UnitInstance};
+use crate::systems::building::anchor_for;
 use crate::systems::movement::effective_speed;
 
 /// The unit on a `Hero` start tile when heroes are off, or in a campaign mission (REQUIREMENTS.md
@@ -59,6 +61,10 @@ pub fn setup_match(
                 }
             }
         }
+    }
+    // Markets placed by the map get their first offer.
+    for i in 0..state.players.len() {
+        refresh_markets(&mut state, data, PlayerId(i as u8));
     }
     start_of_turn(&mut state, data, PlayerId(0), &mut events);
     Ok((state, events))
@@ -150,22 +156,7 @@ pub fn place_building(
     pos: TilePos,
 ) {
     let rec = &data.buildings[&kind];
-    let anchor_kind = if rec.is_town_building {
-        Some(BuildingKind::TownCenter)
-    } else if kind == BuildingKind::Farm {
-        Some(BuildingKind::Mill)
-    } else {
-        None
-    };
-    let anchor_id = anchor_kind.and_then(|k| {
-        state
-            .map
-            .neighbours8(pos)
-            .into_iter()
-            .filter_map(|t| state.building_at(t))
-            .find(|b| b.kind == k && b.owner == owner)
-            .map(|b| b.id)
-    });
+    let anchor_id = anchor_for(state, data, owner, kind, pos);
     let id = state.alloc_building_id();
     for tile in state.map.footprint(pos, rec.footprint) {
         state.map.buildings.insert(tile, id);

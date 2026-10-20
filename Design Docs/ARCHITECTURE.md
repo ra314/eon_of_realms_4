@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.43 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.44 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.12, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.13, `BACKGROUND.md`
 
 ---
 
@@ -952,30 +952,30 @@ When NAVAL is enabled: for each own `UnitInstance` with `FISHING_NET` on a `MapS
 
 `unit_cap(state, &income)` is recomputed after income: `clamp(7 + (food + gold income − 600) / 125, 7, 40 or 30)` (REQUIREMENTS.md §5.7). The relic base is `RELIC_GOLD` = 200 (DIVERGENCE §18 #10). `TurnIncome.sources` lists each building's share and the relics' for the message log.
 
-### 8.6 Research System (`systems/tech.rs`)
+### 8.6 Research System (`systems/research.rs`)
 
 ```rust
-pub fn tech_is_eligible(state: &GameState, data: &GameData, player_id: PlayerId, tech_id: TechId) -> bool
-pub fn tech_cost(state: &GameState, data: &GameData, player_id: PlayerId, tech_id: TechId) -> ResourceCost
-pub fn apply_pending_research(state: &GameState, data: &GameData, player_id: PlayerId) -> Vec<TechEffect>
+pub fn can_research(state: &GameState, data: &GameData, building: &BuildingInstance, tech: &TechId) -> Result<ResourceCost, ResearchError>
+pub fn techs_of_current_age(state: &GameState, data: &GameData, player: PlayerId) -> usize
+// mutation/economy.rs
+pub fn resolve_research(state: &mut GameState, data: &GameData, player: PlayerId, events: &mut Vec<GameEvent>)
+pub fn cancel_research(state: &mut GameState, player: PlayerId)
 ```
 
 `StartResearch` deducts cost and sets `PlayerState.pending_research = Some(PendingResearch { kind: Tech(tech_id), ready_after: round_number, paid })`, where `paid` is the cost actually deducted. It and `BeginAgeAdvance` are rejected while `pending_research` is `Some` (REQUIREMENTS.md §11.1). `StartOfTurn` resolves it when `round_number > ready_after`, i.e. at the researching player's next turn, and clears it. A Ruin's free tech (§8.11) is applied at once and never uses this slot.
 
 `CancelResearch` (tech or age advance, REQUIREMENTS.md §11.1) is valid only for the active player, with `pending_research == Some(p)` and `p.ready_after == round_number` (chosen this turn). It adds `p.paid` back to food and gold, capped at 999,999, and sets `pending_research = None`. Nothing else is touched: until `StartOfTurn` resolves it, a pending research or age advance has no effect besides the payment. The refund is the stored amount, not a recomputed price, and the slot is cleared in the same step, so a cancel can never return more than was paid or be repeated (test: start, cancel, start again with and without a discount active; the treasury must end where it started, less the last price).
 
-### 8.7 Age Advance (`systems/age.rs`)
+### 8.7 Age Advance (`systems/research.rs`)
 
 ```rust
-pub fn age_advance_eligible(state: &GameState, data: &GameData, player_id: PlayerId) -> bool
-pub fn auto_upgrade_list(
-    state: &GameState, data: &GameData, player_id: PlayerId, new_age: Age,
-) -> Vec<(UnitId, UnitKind)>
+pub fn can_advance(state: &GameState, data: &GameData, player: PlayerId) -> Result<ResourceCost, ResearchError>
+pub fn promotions(state: &GameState, data: &GameData, player: PlayerId, new_age: Age) -> Vec<(UnitId, UnitKind)>
 ```
 
-`age_advance_eligible` counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2) and is false while the player has any `pending_research`. `BeginAgeAdvance` pays the cost and sets `pending_research` to `PendingResearch { kind: AgeAdvance, paid, .. }` (cancellable like a tech, §8.6); `StartOfTurn` completes it (REQUIREMENTS.md §3.3) and applies `auto_upgrade_list` for the new age.
+`can_advance` needs an own completed TC and counts researched techs from the current age only (thresholds: REQUIREMENTS.md §3.2) and is false while the player has any `pending_research`. `BeginAgeAdvance` pays the cost and sets `pending_research` to `PendingResearch { kind: AgeAdvance, paid, .. }` (cancellable like a tech, §8.6); `StartOfTurn` completes it (REQUIREMENTS.md §3.3) and applies `promotions` for the new age.
 
-`auto_upgrade_list` returns `(unit, promoted_kind)` for each unit with a `promoted_unit` whose `age_bits` contain the previous age but not `new_age` (REQUIREMENTS.md §3.3). The apply step swaps `kind`, ORs the new kind's `ages` into `age_bits`, and keeps HP, `battles_entered`, and position. One step per advance. Hero stats follow from `hero_age_stats[age]` with no extra state, so every hero, Joan included, gains stats each age (REQUIREMENTS.md §18 #13). Market offers are refreshed after the age changes (§8.10).
+`promotions` returns `(unit, promoted_kind)` for each unit with a `promoted_unit` whose current record's `ages` contain the previous age but not `new_age` (REQUIREMENTS.md §3.3). The apply step swaps `kind`, ORs the new kind's `ages` into `age_bits`, and keeps HP, `battles_entered`, and position; a promoted unit that has not moved gets the new kind's move points. One step per advance. Hero stats follow from `hero_age_stats[age]` with no extra state, so every hero, Joan included, gains stats each age (REQUIREMENTS.md §18 #13). Market offers are refreshed after the age changes (§8.10).
 
 ### 8.8 Unit Merge System (`systems/merge.rs`)
 
@@ -995,23 +995,17 @@ pub struct MergeResult {
 
 **Post-merge:** target `has_acted = true`; initiator removed.
 
-### 8.9 Castle Training Offer (`systems/building.rs`)
+### 8.9 Training Offers (`systems/building.rs`)
 
 ```rust
-pub fn castle_training_offer(
-    state: &GameState, data: &GameData, owner: PlayerId,
-) -> Vec<UnitKind>
+pub fn training_offer(state: &GameState, data: &GameData, building: &BuildingInstance) -> Vec<UnitKind>
 ```
+
+One function for every building; the Castle and Church cases below are rows of `unit_roster` plus the extra rules, and a Market returns its stored offer (§8.10).
 
 Implements REQUIREMENTS.md §5.3a; `civ_specials` semantics in §13.2. Rosters in `buildings.ron` list the bonus units; every training offer (`unit_roster` and `castle_training_offer`) drops units with `bonus_unit` unless `config.bonus_units`. Called by `validate_command`, `query_train_options`, and the `TrainUnit` apply path. No state stored on `BuildingInstance`.
 
-```rust
-pub fn church_training_offer(
-    state: &GameState, data: &GameData, owner: PlayerId,
-) -> Vec<UnitKind>
-```
-
-The Church's roster for the current age, plus the owner's `CivRecord.hero_unit` when `config.heroes_enabled`, `config.mode` is not `Campaign`, and the owner has no living unit with `is_hero` (embarked units count). This is hero respawn (REQUIREMENTS.md §8.4): an ordinary `TrainUnit`, so cost, spawn, newly-trained status and unit cap follow the normal path. "Hero is dead" is derived; nothing is stored. Same callers as `castle_training_offer`.
+The Church's roster for the current age, plus the owner's `CivRecord.hero_unit` when `config.heroes_enabled`, `config.mode` is not `Campaign`, and the owner has no living unit with `is_hero` (embarked units count). This is hero respawn (REQUIREMENTS.md §8.4): an ordinary `TrainUnit`, so cost, spawn, newly-trained status and unit cap follow the normal path. "Hero is dead" is derived; nothing is stored. Same callers as the Castle offer.
 
 ### 8.10 Market Training Offer (`systems/building.rs`)
 
@@ -1020,10 +1014,10 @@ The offer is stored as `BuildingInstance.market_offer` (§18.7). Pools are built
 ```rust
 pub fn refresh_market_offer(
     state: &GameState, data: &GameData, owner: PlayerId, prng: &mut PrngState,
-) -> MarketOffer
+) -> Option<MarketOffer>
 ```
 
-For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, when a Market is reactivated or captured, and in `setup_match` for Markets placed by a scenario. Never on load: offers are restored from the log (REQUIREMENTS.md §18 #14). Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
+For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, when a Market is completed, reactivated or captured, and in `setup_match` for Markets placed by a scenario. Never on load: offers are restored from the log (REQUIREMENTS.md §18 #14). Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
 
 ### 8.11 Ruin Resolution (`systems/ruin.rs`)
 
@@ -1559,21 +1553,23 @@ At most one per player. Rules: §20.
 
 ### 19.1 Placement Validation
 
-`placement_valid(state, data, player_id, kind, pos) -> Result<(), PlacementError>` is pure and called by `validate_command` and `query_build_positions`. It enforces REQUIREMENTS.md §5.4, §5.4a, §5.5, §5.7, and §17.3, plus:
+`placement_valid(state, data, builder_id, kind, pos) -> Result<(), PlacementError>` is pure and called by `validate_command` and `query_build_positions`. It enforces REQUIREMENTS.md §5.4, §5.4a, §5.5, §5.7, and §17.3, plus:
 
 - `pos` is the builder's own tile (Castle and Wonder: a chosen anchor whose footprint includes it).
 - Every footprint tile is free of other units and of buildings.
 - With `config.blackmap`, the anchor `pos` is not `Blackmap` in the builder's team `VisibilityMap` (REQUIREMENTS.md §5.4 rule 10); `Visible` is not required.
-- The player can afford `effective_cost`.
+- The builder has `BUILD`, has not acted and is not newly trained.
+
+Affordability is checked by the command, after placement. The build path (`BuildBuilding`) pays, places the building at 50 HP with `placed_this_turn`, sets `anchor_id` from `anchor_for`, and uses the builder's action and move.
 
 ### 19.2 Town and Mill Capture
 
 Town buildings (including Towers) are anchored to a TC; Farms to a Mill. Rules: REQUIREMENTS.md §5.6.
 
 ```rust
-// mutation/apply.rs
-fn deactivate_dependents(state: &mut GameState, destroyed_anchor: BuildingId)
-fn capture_dependents(state: &mut GameState, new_anchor: BuildingId)
+// mutation/world.rs, mutation/economy.rs
+fn deactivate_dependents(state: &mut GameState, data: &GameData, anchor: &BuildingInstance, events: &mut Vec<GameEvent>)
+pub fn capture_dependents(state: &mut GameState, data: &GameData, anchor: BuildingId, events: &mut Vec<GameEvent>)
 ```
 
 When an anchor is destroyed, `deactivate_dependents`:

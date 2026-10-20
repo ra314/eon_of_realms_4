@@ -1,0 +1,345 @@
+//! Building rules (REQUIREMENTS.md §5, ARCHITECTURE.md §8.9, §8.10, §19.1): placement, training
+//! offers and Market offers.
+
+use super::manhattan;
+use crate::data::building::{BuildingKind, BuildingRecord};
+use crate::data::map::{ResourceTileKind, TilePos};
+use crate::data::tech::TechEffect;
+use crate::data::unit::Ability;
+use crate::data::{GameData, UnitKind};
+use crate::modifier::{CostKind, effective_cost};
+use crate::prng::PrngState;
+use crate::state::{
+    BuildingInstance, GameState, MarketOffer, MatchMode, PlayerId, VisibilityState,
+};
+use serde::{Deserialize, Serialize};
+
+/// Minimum Manhattan distance between Town Centers, and from white flags (REQUIREMENTS.md §5.4a).
+pub const TC_SPACING: u32 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum PlacementError {
+    #[error("this unit cannot build")]
+    NotABuilder,
+    #[error("the builder has already acted this turn")]
+    AlreadyActed,
+    #[error("a newly trained unit cannot build until its owner's next turn")]
+    NewlyTrained,
+    #[error("the building must be placed on the builder's tile")]
+    NotOnBuilderTile,
+    #[error("not available in this age")]
+    WrongAge,
+    #[error("a Town Center must be built first")]
+    NeedsTownCenter,
+    #[error("the building cap is reached")]
+    CapReached,
+    #[error("the terrain does not allow this building")]
+    Terrain,
+    #[error("a tile is off the map")]
+    OffMap,
+    #[error("a tile already holds a building or another unit")]
+    Occupied,
+    #[error("the tile has not been explored")]
+    Unexplored,
+    #[error("town buildings go beside an own completed Town Center")]
+    NotBesideTownCenter,
+    #[error("Farms go beside an own completed Mill")]
+    NotBesideMill,
+    #[error("Mills go on wheat and Mines on gold")]
+    NeedsResource,
+    #[error("too close to another Town Center or a white flag")]
+    TooCloseToTownCenter,
+    #[error("Town Centers cannot go on wheat, gold or relics")]
+    ResourceTile,
+}
+
+/// Whether `builder` may place `kind` anchored at `pos` (REQUIREMENTS.md §5.4–§5.7,
+/// ARCHITECTURE.md §19.1). Affordability is checked by the command.
+pub fn placement_valid(
+    state: &GameState,
+    data: &GameData,
+    builder: crate::state::UnitId,
+    kind: BuildingKind,
+    pos: TilePos,
+) -> Result<(), PlacementError> {
+    let u = &state.units[&builder];
+    let player = u.owner;
+    if !data.units[&u.kind].abilities.contains(Ability::Build) {
+        return Err(PlacementError::NotABuilder);
+    }
+    if u.has_acted {
+        return Err(PlacementError::AlreadyActed);
+    }
+    if u.is_newly_trained {
+        return Err(PlacementError::NewlyTrained);
+    }
+    let rec = data.buildings.get(&kind).ok_or(PlacementError::WrongAge)?;
+    if rec.min_age > state.player(player).age {
+        return Err(PlacementError::WrongAge);
+    }
+    if !state.map.in_bounds(pos) {
+        return Err(PlacementError::OffMap);
+    }
+    let footprint = footprint_tiles(state, rec, pos).ok_or(PlacementError::OffMap)?;
+    let builder_pos = u.pos.ok_or(PlacementError::NotOnBuilderTile)?;
+    if !footprint.contains(&builder_pos) {
+        return Err(PlacementError::NotOnBuilderTile);
+    }
+
+    let own = |b: &&BuildingInstance| b.owner == player;
+    let own_tcs: Vec<&BuildingInstance> = state
+        .buildings
+        .values()
+        .filter(own)
+        .filter(|b| b.kind == BuildingKind::TownCenter)
+        .collect();
+    let completed_tcs: Vec<&BuildingInstance> =
+        own_tcs.iter().copied().filter(|b| b.is_complete).collect();
+    if kind != BuildingKind::TownCenter && completed_tcs.is_empty() {
+        return Err(PlacementError::NeedsTownCenter);
+    }
+
+    // Caps (§5.7); unfinished buildings count.
+    let count = |k: BuildingKind| {
+        state
+            .buildings
+            .values()
+            .filter(own)
+            .filter(|b| b.kind == k)
+            .count()
+    };
+    let cap = match kind {
+        BuildingKind::TownCenter => Some(if state.config.player_configs.len() == 4 {
+            3
+        } else {
+            4
+        }),
+        BuildingKind::Castle => Some(completed_tcs.len()),
+        BuildingKind::Wonder => Some(1),
+        _ => None,
+    };
+    if cap.is_some_and(|c| count(kind) >= c) {
+        return Err(PlacementError::CapReached);
+    }
+
+    for t in &footprint {
+        let terrain = &data.terrain[state.map.terrain(*t)];
+        if rec
+            .building_category
+            .is_some_and(|c| !terrain.buildings_allowed.contains(c))
+        {
+            return Err(PlacementError::Terrain);
+        }
+        if state.map.buildings.contains_key(t) || state.unit_at(*t).is_some_and(|o| o.id != builder)
+        {
+            return Err(PlacementError::Occupied);
+        }
+    }
+    let team = state.team_of(player);
+    if state.config.blackmap
+        && state.visibility[&team].get(&state.map, pos) == VisibilityState::Blackmap
+    {
+        return Err(PlacementError::Unexplored);
+    }
+
+    // Anchors and resources.
+    if rec.is_town_building {
+        let diagonal = kind == BuildingKind::Tower;
+        let beside = completed_tcs
+            .iter()
+            .any(|tc| is_beside(tc.pos, pos, diagonal));
+        if !beside {
+            return Err(PlacementError::NotBesideTownCenter);
+        }
+    }
+    let resource = state.map.resource_tiles.get(&pos);
+    match kind {
+        BuildingKind::Farm => {
+            let mill = state.buildings.values().filter(own).any(|b| {
+                b.kind == BuildingKind::Mill && b.is_complete && is_beside(b.pos, pos, false)
+            });
+            if !mill {
+                return Err(PlacementError::NotBesideMill);
+            }
+        }
+        BuildingKind::Mill if resource != Some(&ResourceTileKind::Wheat) => {
+            return Err(PlacementError::NeedsResource);
+        }
+        BuildingKind::Mine if resource != Some(&ResourceTileKind::GoldDeposit) => {
+            return Err(PlacementError::NeedsResource);
+        }
+        BuildingKind::TownCenter => {
+            if resource.is_some() || state.map.relics.contains(&pos) {
+                return Err(PlacementError::ResourceTile);
+            }
+            let near_tc = state.buildings.values().any(|b| {
+                b.kind == BuildingKind::TownCenter && b.hp > 0 && manhattan(b.pos, pos) < TC_SPACING
+            });
+            let near_flag = state.map.white_flag_tiles.keys().any(|f| {
+                let d = manhattan(*f, pos);
+                d != 0 && d < TC_SPACING
+            });
+            if near_tc || near_flag {
+                return Err(PlacementError::TooCloseToTownCenter);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The footprint of a building anchored at `pos`, or `None` if a tile is off the map.
+fn footprint_tiles(state: &GameState, rec: &BuildingRecord, pos: TilePos) -> Option<Vec<TilePos>> {
+    let tiles = state.map.footprint(pos, rec.footprint);
+    (tiles.len() == usize::from(rec.footprint) * usize::from(rec.footprint)).then_some(tiles)
+}
+
+/// `b` is orthogonally (or, with `diagonal`, diagonally) next to `a`.
+fn is_beside(a: TilePos, b: TilePos, diagonal: bool) -> bool {
+    let (dx, dy) = (a.x.abs_diff(b.x), a.y.abs_diff(b.y));
+    if diagonal {
+        dx == 1 && dy == 1
+    } else {
+        dx + dy == 1
+    }
+}
+
+/// The building's anchor for a new or captured building: the own completed TC it stands beside
+/// (town buildings; Towers diagonally) or the own completed Mill (Farms).
+pub fn anchor_for(
+    state: &GameState,
+    data: &GameData,
+    owner: PlayerId,
+    kind: BuildingKind,
+    pos: TilePos,
+) -> Option<crate::state::BuildingId> {
+    let (anchor_kind, diagonal) = if data.buildings[&kind].is_town_building {
+        (BuildingKind::TownCenter, kind == BuildingKind::Tower)
+    } else if kind == BuildingKind::Farm {
+        (BuildingKind::Mill, false)
+    } else {
+        return None;
+    };
+    state
+        .buildings
+        .values()
+        .find(|b| {
+            b.kind == anchor_kind
+                && b.owner == owner
+                && b.is_complete
+                && is_beside(b.pos, pos, diagonal)
+        })
+        .map(|b| b.id)
+}
+
+/// Unlock points a player's researched techs give a unit (REQUIREMENTS.md §7.5).
+pub fn unlock_points(state: &GameState, data: &GameData, player: PlayerId, unit: &UnitKind) -> u32 {
+    state
+        .player(player)
+        .researched_techs
+        .iter()
+        .filter_map(|t| data.techs.get(t))
+        .flat_map(|t| &t.effects)
+        .filter_map(|e| match e {
+            TechEffect::UnlockUnit { unit: u, points } if u == unit => Some(u32::from(*points)),
+            _ => None,
+        })
+        .sum()
+}
+
+/// What a building offers to train now (REQUIREMENTS.md §5.2a, §5.3a, §8.4, §5.9). Rosters are
+/// filtered: bonus units only with the bonus-units option, locked units only once unlocked, civ
+/// units only for their civ (all five specials with civ specials off). A Church also offers the
+/// owner's hero when it has none alive; a Market offers its current hire offer.
+pub fn training_offer(
+    state: &GameState,
+    data: &GameData,
+    building: &BuildingInstance,
+) -> Vec<UnitKind> {
+    let player = state.player(building.owner);
+    if building.kind == BuildingKind::Market {
+        return building
+            .market_offer
+            .as_ref()
+            .map(|o| o.units.to_vec())
+            .unwrap_or_default();
+    }
+    let rec = &data.buildings[&building.kind];
+    let mut offer: Vec<UnitKind> = rec
+        .unit_roster
+        .get(&player.age)
+        .into_iter()
+        .flatten()
+        .filter(|k| {
+            let u = &data.units[*k];
+            (state.config.bonus_units || !u.bonus_unit)
+                && (!u.locked || unlock_points(state, data, player.id, k) >= 2)
+                && (!state.config.civ_specials
+                    || u.civ_exclusive.as_ref().is_none_or(|c| *c == player.civ))
+        })
+        .cloned()
+        .collect();
+    if building.kind == BuildingKind::Church
+        && state.config.heroes_enabled
+        && !matches!(state.config.mode, MatchMode::Campaign { .. })
+    {
+        let hero = &data.civs[&player.civ].hero_unit;
+        let alive = state
+            .units
+            .values()
+            .any(|u| u.owner == player.id && data.units[&u.kind].is_hero);
+        if !alive {
+            offer.push(hero.clone());
+        }
+    }
+    offer
+}
+
+/// A fresh hire offer for a Market of `owner` (REQUIREMENTS.md §5.9): for each of 3 slots, the
+/// mercenary pool with its chance, else the regular pool; uniform, without repeats within the
+/// offer. `None` before the Feudal Age.
+pub fn refresh_market_offer(
+    state: &GameState,
+    data: &GameData,
+    owner: PlayerId,
+    prng: &mut PrngState,
+) -> Option<MarketOffer> {
+    let pool = data.market_pool(state.player(owner).age);
+    if pool.regular.is_empty() {
+        return None;
+    }
+    let mut picked: Vec<UnitKind> = Vec::with_capacity(3);
+    for _ in 0..3 {
+        let mercenary =
+            pool.mercenary_chance > 0 && prng.roll_percent(u32::from(pool.mercenary_chance));
+        let list = if mercenary {
+            &pool.mercenary
+        } else {
+            &pool.regular
+        };
+        let left: Vec<&UnitKind> = list.iter().filter(|k| !picked.contains(k)).collect();
+        let unit = left[prng.pick_one(left.len() as u32) as usize].clone();
+        picked.push(unit);
+    }
+    Some(MarketOffer {
+        units: [picked[0].clone(), picked[1].clone(), picked[2].clone()],
+    })
+}
+
+/// What a purchase costs the player who makes it now.
+pub fn train_cost(
+    state: &GameState,
+    data: &GameData,
+    building: &BuildingInstance,
+    unit: &UnitKind,
+) -> crate::data::ResourceCost {
+    effective_cost(
+        state,
+        data,
+        building.owner,
+        &CostKind::Train {
+            building: building.kind,
+            unit: unit.clone(),
+        },
+    )
+}

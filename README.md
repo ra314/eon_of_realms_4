@@ -65,7 +65,7 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 
 1. ✅ Requirements document (v1.13)
 2. ✅ Architecture document (v1.44)
-3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and every command, ruins, random events, scoring and the Conquest, Wonder and Time Limit victories done; campaign objectives and the Godot boundary next)
+3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and every command, ruins, random events, scoring and the Conquest, Wonder and Time Limit victories, the frontend query API, host/client networking and benchmarks done; campaign missions wait on mission data)
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system
 6. End-to-end test suite

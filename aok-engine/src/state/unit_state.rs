@@ -18,7 +18,9 @@ pub struct UnitInstance {
     pub battles_entered: u8,
     pub has_moved: bool,
     pub has_acted: bool,
-    /// Move points left this turn; refilled at the owner's StartOfTurn and by move powers.
+    /// Move points for this turn's one move. A move sets them to 0 (any rest is lost); they are
+    /// refilled at the owner's StartOfTurn, and by a move power, which allows a second move
+    /// (REQUIREMENTS.md §7.8, §8.1).
     pub move_points: u32,
     /// Cleared, with +50 HP, at the owner's next StartOfTurn (REQUIREMENTS.md §7.6).
     pub is_newly_trained: bool,

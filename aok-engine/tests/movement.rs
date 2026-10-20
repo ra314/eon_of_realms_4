@@ -8,8 +8,8 @@ use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
 use aok_engine::state::{StatMod, VisibilityState};
 use aok_engine::systems::movement::{
-    MoveError, WalkResult, check_path, effective_speed, find_path, reachable_tiles, tile_move_cost,
-    walk_path,
+    MoveError, WalkResult, can_move, check_path, effective_speed, find_path, reachable_tiles,
+    tile_move_cost, walk_path,
 };
 use common::*;
 
@@ -224,4 +224,32 @@ fn speed_adds_move_techs_and_hero_powers() {
         power_index: 1,
     });
     assert_eq!(effective_speed(&f.state, data(), &f.state.units[&v]), 13);
+}
+
+#[test]
+fn a_unit_moves_once_and_acting_ends_its_move() {
+    let mut f = Fixture::new(MAP);
+    f.reveal_all();
+    let m = f.unit("MILITIA", P0, 0, 0);
+    assert_eq!(can_move(&f.state, m), Ok(()));
+    // Acting on its own tile forgoes the move.
+    f.u(m).has_acted = true;
+    assert_eq!(can_move(&f.state, m), Err(MoveError::AlreadyActed));
+    assert_eq!(
+        check_path(&f.state, data(), m, &[t(1, 0)]),
+        Err(MoveError::AlreadyActed)
+    );
+    // After a move (move points spent), no second move, however short the first was.
+    f.u(m).has_acted = false;
+    f.u(m).has_moved = true;
+    f.u(m).move_points = 0;
+    assert_eq!(can_move(&f.state, m), Err(MoveError::AlreadyMoved));
+    assert!(reachable_tiles(&f.state, data(), m).is_empty());
+    // A move power's refill allows another move.
+    f.u(m).move_points = 5;
+    assert_eq!(check_path(&f.state, data(), m, &[t(1, 0), t(2, 0)]), Ok(4));
+    // Newly trained units wait for their owner's next turn.
+    let v = f.unit("VILLAGER", P0, 0, 2);
+    f.u(v).is_newly_trained = true;
+    assert_eq!(can_move(&f.state, v), Err(MoveError::NewlyTrained));
 }

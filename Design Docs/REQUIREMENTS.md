@@ -632,7 +632,7 @@ All units, including heroes retrained at a Church, enter the map on the training
 - Each ribbon grants **+15% ATK and +15% DEF**, additive with all other percentage bonuses before final multiplication.
 
 ### 7.8 Unit Passability
-- A move spends move points equal to the path's cost. A unit may move again in the same turn while it has points left and has not acted (attacked, built, used an ability or a power).
+- A unit moves at most once per turn, up to its move points; points it does not use are lost. It can act (attack, build, use an ability or a power) only at the end of its move, or on its own tile without moving, which forgoes the move. The one exception is a move power (Nomadic Travel, Hit and Run, §8.1): it refills the move points, so a unit that has moved but not acted can move again.
 - A unit may not end its move on a tile occupied by another unit or by an enemy building. It may end on a friendly building (a Villager on its building site, a hero on its Town Center).
 - A unit may pass through tiles occupied by friendly units (allies included) but not enemy-occupied tiles.
 - Movement knows only the enemies its team can see (§4.3): an enemy unit or building on a tile not currently Visible to the mover's team does not block a planned path or the reachable-tile display. Human and AI players path the same way.

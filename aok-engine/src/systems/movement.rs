@@ -1,5 +1,8 @@
 //! Movement (REQUIREMENTS.md §4.2, §5.4b, §7.8, ARCHITECTURE.md §8.1).
 //!
+//! A unit moves once per turn and can act only at the end of its move; acting on its own tile
+//! forgoes the move (`can_move`). A move power's refill is the one way to move twice.
+//!
 //! Planning (`reachable_tiles`, `find_path`, `check_path`) sees only what the mover's team sees:
 //! hidden enemies do not block. `walk_path` is what really happens: the unit stops before the
 //! first enemy on its path (the ambush stop).
@@ -78,6 +81,12 @@ pub fn effective_speed(state: &GameState, data: &GameData, unit: &UnitInstance) 
 pub enum MoveError {
     #[error("the unit is not on the map")]
     NotOnMap,
+    #[error("a newly trained unit cannot move until its owner's next turn")]
+    NewlyTrained,
+    #[error("the unit has acted this turn, which ends its move")]
+    AlreadyActed,
+    #[error("the unit has already moved this turn")]
+    AlreadyMoved,
     #[error("the path is empty")]
     EmptyPath,
     #[error("the path has a gap at {0:?}")]
@@ -90,6 +99,25 @@ pub enum MoveError {
     TooFar { cost: u32, left: u32 },
     #[error("another unit stands on the destination {0:?}")]
     DestinationOccupied(TilePos),
+}
+
+/// Whether the unit may make a move now: not newly trained, not acted (acting ends the turn's
+/// move), and its move not yet spent.
+pub fn can_move(state: &GameState, unit: UnitId) -> Result<(), MoveError> {
+    let u = &state.units[&unit];
+    if u.pos.is_none() {
+        return Err(MoveError::NotOnMap);
+    }
+    if u.is_newly_trained {
+        return Err(MoveError::NewlyTrained);
+    }
+    if u.has_acted {
+        return Err(MoveError::AlreadyActed);
+    }
+    if u.move_points == 0 {
+        return Err(MoveError::AlreadyMoved);
+    }
+    Ok(())
 }
 
 /// What the mover's team believes about a tile: whether it may pass and whether it may stop.
@@ -207,6 +235,7 @@ pub fn check_path(
     unit: UnitId,
     path: &[TilePos],
 ) -> Result<u32, MoveError> {
+    can_move(state, unit)?;
     let u = &state.units[&unit];
     let rec = &data.units[&u.kind];
     let mut at = u.pos.ok_or(MoveError::NotOnMap)?;
@@ -239,10 +268,11 @@ pub fn check_path(
 pub struct WalkResult {
     /// Where the unit ends: the path's end, or before an ambush.
     pub end: TilePos,
-    /// Move points spent on the tiles up to `end`.
+    /// Move points of the tiles up to `end`. The apply step sets the unit's move points to 0
+    /// whatever this is: a unit moves once.
     pub cost: u32,
     /// The tile of the enemy that stopped the unit, if any. An ambushed unit also loses its
-    /// remaining move points and its action.
+    /// action.
     pub ambushed_by: Option<TilePos>,
 }
 

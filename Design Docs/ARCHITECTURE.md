@@ -143,8 +143,7 @@ aok-engine/src/
 ├── replay/
 │   └── mod.rs            # ActionEntry, ActionLog, GameSession (§6.3a), replay_to()
 ├── net/
-│   ├── protocol.rs       # ClientMessage, ServerMessage
-│   └── server.rs         # MatchServer
+│   └── mod.rs            # ClientMessage, ServerMessage, MatchServer, MatchClient, state_hash()
 └── serial/
     └── mod.rs            # encode() / decode(): bincode with FORMAT_VERSION in front
 
@@ -1216,21 +1215,23 @@ Client                         Host
 ```rust
 pub enum ClientMessage {
     JoinLobby     { lobby_id: String, player_name: String },
-    SubmitCommand { round: u32, command: Command },
+    SubmitCommand { round: u32, command: Command },   // a stale round is refused
     RequestResync,
 }
 
 pub enum ServerMessage {
-    LobbyJoined      { player_id: PlayerId, state: Vec<u8> },  // full state on join only
-    CommandBroadcast { sequence: u32, command: Command },
-    StateHash        { sequence: u32, hash: u64 },  // sequence of the last applied ActionEntry
-    StateSnapshot    { state: Vec<u8> },                        // response to RequestResync
+    LobbyJoined      { player_id: PlayerId, state: Vec<u8>, next_sequence: u32 },  // full state on join only
+    JoinRefused      { reason: JoinRefusal },                    // WrongLobby, Full
+    CommandBroadcast { sequence: u32, command: Command },        // to every client, the sender included
+    CommandRejected  { error: CommandError },                    // to the sender; nothing changed
+    StateHash        { sequence: u32, hash: u64 },               // after every EndTurn; sequence of that entry
+    StateSnapshot    { state: Vec<u8>, next_sequence: u32 },     // response to RequestResync
     PlayerEliminated { player_id: PlayerId },
     MatchOver        { winner: Option<PlayerId> },
 }
 ```
 
-Full state is sent only on join and resync.
+Full state is sent only on join and resync. The engine side is transport-agnostic (`net/mod.rs`): `MatchServer::handle(data, ClientId, ClientMessage) -> Vec<Outgoing>` returns messages addressed to one client or all, and `MatchServer::submit_local` takes the commands of players the host plays (its local humans and the AI). The server is created with the remote seats; a joining connection takes the first free one, and a rejoin after `disconnect` takes the freed seat. A command is accepted only from the connection holding the active player's seat. A sender does not apply its own command optimistically: it applies the broadcast like everyone else. `MatchClient` validates a local command before sending it, applies each broadcast in sequence, and answers a sequence gap, a refused broadcast or a hash mismatch with `RequestResync`.
 
 ### 12.3 Determinism & Desync Detection
 

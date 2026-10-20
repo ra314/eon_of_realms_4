@@ -103,6 +103,8 @@ pub enum RelicSource {
 pub enum CommandError {
     #[error("the match is over")]
     MatchOver,
+    #[error("it is not this player's turn")]
+    NotYourTurn,
     #[error("no such unit")]
     UnknownUnit,
     #[error("no such building")]

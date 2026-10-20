@@ -1,7 +1,7 @@
 [gd_resource type="SpriteFrames" load_steps=51 format=3 uid="uid://d3d5e3o721f83"]
 
-[ext_resource type="Texture2D" uid="uid://b584hvmw4by11" path="res://Assets/Animations/Game_LightCavalry_Briton_Attack.png" id="1_k12ns"]
-[ext_resource type="Texture2D" uid="uid://c02ctkqxdefhb" path="res://Assets/Animations/Game_LightCavalry_Briton_Idle.png" id="2_r10y8"]
+[ext_resource type="Texture2D" uid="uid://b584hvmw4by11" path="res://Assets/Units/Animations/Game_LightCavalry_Briton_Attack.png" id="1_k12ns"]
+[ext_resource type="Texture2D" uid="uid://c02ctkqxdefhb" path="res://Assets/Units/Animations/Game_LightCavalry_Briton_Idle.png" id="2_r10y8"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_tldto"]
 atlas = ExtResource("1_k12ns")

@@ -1,0 +1,68 @@
+class_name Ui
+## Shared widget styling.
+
+const PANEL_BG := Color(0.12, 0.09, 0.06, 0.92)
+const PANEL_BORDER := Color("c8a060")
+const TEXT_DIM := Color(0.75, 0.72, 0.65)
+
+static var _title_font: Font
+
+
+static func title_font() -> Font:
+	if _title_font == null:
+		_title_font = load("res://Assets/Fonts/Classica/Classica-Bold.ttf")
+	return _title_font
+
+
+static func panel_style() -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = PANEL_BG
+	s.border_color = PANEL_BORDER
+	s.set_border_width_all(2)
+	s.set_corner_radius_all(6)
+	s.set_content_margin_all(16)
+	return s
+
+
+static func heading(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", title_font())
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", PANEL_BORDER)
+	return l
+
+
+static func label(text: String, size := 16) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	return l
+
+
+static func button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 36)
+	return b
+
+
+static func icon_label(icon: Texture2D, text: String, size := 16) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	var t := TextureRect.new()
+	t.texture = icon
+	t.custom_minimum_size = Vector2(size + 6, size + 6)
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	h.add_child(t)
+	h.add_child(label(text, size))
+	return h
+
+
+static func cost_text(cost: Dictionary) -> String:
+	var parts := PackedStringArray()
+	if cost.get("food", 0) > 0:
+		parts.append("%d food" % cost.food)
+	if cost.get("gold", 0) > 0:
+		parts.append("%d gold" % cost.gold)
+	return "free" if parts.is_empty() else ", ".join(parts)

@@ -1,7 +1,7 @@
 [gd_resource type="SpriteFrames" load_steps=55 format=3 uid="uid://c6rlyqpr4o4rp"]
 
-[ext_resource type="Texture2D" uid="uid://bl6fjwp77ns51" path="res://Assets/Animations/Game_Longswordsmen_Briton_Attack.png" id="1_ctxj0"]
-[ext_resource type="Texture2D" uid="uid://dgtxwhdjs313v" path="res://Assets/Animations/Game_Longswordsmen_Briton_Idle.png" id="2_a3l4n"]
+[ext_resource type="Texture2D" uid="uid://bl6fjwp77ns51" path="res://Assets/Units/Animations/Game_Longswordsmen_Briton_Attack.png" id="1_ctxj0"]
+[ext_resource type="Texture2D" uid="uid://dgtxwhdjs313v" path="res://Assets/Units/Animations/Game_Longswordsmen_Briton_Idle.png" id="2_a3l4n"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_60sop"]
 atlas = ExtResource("1_ctxj0")

@@ -1,0 +1,401 @@
+extends Node
+## The match screen: renders the engine's view for the player whose turn it is, turns clicks into
+## the commands the engine offers, and passes the turn between hotseat players.
+
+const TerrainLayer := preload("res://frontend/game/terrain_layer.gd")
+const Board := preload("res://frontend/game/board.gd")
+const FogLayer := preload("res://frontend/game/fog_layer.gd")
+const CameraRig := preload("res://frontend/game/camera.gd")
+const Hud := preload("res://frontend/game/hud.gd")
+const T := Art.TILE
+
+const MOVE_COLOR := Color("3f8cff")
+const ATTACK_COLOR := Color("ff4a3a")
+const HEAL_COLOR := Color("5fdc5a")
+const CONVERT_COLOR := Color("ffd84a")
+const MERGE_COLOR := Color("4ae0e0")
+const BUILD_COLOR := Color("ff9a2a")
+
+var terrain_layer: Node2D
+var board: Node2D
+var fog: Node2D
+var camera: Camera2D
+var hud: CanvasLayer
+var sound := AudioStreamPlayer.new()
+
+var terrain: Dictionary
+var terrain_records := {}
+var view: Dictionary = {}
+var player_actions: Dictionary = {}
+## Whose eyes the map is shown through: the active player once they begin their turn.
+var viewer := 0
+var busy := false
+
+## The selection: {"unit": id} or {"building": id}, with the engine's actions for it.
+var selection := {}
+var actions := {}
+## "x,y" → [kind, action] for the selected unit's (or chosen building's) tile options.
+var targets := {}
+var build_choice = null
+
+
+func _ready() -> void:
+	for r in Session.catalog.terrain:
+		terrain_records[r.kind] = r
+	var world := Node2D.new()
+	add_child(world)
+	terrain_layer = TerrainLayer.new()
+	world.add_child(terrain_layer)
+	board = Board.new()
+	world.add_child(board)
+	fog = FogLayer.new()
+	world.add_child(fog)
+	camera = CameraRig.new()
+	world.add_child(camera)
+	hud = Hud.new()
+	hud.game = self
+	add_child(hud)
+	sound.stream = load("res://Assets/notification.wav")
+	add_child(sound)
+
+	terrain = Session.terrain()
+	terrain_layer.build(terrain)
+	camera.bounds = Rect2(Vector2.ZERO, Vector2(terrain.width, terrain.height) * T)
+	camera.zoom = Vector2.ONE
+	RenderingServer.set_default_clear_color(FogLayer.BLACKMAP)
+	viewer = Session.engine.active_player()
+	refresh()
+	_focus_on_own()
+	fog.set_hidden(true)
+	hud.show_handoff(viewer, int(view.round))
+
+
+# --- Engine round trips ----------------------------------------------------------------------
+
+func refresh() -> void:
+	view = Session.view(viewer)
+	player_actions = Session.player_actions()
+	board.update_view(view)
+	fog.update_visibility(int(terrain.width), view.visibility)
+	hud.update_top(view, player_actions)
+	hud.update_log(view.messages)
+	if not selection.is_empty():
+		_reselect()
+	if view.outcome != null:
+		hud.show_results(view.outcome)
+
+
+## Sends an action's `command` (from the engine) and redraws.
+func submit_action(action: Dictionary) -> bool:
+	if busy or action.get("command") == null:
+		return false
+	var r := Session.submit(action.command)
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+		refresh()
+		return false
+	_after(r.events)
+	return true
+
+
+func _after(events: Array) -> void:
+	for e in events:
+		if e is Dictionary:
+			if e.has("ResearchCompleted"):
+				hud.show_toast("Research complete: " + pretty(e.ResearchCompleted.tech_id))
+			elif e.has("AgeAdvanced"):
+				hud.show_toast("%s reached the %s Age" % [player_name(int(e.AgeAdvanced.player_id)), e.AgeAdvanced.new_age])
+			elif e.has("UnitConverted"):
+				hud.show_toast("Unit converted")
+			elif e.has("AmbushStop"):
+				hud.show_toast("Ambush! The move was stopped.", true)
+	refresh()
+
+
+func end_turn() -> void:
+	if busy:
+		return
+	_clear_selection()
+	var r := Session.submit("EndTurn")
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+		return
+	var next := Session.engine.active_player()
+	view = Session.view(viewer)
+	if view.outcome != null:
+		refresh()
+		return
+	if next != viewer:
+		fog.set_hidden(true)
+		hud.show_handoff(next, int(view.round))
+		viewer = next
+	else:
+		_after(r.events)
+
+
+## The next hotseat player is ready: show their view.
+func begin_turn() -> void:
+	fog.set_hidden(false)
+	refresh()
+	_focus_on_own()
+	sound.play()
+
+
+func _focus_on_own() -> void:
+	var tc = null
+	for b in view.buildings:
+		if int(b.owner) == viewer and b.kind == "TOWN_CENTER":
+			tc = b
+			break
+	if tc:
+		camera.focus(Vector2(tc.x, tc.y) * T)
+		return
+	for u in view.units:
+		if int(u.owner) == viewer:
+			camera.focus(Vector2(u.x, u.y) * T)
+			return
+
+
+# --- Input -----------------------------------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if hud.overlay != null:
+		return
+	if event is InputEventMouseMotion:
+		var t := _tile_at(event.position)
+		if t != board.hover_tile:
+			board.hover_tile = t
+			board.queue_redraw()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_click(_tile_at(event.position))
+	elif event.is_action_pressed("ui_cancel"):
+		if not selection.is_empty() or build_choice != null:
+			_clear_selection()
+		else:
+			hud.show_game_menu()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_TAB:
+		_select_next_ready_unit()
+
+
+func _tile_at(screen: Vector2) -> Vector2i:
+	var world := board.get_canvas_transform().affine_inverse() * screen
+	var t := Vector2i(floori(world.x / T), floori(world.y / T))
+	if t.x < 0 or t.y < 0 or t.x >= int(terrain.width) or t.y >= int(terrain.height):
+		return Vector2i(-1, -1)
+	return t
+
+
+func _click(t: Vector2i) -> void:
+	if busy or t.x < 0:
+		return
+	var k := Board.key(t.x, t.y)
+	if targets.has(k):
+		var kind: String = targets[k][0]
+		var action: Dictionary = targets[k][1]
+		match kind:
+			"move":
+				_do_move(action)
+			"attack":
+				hud.show_battle_preview(actions.info, action)
+			"build":
+				build_choice = null
+				submit_action(action)
+			_:
+				submit_action(action)
+		return
+	if build_choice != null:
+		build_choice = null
+		_show_targets()
+		return
+	var u = board.unit_at.get(k)
+	var b = board.building_at.get(k)
+	if u != null and not (selection.get("unit") == int(u.id) and b != null):
+		_select({"unit": int(u.id)}, t)
+	elif b != null:
+		_select({"building": int(b.id)}, t)
+	else:
+		_clear_selection()
+		board.selected_tile = t
+		var name: String = terrain_layer.terrain_at(t)
+		var visible: bool = view.visibility[t.y * int(terrain.width) + t.x] != "B"
+		if visible:
+			hud.show_tile(name, terrain_records.get(name, {}))
+		board.queue_redraw()
+
+
+func _select(sel: Dictionary, t: Vector2i) -> void:
+	selection = sel
+	build_choice = null
+	board.selected_tile = t
+	_reselect()
+
+
+func _reselect() -> void:
+	if selection.has("unit"):
+		actions = Session.unit_actions(selection.unit)
+		if actions.is_empty():
+			_clear_selection()
+			return
+		var u = _view_unit(selection.unit)
+		if u == null:
+			_clear_selection()
+			return
+		board.selected_tile = Vector2i(int(u.x), int(u.y))
+		hud.show_unit(actions, terrain_layer.terrain_at(board.selected_tile))
+	else:
+		actions = Session.building_actions(selection.building)
+		if actions.is_empty():
+			_clear_selection()
+			return
+		hud.show_building(actions, terrain_layer.terrain_at(board.selected_tile))
+	_show_targets()
+
+
+func _view_unit(id: int):
+	for u in view.units:
+		if int(u.id) == id:
+			return u
+	return null
+
+
+func _show_targets() -> void:
+	targets.clear()
+	var h := {}
+	if build_choice != null:
+		for o in build_choice.options:
+			var k := Board.key(o.x, o.y)
+			targets[k] = ["build", o]
+			h[k] = BUILD_COLOR
+	elif actions.has("moves"):
+		for m in actions.moves:
+			var k := Board.key(m.x, m.y)
+			targets[k] = ["move", m]
+			h[k] = MOVE_COLOR
+		for group in [["merges", MERGE_COLOR], ["converts", CONVERT_COLOR], ["heals", HEAL_COLOR], ["attacks", ATTACK_COLOR]]:
+			for a in actions[group[0]]:
+				for tile in a.tiles:
+					var k := Board.key(tile[0], tile[1])
+					targets[k] = [group[0].trim_suffix("s"), a]
+					h[k] = group[1]
+	board.set_highlights(h)
+
+
+func _clear_selection() -> void:
+	selection = {}
+	actions = {}
+	build_choice = null
+	targets.clear()
+	board.selected_tile = Vector2i(-1, -1)
+	board.set_highlights({})
+	hud.clear_side()
+
+
+## The builder picked a building from the panel: place it at once if there is one spot,
+## otherwise highlight the spots.
+func choose_build(b: Dictionary) -> void:
+	if b.options.size() == 1:
+		submit_action(b.options[0])
+	elif b.options.size() > 1:
+		build_choice = b
+		_show_targets()
+		hud.show_toast("Choose where to place the " + b.name)
+
+
+func _do_move(m: Dictionary) -> void:
+	var node: Node2D = board.unit_nodes.get(int(selection.unit))
+	var r := Session.submit(m.command)
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+		refresh()
+		return
+	board.set_highlights({})
+	if node == null:
+		_after(r.events)
+		return
+	busy = true
+	node.walk(m.path, func():
+		busy = false
+		_after(r.events))
+
+
+func confirm_attack(a: Dictionary) -> void:
+	var attacker: Node2D = board.unit_nodes.get(int(selection.unit))
+	var tile: Array = a.tiles[0]
+	var target_pos := Vector2(tile[0], tile[1]) * T
+	var r := Session.submit(a.command)
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+		refresh()
+		return
+	busy = true
+	if attacker:
+		attacker.strike(target_pos)
+		_float_text(attacker.position, int(a.attacker_hp) - int(a.breakdown.attacker.current_hp))
+	var defender = board.unit_nodes.get(int(a.target.get("unit", -1)))
+	if defender:
+		defender.strike(attacker.position if attacker else target_pos)
+	_float_text(target_pos, int(a.defender_hp) - int(a.breakdown.defender.current_hp))
+	_spark(target_pos)
+	await get_tree().create_timer(0.45).timeout
+	busy = false
+	_after(r.events)
+
+
+func _float_text(at: Vector2, delta: int) -> void:
+	if delta == 0:
+		return
+	var l := Label.new()
+	l.text = "%+d" % delta
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color("ff5a4a") if delta < 0 else Color("7ae07a"))
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	l.position = at + Vector2(16, 0)
+	l.z_index = 10
+	board.add_child(l)
+	var tw := l.create_tween()
+	tw.tween_property(l, "position:y", at.y - 36, 0.8)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(l.queue_free)
+
+
+func _spark(at: Vector2) -> void:
+	var s := Sprite2D.new()
+	s.texture = Art.tex("res://Assets/VFX/VFX_Star_Spike.png")
+	s.position = at + Vector2(T, T) / 2
+	s.scale = Vector2.ONE * 0.05
+	s.z_index = 9
+	board.add_child(s)
+	var tw := s.create_tween()
+	tw.tween_property(s, "scale", Vector2.ONE * 0.16, 0.18)
+	tw.parallel().tween_property(s, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(s.queue_free)
+
+
+func _select_next_ready_unit() -> void:
+	var own: Array = view.units.filter(func(u): return int(u.owner) == viewer and not u.has_acted and not u.newly_trained)
+	if own.is_empty():
+		return
+	var start := -1
+	for i in own.size():
+		if int(own[i].id) == selection.get("unit", -1):
+			start = i
+	var u: Dictionary = own[(start + 1) % own.size()]
+	_select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
+	camera.focus(Vector2(u.x, u.y) * T)
+
+
+# --- Names -----------------------------------------------------------------------------------
+
+func player_name(p: int) -> String:
+	for pl in view.get("players", []):
+		if int(pl.id) == p:
+			return "Player %d (%s)" % [p + 1, pl.civ_name]
+	return "Player %d" % (p + 1)
+
+
+func pretty(id: String) -> String:
+	var words := PackedStringArray()
+	for w in id.split("_"):
+		words.append(w.capitalize())
+	return " ".join(words)

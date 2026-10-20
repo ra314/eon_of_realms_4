@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-> **Status: backend implementation started.** The requirements and architecture are written. The engine crate so far has the game data and map loaders, the match state and its save format, the PRNG, and the modifier stack (effective ATK, DEF, range and costs). No turn or command runs yet, and nothing here is playable.
+> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine, passing the turn between players. There is no AI yet, and campaigns wait on mission data.
 
 This is an unofficial fan project, not affiliated with or endorsed by Microsoft, Backbone Entertainment or Majesco. *Age of Empires* and *The Age of Kings* are trademarks of their owners.
 
@@ -21,20 +21,34 @@ This is an unofficial fan project, not affiliated with or endorsed by Microsoft,
 - **Replays and saves:** one serialised state format is used for saves, multiplayer auto-saves and replays.
 - **Experimental naval mode** (optional).
 
-## Planned architecture
+## Architecture
 
-The game logic will be a pure Rust library. The Godot front end will be a thin layer on top of it.
+The game logic is a pure Rust library. The Godot front end is a thin layer on top of it.
 
 ```
 workspace/
-├── Maps/         # freeplay maps, JSON, one per file
-├── aok-engine/   # Pure Rust game logic (no Godot dependencies)
-│   └── data/     # game data, one RON file per table
-├── aok-gdext/    # GDExtension bridge to Godot (input, rendering, scene tree); not created yet
-└── tools/        # csv_to_ron.py: one-off bootstrap of the RON data from the ROM CSVs
+├── project.godot   # the Godot project; res:// is the repository root
+├── aok.gdextension # loads aok-gdext into Godot
+├── Assets/         # art, fonts and sound
+├── Maps/           # freeplay maps, JSON, one per file
+├── frontend/       # Godot scenes and GDScript: menu, map view, HUD
+├── aok-engine/     # pure Rust game logic (no Godot dependencies)
+│   └── data/       # game data, one RON file per table
+├── aok-gdext/      # GDExtension bridge: the GameEngine class Godot scripts call
+└── tools/          # csv_to_ron.py (data bootstrap), autotile.py (terrain tile table)
 ```
 
-Build and test with `cargo test` from the repository root.
+Build and test the Rust crates with `cargo test` from the repository root.
+
+## Running the game
+
+1. Install [Godot 4.6](https://godotengine.org/download) (4.5 or later) and a Rust toolchain (1.94 or later).
+2. Build the extension: `cargo build -p aok-gdext` (or `--release`; `aok.gdextension` lists both).
+3. Open `project.godot` in Godot and press Play, or run `godot --path .` from the repository root.
+
+In a match: left-click a unit or building to select it; blue tiles are moves, red attacks, green heals, gold conversions, cyan merges, orange build spots. The panel on the right lists everything else the selection can do. Tab cycles through units that can still act, Esc deselects or opens the menu, WASD or the arrow keys pan, the right or middle mouse button drags, and the wheel zooms.
+
+For screenshots and smoke tests, `godot --path . -- --autoplay --turns=10 --shot=out.png` plays turns through the UI (options in `frontend/dev/autoplay.gd`).
 
 Key principles:
 
@@ -53,7 +67,7 @@ Key principles:
 | [`Design Docs/ARCHITECTURE.md`](Design%20Docs/ARCHITECTURE.md) | Crate and module layout, state model, command pipeline, modifier stack, event system, serialisation, replays, networking, the Godot boundary, AI module, PRNG and testing strategy. |
 | [`Design Docs/BACKGROUND.md`](Design%20Docs/BACKGROUND.md) | Project history, technology choices, development plan, and the data carried over from an earlier attempt. |
 | [`Design Docs/MANUAL.md`](Design%20Docs/MANUAL.md) | The original game's manual, used as a reference for controls and rules. |
-| [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, and automated validation against the original game. |
+| [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, automated validation against the original game, and frontend work. |
 | `Design Docs/*.csv` | Game data tables (units, heroes, buildings, terrain, techs, ages) dumped from the original ROM. |
 | `Design Docs/ROM Findings/` | Summary of the ROM decompilation findings that back the requirements (`ALL.md`, `T9.md`, `monks.md`). |
 | `Maps/` | The freeplay maps as JSON: terrain, resources and each start's units. `is_legacy` marks maps from the original game (ARCHITECTURE.md §23.1). |
@@ -64,9 +78,9 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 ## Roadmap
 
 1. ✅ Requirements document (v1.13)
-2. ✅ Architecture document (v1.44)
-3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and every command, ruins, random events, scoring and the Conquest, Wonder and Time Limit victories, the frontend query API, host/client networking and benchmarks done; campaign missions wait on mission data)
-4. Front-end integration: Godot rendering, input and audio hooks
+2. ✅ Architecture document (v1.45)
+3. ✅ Backend implementation in Rust, correctness first (data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and every command, ruins, random events, scoring and the Conquest, Wonder and Time Limit victories, the frontend query API, host/client networking and benchmarks done; campaign missions wait on mission data)
+4. Front-end integration: Godot rendering, input and audio hooks (in progress: hotseat play works)
 5. AI system
 6. End-to-end test suite
 7. Automated validation against the original game

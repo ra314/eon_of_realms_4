@@ -1,7 +1,7 @@
 [gd_resource type="SpriteFrames" load_steps=45 format=3 uid="uid://bqm8cwv2j3qy3"]
 
-[ext_resource type="Texture2D" uid="uid://d1f0mt5xcoq20" path="res://Assets/Animations/Game_Elite_Skirmisher_Briton_Attack.png" id="1_0ocsh"]
-[ext_resource type="Texture2D" uid="uid://l35g6ko66dsd" path="res://Assets/Animations/Game_Elite_Skirmisher_Briton_Idle.png" id="2_akxnh"]
+[ext_resource type="Texture2D" uid="uid://d1f0mt5xcoq20" path="res://Assets/Units/Animations/Game_Elite_Skirmisher_Briton_Attack.png" id="1_0ocsh"]
+[ext_resource type="Texture2D" uid="uid://l35g6ko66dsd" path="res://Assets/Units/Animations/Game_Elite_Skirmisher_Briton_Idle.png" id="2_akxnh"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_uqy8t"]
 atlas = ExtResource("1_0ocsh")

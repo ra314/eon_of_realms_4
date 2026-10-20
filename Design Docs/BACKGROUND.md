@@ -38,7 +38,7 @@ The agreed sequencing is:
 1. **Requirements document** (`REQUIREMENTS.md`) — ✅ complete
 2. **Architecture document** (`ARCHITECTURE.md`) — ✅ complete; defines module boundaries, data flow, state model, and API surface between backend and Godot
 3. **Backend implementation** — in progress; Rust, correctness-first, no Godot integration initially. Done so far: the Cargo workspace, CI, the data layer (`GameData` loaded from `aok-engine/data/*.ron`, with golden tests against REQUIREMENTS.md), the map loader, the state types and save format, the PRNG and the modifier stack
-4. **Frontend integration** — Godot rendering, input, audio hooks
+4. **Frontend integration** — in progress; Godot rendering, input, audio hooks. Done so far: the `aok-gdext` bridge, the Godot project (`project.godot`, `frontend/`) with match setup, the autotiled map, fog, units and buildings, every unit, building and player action, battle preview, hotseat hand-off, message log, results and saves
 
 The requirements were verified against the decompiled ROM before implementation (`TODO.txt` §1).
 

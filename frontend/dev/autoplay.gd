@@ -1,0 +1,178 @@
+extends Node
+## Development hook: drives the game from the command line, for screenshots and smoke tests.
+##
+##   godot --path . -- --autoplay [--map=arabia] [--seed=1] [--age=Dark] [--reveal]
+##       [--menu]          screenshot the setup menu instead of starting a match
+##       [--select=KIND]   select the viewer's first unit of KIND (e.g. VILLAGER) or building
+##       [--build]         with --select=VILLAGER: open the first building with several spots
+##       [--preview]       open the battle preview for the first unit that can attack
+##       [--turns=N]       play N turns through the game screen, each unit taking a random
+##                         offered action, then end the turn
+##       [--shot=out.png]  screenshot at the end
+##
+## Exits with code 1 if any engine call failed.
+
+var args := {}
+var failures := 0
+var rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	rng.seed = int(args.get("seed", "1"))
+	_run.call_deferred()
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _run() -> void:
+	if args.has("menu"):
+		await _frames(10)
+		_finish()
+		return
+	var config := {
+		"match_id": 1, "seed": int(args.get("seed", "1")), "mode": "Hotseat",
+		"map_id": args.get("map", "arabia"), "map_seed": 0,
+		"player_configs": [
+			{"civ": "FRANKS", "is_ai": false, "personality": null, "difficulty": null, "team": 0},
+			{"civ": "BRITONS", "is_ai": false, "personality": null, "difficulty": null, "team": 0},
+		],
+		"starting_age": args.get("age", "Dark"), "victory_condition": "Conquest",
+		"blackmap": not args.has("reveal"), "fog_of_war": not args.has("reveal"),
+		"heroes_enabled": true, "civ_specials": true, "random_events": true,
+		"bonus_units": false, "garrison_bonus": false, "experiments": [],
+	}
+	var err := Session.start_match(config, config.map_id)
+	if err != "":
+		_fail("start_match: " + err)
+		_finish()
+		return
+	await _frames(5)
+	var game = get_tree().current_scene
+	game.hud.close_overlay()
+	game.begin_turn()
+	await _frames(2)
+	for turn in int(args.get("turns", "0")):
+		await _play_turn(game)
+		if game.view.outcome != null:
+			break
+	if args.has("select"):
+		_select(game, args.select)
+		if args.has("build") and game.actions.has("builds"):
+			for b in game.actions.builds:
+				if b.options.size() > 1:
+					game.choose_build(b)
+					break
+	if args.has("preview"):
+		_preview(game)
+	await _frames(10)
+	_finish()
+
+
+func _preview(game) -> void:
+	for u in game.view.units:
+		if int(u.owner) != game.viewer:
+			continue
+		var acts := Session.unit_actions(int(u.id))
+		if not acts.get("attacks", []).is_empty():
+			game._select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
+			game.camera.focus(Vector2(u.x, u.y) * Art.TILE)
+			game.hud.show_battle_preview(acts.info, acts.attacks[0])
+			return
+	_fail("no unit can attack")
+
+
+func _select(game, kind: String) -> void:
+	for u in game.view.units:
+		if int(u.owner) == game.viewer and u.kind == kind:
+			game._select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
+			game.camera.focus(Vector2(u.x, u.y) * Art.TILE)
+			return
+	for b in game.view.buildings:
+		if int(b.owner) == game.viewer and b.kind == kind:
+			game._select({"building": int(b.id)}, Vector2i(int(b.x), int(b.y)))
+			game.camera.focus(Vector2(b.x, b.y) * Art.TILE)
+			return
+	_fail("nothing to select of kind " + kind)
+
+
+## One turn through the UI's own paths: every unit attacks if it can, else moves; buildings
+## train something affordable; then End Turn and Begin Turn for the next player.
+func _play_turn(game) -> void:
+	var me: int = game.viewer
+	var ids := []
+	for u in game.view.units:
+		if int(u.owner) == me:
+			ids.append(int(u.id))
+	for id in ids:
+		var u = game._view_unit(id)
+		if u == null:
+			continue
+		game._select({"unit": id}, Vector2i(int(u.x), int(u.y)))
+		var acts: Dictionary = game.actions
+		if not acts.has("moves"):
+			continue
+		if not acts.attacks.is_empty() and not args.has("preview"):
+			game.confirm_attack(acts.attacks[rng.randi() % acts.attacks.size()])
+			await _frames(40)
+		elif not acts.moves.is_empty():
+			game._do_move(_toward_enemy(game, acts.moves))
+			await _frames(60)
+		_check(game)
+	for b in game.view.buildings.duplicate():
+		if int(b.owner) != me:
+			continue
+		var acts := Session.building_actions(int(b.id))
+		for t in acts.get("train", []):
+			if t.error == null:
+				if not game.submit_action(t):
+					_fail("train refused: " + t.name)
+				break
+	game._clear_selection()
+	game.end_turn()
+	await _frames(2)
+	if game.hud.overlay != null and game.view.outcome == null:
+		game.hud.close_overlay()
+		game.begin_turn()
+	print("day %d, player %d to move" % [int(game.view.round), game.viewer + 1])
+	_check(game)
+
+
+## The move ending closest to a visible enemy unit; a random one if none is visible.
+func _toward_enemy(game, moves: Array) -> Dictionary:
+	var enemies: Array = game.view.units.filter(func(e): return int(e.owner) != game.viewer)
+	if enemies.is_empty():
+		return moves[rng.randi() % moves.size()]
+	var best: Dictionary = moves[0]
+	var best_d := 1 << 30
+	for m in moves:
+		for e in enemies:
+			var d := absi(int(m.x) - int(e.x)) + absi(int(m.y) - int(e.y))
+			if d < best_d:
+				best_d = d
+				best = m
+	return best
+
+
+func _check(game) -> void:
+	if game.busy:
+		await _frames(60)
+	if game.view.is_empty() or not game.view.has("units"):
+		_fail("empty view")
+
+
+func _fail(msg: String) -> void:
+	failures += 1
+	printerr("AUTOPLAY FAILURE: ", msg)
+
+
+func _finish() -> void:
+	if args.has("shot"):
+		get_viewport().get_texture().get_image().save_png(args.shot)
+		print("saved ", args.shot)
+	get_tree().quit(1 if failures > 0 else 0)

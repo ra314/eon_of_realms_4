@@ -1,0 +1,19 @@
+[package]
+name = "aok-gdext"
+version = "0.1.0"
+description = "GDExtension bridge between aok-engine and the Godot frontend: binding glue only."
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aok-engine = { path = "../aok-engine" }
+godot = "0.5.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Not `workspace = true`: `#[gdextension]` needs an `unsafe impl`, which the workspace forbids.
+[lints.clippy]
+float_arithmetic = "warn"

@@ -1,0 +1,253 @@
+extends Control
+## Match setup: map, players and civilizations, starting age, victory condition and options.
+## Hotseat only for now: there is no AI yet (ARCHITECTURE.md §14).
+
+const AGES := ["Dark", "Feudal", "Castle", "Imperial"]
+const VICTORIES := [
+	["Conquest", {"Conquest": null}],
+	["Wonder (15 days)", {"Wonder": {"rounds_required": 15}}],
+	["Time Limit: 25 days", {"TimeLimit": {"rounds": 25}}],
+	["Time Limit: 35 days", {"TimeLimit": {"rounds": 35}}],
+	["Time Limit: 45 days", {"TimeLimit": {"rounds": 45}}],
+]
+const PREVIEW_COLORS := {
+	"PLAINS": Color("56a000"), "DESERT": Color("d4a763"), "MOUNTAIN": Color("6b5a4a"),
+	"HILLS": Color("3c7609"), "FOREST": Color("1f5a1a"), "SWAMP": Color("566f46"),
+	"OCEAN": Color("107bef"), "RIVER": Color("3f9cff"), "FORD": Color("7fb8ff"),
+	"PLAINS_ROAD": Color("9b8b78"), "DESERT_ROAD": Color("e2b87a"), "HILLS_ROAD": Color("9b8b78"),
+	"MOUNTAIN_ROAD": Color("9b8b78"), "BRIDGE": Color("7a5230"), "DESERT_HILLS": Color("b98a4a"),
+	"DESERT_MOUNTAIN": Color("8a6a4a"), "CHASM": Color("202020"),
+}
+
+var maps: PackedStringArray
+var map_option: OptionButton
+var map_preview: TextureRect
+var map_info: Label
+var player_count: SpinBox
+var player_rows: VBoxContainer
+var age_option: OptionButton
+var victory_option: OptionButton
+var checks := {}
+var error_label: Label
+var load_menu: PopupMenu
+var spawn_count := 4
+
+
+func _ready() -> void:
+	var bg := TextureRect.new()
+	bg.texture = Art.tex("res://Assets/Textures/Menu_Panorama.PNG")
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", Ui.panel_style())
+	center.add_child(panel)
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 12)
+	panel.add_child(root)
+
+	var title := Label.new()
+	title.text = "Eon of Realms"
+	title.add_theme_font_override("font", Ui.title_font())
+	title.add_theme_font_size_override("font_size", 48)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(title)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 24)
+	root.add_child(cols)
+
+	# Left: map.
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(320, 0)
+	cols.add_child(left)
+	left.add_child(Ui.heading("Map"))
+	map_option = OptionButton.new()
+	maps = Session.list_maps()
+	for m in maps:
+		map_option.add_item(m.capitalize())
+	map_option.item_selected.connect(_on_map_selected)
+	left.add_child(map_option)
+	map_preview = TextureRect.new()
+	map_preview.custom_minimum_size = Vector2(320, 320)
+	map_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	map_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	left.add_child(map_preview)
+	map_info = Label.new()
+	map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	map_info.custom_minimum_size = Vector2(320, 0)
+	left.add_child(map_info)
+
+	# Right: players and options.
+	var right := VBoxContainer.new()
+	right.custom_minimum_size = Vector2(420, 0)
+	cols.add_child(right)
+	right.add_child(Ui.heading("Players"))
+	player_count = SpinBox.new()
+	player_count.min_value = 2
+	player_count.max_value = 4
+	player_count.value = 2
+	player_count.prefix = "Players:"
+	player_count.value_changed.connect(func(_v): _rebuild_players())
+	right.add_child(player_count)
+	player_rows = VBoxContainer.new()
+	right.add_child(player_rows)
+
+	right.add_child(Ui.heading("Rules"))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	right.add_child(grid)
+	grid.add_child(Ui.label("Starting age"))
+	age_option = OptionButton.new()
+	for a in AGES:
+		age_option.add_item(a + " Age")
+	grid.add_child(age_option)
+	grid.add_child(Ui.label("Victory"))
+	victory_option = OptionButton.new()
+	for v in VICTORIES:
+		victory_option.add_item(v[0])
+	grid.add_child(victory_option)
+
+	var opts := GridContainer.new()
+	opts.columns = 2
+	right.add_child(opts)
+	for o in [
+		["heroes_enabled", "Heroes", true], ["civ_specials", "Civilization bonuses", true],
+		["random_events", "Random events", true], ["fog_of_war", "Fog of war", true],
+		["blackmap", "Unexplored map hidden", true], ["bonus_units", "Bonus units", false],
+	]:
+		var c := CheckBox.new()
+		c.text = o[1]
+		c.button_pressed = o[2]
+		opts.add_child(c)
+		checks[o[0]] = c
+
+	error_label = Label.new()
+	error_label.add_theme_color_override("font_color", Color("ff6b5b"))
+	error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(error_label)
+
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 16)
+	root.add_child(buttons)
+	var start := Ui.button("Start Hotseat Game")
+	start.pressed.connect(_on_start)
+	buttons.add_child(start)
+	var load_button := Ui.button("Load Game")
+	load_menu = PopupMenu.new()
+	load_menu.id_pressed.connect(_on_load_chosen)
+	load_button.add_child(load_menu)
+	load_button.pressed.connect(_on_load_pressed.bind(load_button))
+	buttons.add_child(load_button)
+	var quit := Ui.button("Quit")
+	quit.pressed.connect(func(): get_tree().quit())
+	buttons.add_child(quit)
+
+	var default_map := maps.find("arabia")
+	map_option.select(max(default_map, 0))
+	_on_map_selected(map_option.selected)
+
+
+func _on_map_selected(index: int) -> void:
+	var data = JSON.parse_string(Session.map_text(maps[index]))
+	if not data is Dictionary:
+		map_info.text = "Cannot read this map."
+		return
+	var rows: Array = data.game_map
+	var h := rows.size()
+	var w: int = rows[0].size()
+	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	for y in h:
+		for x in w:
+			img.set_pixel(x, y, PREVIEW_COLORS.get(rows[y][x], Color.BLACK))
+	map_preview.texture = ImageTexture.create_from_image(img)
+	spawn_count = data.spawn_positions.size()
+	map_info.text = "%s\n%d × %d, %d starting positions" % [data.description, w, h, spawn_count]
+	player_count.max_value = min(4, spawn_count)
+	_rebuild_players()
+
+
+func _rebuild_players() -> void:
+	var old := []
+	for row in player_rows.get_children():
+		old.append([row.get_child(1).selected, row.get_child(2).selected])
+		row.queue_free()
+	for i in int(player_count.value):
+		var row := HBoxContainer.new()
+		var swatch := ColorRect.new()
+		swatch.color = Art.player_color(i)
+		swatch.custom_minimum_size = Vector2(24, 24)
+		row.add_child(swatch)
+		var civ := OptionButton.new()
+		for c in Session.catalog.civs:
+			civ.add_item(c.name)
+		civ.select(old[i][0] if i < old.size() else i % civ.item_count)
+		civ.custom_minimum_size = Vector2(180, 0)
+		row.add_child(civ)
+		var team := OptionButton.new()
+		team.add_item("No team")
+		for t in range(1, 5):
+			team.add_item("Team %d" % t)
+		team.select(old[i][1] if i < old.size() else 0)
+		row.add_child(team)
+		player_rows.add_child(row)
+
+
+func _config() -> Dictionary:
+	var players := []
+	for row in player_rows.get_children():
+		if row.is_queued_for_deletion():
+			continue
+		players.append({
+			"civ": Session.catalog.civs[row.get_child(1).selected].id,
+			"is_ai": false,
+			"personality": null,
+			"difficulty": null,
+			"team": row.get_child(2).selected,
+		})
+	var seed := randi()
+	var config := {
+		"match_id": seed,
+		"seed": seed,
+		"mode": "Hotseat",
+		"map_id": maps[map_option.selected],
+		"map_seed": 0,
+		"player_configs": players,
+		"starting_age": AGES[age_option.selected],
+		"victory_condition": VICTORIES[victory_option.selected][1],
+		"garrison_bonus": false,
+		"experiments": [],
+	}
+	for k in checks:
+		config[k] = checks[k].button_pressed
+	# serde writes a unit variant as a bare string.
+	if config.victory_condition.has("Conquest"):
+		config.victory_condition = "Conquest"
+	return config
+
+
+func _on_start() -> void:
+	error_label.text = Session.start_match(_config(), maps[map_option.selected])
+
+
+func _on_load_pressed(button: Button) -> void:
+	load_menu.clear()
+	var saves := Session.list_saves()
+	if saves.is_empty():
+		error_label.text = "There are no saved games."
+		return
+	for s in saves:
+		load_menu.add_item(s)
+	load_menu.position = Vector2i(button.get_screen_position() + Vector2(0, button.size.y))
+	load_menu.popup()
+
+
+func _on_load_chosen(id: int) -> void:
+	error_label.text = Session.load_game(load_menu.get_item_text(id))

@@ -15,7 +15,6 @@ use crate::data::building::BuildingKind;
 use crate::data::hero_power::HeroPowerRecord;
 use crate::data::map::PickupKind;
 use crate::data::map::TilePos;
-use crate::data::tech::TechEffect;
 use crate::data::unit::{Ability, MAX_HP};
 use crate::events::{GameEvent, MessageKind};
 use crate::modifier::{CostKind, effective_cost, repair_cost};
@@ -24,7 +23,9 @@ use crate::state::{AttackTarget, GameState, UnitId, UnitInstance};
 use crate::state::{
     BuildingId, BuildingInstance, PendingKind, PendingResearch, VictoryCondition, WonderTimer,
 };
-use crate::systems::building::{anchor_for, placement_valid, train_cost, training_offer};
+use crate::systems::building::{
+    TRADE_RECEIVE, anchor_for, placement_valid, trade_price, train_cost, training_offer,
+};
 use crate::systems::combat::{BattleResult, can_attack, resolve_battle};
 use crate::systems::hero::can_activate;
 use crate::systems::monk::{
@@ -80,10 +81,6 @@ pub(super) enum Checked {
 
 /// Gold or food per Goat and Coin pickup (REQUIREMENTS.md §4.4).
 const PICKUP_AMOUNT: u32 = 100;
-/// Trade: 100 received for 250 given, 25 less per improvement (REQUIREMENTS.md §6.3).
-const TRADE_RECEIVE: u32 = 100;
-const TRADE_BASE_GIVE: u32 = 250;
-const TRADE_STEP: u32 = 25;
 
 pub(super) fn check(
     state: &GameState,
@@ -125,15 +122,7 @@ pub(super) fn check(
             if !has_tc && !market {
                 return Err(CommandError::NoTradingPost);
             }
-            let techs = p
-                .researched_techs
-                .iter()
-                .filter_map(|t| data.techs.get(t))
-                .flat_map(|t| &t.effects)
-                .filter(|e| matches!(e, TechEffect::TradeRateImprovement))
-                .count() as u32;
-            let improvements = techs + u32::from(market);
-            let give = TRADE_BASE_GIVE.saturating_sub(TRADE_STEP * improvements);
+            let give = trade_price(state, data, p.id);
             let (have, food, gold) = match receive {
                 Resource::Food => (p.gold, 0, give),
                 Resource::Gold => (p.food, give, 0),

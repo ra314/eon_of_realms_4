@@ -1,0 +1,33 @@
+; Engine configuration file.
+; The game's frontend: frontend/ (scenes and scripts), Assets/ (art), Maps/ (map files).
+; The game logic is aok-engine, loaded through the aok-gdext extension (aok.gdextension).
+
+config_version=5
+
+[application]
+
+config/name="Eon of Realms"
+config/description="A PC clone of Age of Empires: The Age of Kings (Nintendo DS)."
+run/main_scene="res://frontend/menu/menu.tscn"
+config/features=PackedStringArray("4.6")
+config/icon="res://Assets/Team_Icon_Mongols.PNG"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/aspect="expand"
+
+[gui]
+
+theme/custom_font="res://Assets/Montserrat-Regular.ttf"
+
+[autoload]
+
+Session="*res://frontend/session.gd"
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=1
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

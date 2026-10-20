@@ -1,0 +1,540 @@
+extends CanvasLayer
+## The match HUD: resource bar, selection panel with the selected unit's or building's actions,
+## message log, battle preview, hotseat hand-off, results and the game menu. Every button sends
+## an engine-supplied command back through `game`.
+
+var game: Node
+
+var top_player: Label
+var top_day: Label
+var top_age: Label
+var top_food: Label
+var top_gold: Label
+var top_units: Label
+var top_research: Label
+var cancel_button: Button
+var age_button: Button
+var trade_button: MenuButton
+var end_turn_button: Button
+
+var side: PanelContainer
+var side_box: VBoxContainer
+var log_label: RichTextLabel
+var toast: Label
+var overlay: Control
+
+
+func _ready() -> void:
+	_build_top_bar()
+	_build_side_panel()
+	_build_log()
+	toast = Label.new()
+	toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	toast.position.y = 64
+	toast.add_theme_font_size_override("font_size", 18)
+	toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	toast.add_theme_constant_override("outline_size", 6)
+	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	add_child(toast)
+
+
+# --- Top bar -------------------------------------------------------------------------------
+
+func _build_top_bar() -> void:
+	var bar := PanelContainer.new()
+	var style := Ui.panel_style()
+	style.set_content_margin_all(6)
+	style.set_corner_radius_all(0)
+	bar.add_theme_stylebox_override("panel", style)
+	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	add_child(bar)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 18)
+	bar.add_child(h)
+	top_player = Ui.label("", 18)
+	h.add_child(top_player)
+	top_day = Ui.label("", 18)
+	h.add_child(top_day)
+	var age := Ui.icon_label(Art.tex("res://Assets/Icons/UI_Icon_Popup_Age.png"), "", 18)
+	top_age = age.get_child(1)
+	h.add_child(age)
+	var food := Ui.icon_label(Art.icon("Food_Income"), "", 18)
+	top_food = food.get_child(1)
+	h.add_child(food)
+	var gold := Ui.icon_label(Art.icon("Gold_Income"), "", 18)
+	top_gold = gold.get_child(1)
+	h.add_child(gold)
+	top_units = Ui.label("", 18)
+	h.add_child(top_units)
+	top_research = Ui.label("", 16)
+	top_research.add_theme_color_override("font_color", Ui.TEXT_DIM)
+	h.add_child(top_research)
+	cancel_button = Ui.button("Cancel")
+	cancel_button.tooltip_text = "Cancel this turn's research or Age Up, with a full refund"
+	cancel_button.pressed.connect(func(): game.submit_action(game.player_actions.cancel))
+	h.add_child(cancel_button)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(spacer)
+
+	trade_button = MenuButton.new()
+	trade_button.text = "Trade"
+	trade_button.flat = false
+	trade_button.get_popup().id_pressed.connect(func(id):
+		game.submit_action(game.player_actions.buy_food if id == 0 else game.player_actions.buy_gold))
+	h.add_child(trade_button)
+	age_button = Ui.button("Age Up")
+	age_button.pressed.connect(func(): game.submit_action(game.player_actions.age_up))
+	h.add_child(age_button)
+	var menu := Ui.button("Menu")
+	menu.pressed.connect(show_game_menu)
+	h.add_child(menu)
+	end_turn_button = Ui.button("  End Turn  ")
+	end_turn_button.pressed.connect(func(): game.end_turn())
+	h.add_child(end_turn_button)
+
+
+func update_top(view: Dictionary, actions: Dictionary) -> void:
+	var me: Dictionary = view.players[int(view.viewer)]
+	top_player.text = "Player %d — %s" % [int(me.id) + 1, me.civ_name]
+	top_player.add_theme_color_override("font_color", Art.player_color(int(me.id)).lightened(0.3))
+	top_day.text = "Day %d" % int(view.round)
+	top_age.text = "%s Age (%d techs)" % [me.age, int(me.techs_this_age)]
+	var inc: Dictionary = me.income if me.income else {"food": 0, "gold": 0}
+	top_food.text = "%d  (+%d)" % [int(me.food), int(inc.food)]
+	top_gold.text = "%d  (+%d)" % [int(me.gold), int(inc.gold)]
+	top_units.text = "Units %d / %d" % [int(me.unit_count), int(me.unit_cap)]
+	top_research.text = ("Researching: " + me.pending.name) if me.pending else ""
+	cancel_button.visible = actions.cancel.error == null
+	var my_turn := int(view.active_player) == int(view.viewer) and view.outcome == null
+	end_turn_button.disabled = not my_turn
+	var age_up: Dictionary = actions.age_up
+	age_button.disabled = age_up.error != null or not my_turn
+	var req = actions.age_up_techs_required
+	if age_up.cost:
+		age_button.tooltip_text = "Advance to the next age: %s" % Ui.cost_text(age_up.cost)
+	elif req != null:
+		age_button.tooltip_text = str(age_up.error)
+	else:
+		age_button.tooltip_text = "Already in the Imperial Age"
+	if age_up.error != null and age_up.cost:
+		age_button.tooltip_text += "\n" + str(age_up.error)
+	var p := trade_button.get_popup()
+	p.clear()
+	var give := int(actions.trade_give)
+	var get := int(actions.trade_receive)
+	p.add_item("Buy %d food for %d gold" % [get, give], 0)
+	p.set_item_disabled(0, actions.buy_food.error != null)
+	p.add_item("Buy %d gold for %d food" % [get, give], 1)
+	p.set_item_disabled(1, actions.buy_gold.error != null)
+	trade_button.disabled = not my_turn
+
+
+# --- Selection panel -----------------------------------------------------------------------
+
+func _build_side_panel() -> void:
+	side = PanelContainer.new()
+	side.add_theme_stylebox_override("panel", Ui.panel_style())
+	side.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	side.offset_left = -360
+	side.offset_top = 56
+	side.offset_bottom = -8
+	side.offset_right = -8
+	add_child(side)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	side.add_child(scroll)
+	side_box = VBoxContainer.new()
+	side_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side_box.add_theme_constant_override("separation", 6)
+	scroll.add_child(side_box)
+	side.visible = false
+
+
+func clear_side() -> void:
+	for c in side_box.get_children():
+		c.queue_free()
+	side.visible = false
+
+
+func _side_header(tex: Texture2D, title: String, owner: int, subtitle: String) -> void:
+	for c in side_box.get_children():
+		c.queue_free()
+	side.visible = true
+	var h := HBoxContainer.new()
+	var pic := TextureRect.new()
+	pic.texture = tex
+	pic.custom_minimum_size = Vector2(88, 88)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	h.add_child(pic)
+	var v := VBoxContainer.new()
+	var t := Ui.heading(title)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.custom_minimum_size = Vector2(220, 0)
+	v.add_child(t)
+	if owner >= 0:
+		var o := Ui.label(game.player_name(owner), 14)
+		o.add_theme_color_override("font_color", Art.player_color(owner).lightened(0.3))
+		v.add_child(o)
+	if subtitle != "":
+		var s := Ui.label(subtitle, 14)
+		s.add_theme_color_override("font_color", Ui.TEXT_DIM)
+		s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		s.custom_minimum_size = Vector2(220, 0)
+		v.add_child(s)
+	h.add_child(v)
+	side_box.add_child(h)
+
+
+func _stats(pairs: Array) -> void:
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 14)
+	for p in pairs:
+		g.add_child(Ui.icon_label(Art.icon(p[0]), str(p[1]), 16))
+	side_box.add_child(g)
+
+
+func _section(title: String) -> void:
+	var l := Ui.label(title, 15)
+	l.add_theme_color_override("font_color", Ui.PANEL_BORDER)
+	side_box.add_child(HSeparator.new())
+	side_box.add_child(l)
+
+
+func _action_button(text: String, action: Dictionary, tooltip := "") -> Button:
+	var b := Ui.button(text)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var err = action.get("error")
+	b.disabled = err != null
+	b.tooltip_text = tooltip if err == null else (tooltip + ("\n" if tooltip != "" else "") + str(err))
+	b.pressed.connect(func(): game.submit_action(action))
+	side_box.add_child(b)
+	return b
+
+
+func _hint(text: String) -> void:
+	var l := Ui.label(text, 13)
+	l.add_theme_color_override("font_color", Ui.TEXT_DIM)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(300, 0)
+	side_box.add_child(l)
+
+
+func show_unit(acts: Dictionary, terrain: String) -> void:
+	var u: Dictionary = acts.info
+	var state := ""
+	if u.newly_trained:
+		state = "Newly trained: ready next turn"
+	elif u.has_acted:
+		state = "Has acted this turn"
+	elif u.has_moved:
+		state = "Has moved this turn"
+	_side_header(Art.unit_texture(u.kind, int(u.owner)), u.name, int(u.owner), state)
+	_stats([
+		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", int(u.def)],
+		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", int(u.sight)],
+	])
+	var extra := PackedStringArray()
+	if int(u.ribbons) > 0:
+		extra.append("%d ribbon%s" % [int(u.ribbons), "s" if int(u.ribbons) > 1 else ""])
+	extra.append("%s on %s" % [str(u.category), game.pretty(terrain)])
+	_hint(", ".join(extra))
+	if not u.abilities.is_empty():
+		_hint("Abilities: " + ", ".join(PackedStringArray(u.abilities)))
+	if not acts.has("moves"):
+		return
+	var hints := PackedStringArray()
+	if not acts.moves.is_empty():
+		hints.append("blue: move")
+	if not acts.attacks.is_empty():
+		hints.append("red: attack")
+	if not acts.heals.is_empty():
+		hints.append("green: heal")
+	if not acts.converts.is_empty():
+		hints.append("gold: convert")
+	if not acts.merges.is_empty():
+		hints.append("cyan: merge")
+	if not hints.is_empty():
+		_hint("Click a highlighted tile — " + ", ".join(hints) + ".")
+	if not acts.powers.is_empty():
+		_section("Hero Powers")
+		for p in acts.powers:
+			var tip := "Affects %d unit(s)" % p.affected.size() if p.error == null else ""
+			_action_button(p.name, p, tip)
+	if not acts.others.is_empty():
+		_section("Actions")
+		for o in acts.others:
+			_action_button(o.label, o)
+	if not acts.builds.is_empty():
+		_section("Build")
+		for b in acts.builds:
+			var a := {"error": b.error, "command": null}
+			var btn := _action_button("%s — %s" % [b.name, Ui.cost_text(b.cost)], a)
+			for c in btn.pressed.get_connections():
+				btn.pressed.disconnect(c.callable)
+			btn.pressed.connect(func(): game.choose_build(b))
+
+
+func show_building(acts: Dictionary, terrain: String) -> void:
+	var b: Dictionary = acts.info
+	var state := PackedStringArray()
+	if not b.complete:
+		state.append("Under construction")
+	if not b.active:
+		state.append("Inactive")
+	_side_header(Art.building_texture(b.kind, int(b.owner), b.complete), b.name, int(b.owner), ", ".join(state))
+	var stats := [["Health", int(b.hp)], ["Defense", int(b.def)], ["Defense_Boost", "%d%%" % int(b.defense_boost)]]
+	if int(b.food_income) > 0:
+		stats.append(["Food_Income", int(b.food_income)])
+	if int(b.gold_income) > 0:
+		stats.append(["Gold_Income", int(b.gold_income)])
+	_stats(stats)
+	_hint("On " + game.pretty(terrain))
+	if not acts.has("train"):
+		return
+	if not acts.train.is_empty():
+		_section("Train")
+		for t in acts.train:
+			var btn := _action_button("%s — %s" % [t.name, Ui.cost_text(t.cost)], t)
+			btn.icon = Art.unit_texture(t.kind, int(b.owner))
+			btn.expand_icon = true
+			btn.custom_minimum_size = Vector2(0, 44)
+	var open: Array = acts.research.filter(func(r): return not r.researched)
+	if not open.is_empty():
+		_section("Research")
+		for r in open:
+			var label := "%s — %s" % [r.name, Ui.cost_text(r.cost)]
+			if r.pending:
+				label = r.name + " (in progress)"
+			_action_button(label, r, "%s Age" % r.age)
+	var done: Array = acts.research.filter(func(r): return r.researched)
+	if not done.is_empty():
+		_hint("Researched: " + ", ".join(PackedStringArray(done.map(func(r): return r.name))))
+
+
+func show_tile(terrain: String, record: Dictionary) -> void:
+	_side_header(Art.terrain_display(terrain), game.pretty(terrain), -1, "")
+	if record.is_empty():
+		return
+	var speed = record.get("speed_cost")
+	_stats([
+		["Speed", "—" if speed == null else str(int(speed))],
+		["Sight", "-%d" % int(record.sight_cost)],
+		["Defense_Boost", "%+d%%" % int(record.defense_boost)],
+		["Range_Boost", "%+d" % int(record.range_boost)],
+		["Sight_Boost", "+%d" % int(record.sight_boost)],
+	])
+	_hint("Movement cost, sight cost, defense bonus, range bonus and sight bonus for units here.")
+
+
+# --- Message log and toasts ------------------------------------------------------------------
+
+func _build_log() -> void:
+	var p := PanelContainer.new()
+	var style := Ui.panel_style()
+	style.bg_color.a = 0.75
+	style.set_content_margin_all(8)
+	p.add_theme_stylebox_override("panel", style)
+	p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	p.offset_top = -170
+	p.offset_bottom = -8
+	p.offset_left = 8
+	p.offset_right = 520
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(p)
+	log_label = RichTextLabel.new()
+	log_label.bbcode_enabled = true
+	log_label.scroll_following = true
+	log_label.add_theme_font_size_override("normal_font_size", 14)
+	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(log_label)
+
+
+func update_log(messages: Array) -> void:
+	var lines := PackedStringArray()
+	for m in messages.slice(max(0, messages.size() - 30)):
+		lines.append("[color=#c8a060]Day %d[/color]  %s" % [int(m.round), m.text])
+	log_label.text = "\n".join(lines)
+
+
+func show_toast(text: String, error := false) -> void:
+	toast.text = text
+	toast.add_theme_color_override("font_color", Color("ff7b6b") if error else Color.WHITE)
+	toast.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_interval(2.5)
+	tw.tween_property(toast, "modulate:a", 0.0, 0.6)
+
+
+# --- Overlays --------------------------------------------------------------------------------
+
+func close_overlay() -> void:
+	if overlay:
+		overlay.queue_free()
+		overlay = null
+
+
+func _overlay(dim: float) -> VBoxContainer:
+	close_overlay()
+	overlay = ColorRect.new()
+	(overlay as ColorRect).color = Color(0.05, 0.03, 0.01, dim)
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(overlay)
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(c)
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", Ui.panel_style())
+	c.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	v.custom_minimum_size = Vector2(380, 0)
+	p.add_child(v)
+	return v
+
+
+## Between hotseat turns: hides the map until the next player is ready.
+func show_handoff(player: int, day: int) -> void:
+	var v := _overlay(1.0)
+	var t := Ui.heading("Day %d" % day)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var n := Ui.label(game.player_name(player) + "'s turn", 24)
+	n.add_theme_color_override("font_color", Art.player_color(player).lightened(0.3))
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(n)
+	var b := Ui.button("Begin Turn")
+	b.pressed.connect(func():
+		close_overlay()
+		game.begin_turn())
+	v.add_child(b)
+	b.grab_focus.call_deferred()
+
+
+func show_battle_preview(attacker: Dictionary, attack: Dictionary) -> void:
+	var v := _overlay(0.35)
+	v.add_child(Ui.heading("Battle Preview"))
+	var bd: Dictionary = attack.breakdown
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 20)
+	for s in ["", "Attacker", "Defender"]:
+		g.add_child(Ui.label(s, 15))
+	g.add_child(Ui.label("Unit", 15))
+	g.add_child(Ui.label(attacker.name, 15))
+	g.add_child(Ui.label(attack.target.name, 15))
+	g.add_child(Ui.label("HP", 15))
+	g.add_child(Ui.label("%d → %d" % [int(bd.attacker.current_hp), int(attack.attacker_hp)], 15))
+	g.add_child(Ui.label("%d → %d" % [int(bd.defender.current_hp), int(attack.defender_hp)], 15))
+	g.add_child(Ui.label("ATK", 15))
+	g.add_child(Ui.label(str(int(bd.attacker.effective_atk)), 15))
+	g.add_child(Ui.label(str(int(bd.defender.effective_atk)) if attack.countered else "—", 15))
+	g.add_child(Ui.label("DEF", 15))
+	g.add_child(Ui.label(str(int(bd.attacker.effective_def)), 15))
+	g.add_child(Ui.label(str(int(bd.defender.effective_def)), 15))
+	v.add_child(g)
+	var mods := PackedStringArray()
+	for side_name in ["attacker", "defender"]:
+		for kind in ["atk_modifiers", "def_modifiers"]:
+			for m in bd[side_name][kind]:
+				mods.append("%s %s: %s" % [side_name.capitalize(), kind.substr(0, 3).to_upper(), _modifier_text(m)])
+	if not mods.is_empty():
+		var l := Ui.label("\n".join(mods), 13)
+		l.add_theme_color_override("font_color", Ui.TEXT_DIM)
+		v.add_child(l)
+	var notes := PackedStringArray()
+	if attack.defender_first:
+		notes.append("The defender strikes first.")
+	if not attack.countered:
+		notes.append("No counterattack.")
+	if attack.defender_killed:
+		notes.append("The target will be destroyed.")
+	if attack.attacker_killed:
+		notes.append("Your unit will die.")
+	var fav: String = bd.favorability
+	notes.append({"Favorable": "Favorable", "Unfavorable": "Unfavorable", "Even": "Even"}.get(fav, fav) + " battle.")
+	var n := Ui.label(" ".join(notes), 15)
+	n.add_theme_color_override("font_color", {"Favorable": Color("8fe07a"), "Unfavorable": Color("ff7b6b")}.get(fav, Color.WHITE))
+	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(n)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 16)
+	var go := Ui.button("  Attack  ")
+	go.pressed.connect(func():
+		close_overlay()
+		game.confirm_attack(attack))
+	h.add_child(go)
+	var no := Ui.button("  Cancel  ")
+	no.pressed.connect(close_overlay)
+	h.add_child(no)
+	v.add_child(h)
+	go.grab_focus.call_deferred()
+
+
+func _modifier_text(m) -> String:
+	if m is Dictionary:
+		for k in m:
+			var body = m[k]
+			var pct = body.get("pct", 0) if body is Dictionary else 0
+			var name: String = game.pretty(k)
+			if body is Dictionary and body.has("ability"):
+				name = game.pretty(body.ability)
+			elif body is Dictionary and body.has("tech"):
+				name = game.pretty(body.tech)
+			return "%s %+d%%" % [name, int(pct)]
+	return str(m)
+
+
+func show_results(outcome: Dictionary) -> void:
+	var v := _overlay(0.8)
+	var t := Ui.heading("Victory!")
+	t.add_theme_font_size_override("font_size", 40)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var w := Ui.label(game.player_name(int(outcome.winner)) + " wins", 22)
+	w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(w)
+	var rank := 1
+	for p in outcome.ranking:
+		v.add_child(Ui.label("%d.  %s" % [rank, game.player_name(int(p))], 16))
+		rank += 1
+	var b := Ui.button("Main Menu")
+	b.pressed.connect(Session.goto_menu)
+	v.add_child(b)
+
+
+func show_game_menu() -> void:
+	var v := _overlay(0.5)
+	v.add_child(Ui.heading("Game Menu"))
+	var resume := Ui.button("Resume")
+	resume.pressed.connect(close_overlay)
+	v.add_child(resume)
+	var save := Ui.button("Save Game")
+	save.pressed.connect(func():
+		var slot := "%s_day%d_%s" % [Session.map_id if Session.map_id != "" else "game", game.view.round, Time.get_datetime_string_from_system().replace(":", "-")]
+		var err := Session.save_game(slot)
+		close_overlay()
+		show_toast("Saved as " + slot if err == "" else "Save failed: " + err, err != ""))
+	v.add_child(save)
+	var saves := Session.list_saves()
+	if not saves.is_empty():
+		var load_button := MenuButton.new()
+		load_button.text = "Load Game"
+		load_button.flat = false
+		for s in saves:
+			load_button.get_popup().add_item(s)
+		load_button.get_popup().index_pressed.connect(func(i):
+			var err := Session.load_game(saves[i])
+			if err != "":
+				show_toast(err, true))
+		v.add_child(load_button)
+	var quit := Ui.button("Quit to Main Menu")
+	quit.pressed.connect(Session.goto_menu)
+	v.add_child(quit)
+	resume.grab_focus.call_deferred()

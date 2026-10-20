@@ -343,3 +343,26 @@ pub fn train_cost(
         },
     )
 }
+
+/// Trade: 100 received for 250 given, 25 less per improvement (REQUIREMENTS.md §6.3).
+pub const TRADE_RECEIVE: u32 = 100;
+const TRADE_BASE_GIVE: u32 = 250;
+const TRADE_STEP: u32 = 25;
+
+/// What `player` gives for `TRADE_RECEIVE` of the other resource now: one improvement per
+/// trade-rate tech and one for an own completed, active Market.
+pub fn trade_price(state: &GameState, data: &GameData, player: PlayerId) -> u32 {
+    let p = state.player(player);
+    let techs = p
+        .researched_techs
+        .iter()
+        .filter_map(|t| data.techs.get(t))
+        .flat_map(|t| &t.effects)
+        .filter(|e| matches!(e, TechEffect::TradeRateImprovement))
+        .count() as u32;
+    let market = state
+        .buildings
+        .values()
+        .any(|b| b.owner == player && b.kind == BuildingKind::Market && b.is_working());
+    TRADE_BASE_GIVE.saturating_sub(TRADE_STEP * (techs + u32::from(market)))
+}

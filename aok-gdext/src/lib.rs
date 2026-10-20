@@ -1,0 +1,220 @@
+//! GDExtension bridge (ARCHITECTURE.md §13): one Godot class, `GameEngine`, over a `Frontend`.
+//! Binding glue only: commands come in as JSON, views go out as JSON, game events become signals.
+
+pub mod frontend;
+
+use aok_engine::data::{ExperimentFlags, GameData};
+use aok_engine::events::GameEvent;
+use aok_engine::state::{BuildingId, PlayerId, TeamId, UnitId};
+use frontend::{Frontend, events_json, parse_command, parse_config};
+use godot::prelude::*;
+use serde_json::{Value, json};
+use std::sync::{Arc, LazyLock};
+
+struct AokExtension;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for AokExtension {}
+
+static DATA: LazyLock<Arc<GameData>> = LazyLock::new(|| {
+    Arc::new(GameData::load(ExperimentFlags::EMPTY).unwrap_or_else(|e| panic!("{e}")))
+});
+
+/// A match, for GDScript. Methods returning `String` return JSON (`JSON.parse_string`).
+#[derive(GodotClass)]
+#[class(base = RefCounted, init)]
+pub struct GameEngine {
+    base: Base<RefCounted>,
+    inner: Option<Frontend>,
+}
+
+#[godot_api]
+impl GameEngine {
+    #[signal]
+    fn unit_died(unit_id: i64);
+    #[signal]
+    fn building_destroyed(building_id: i64);
+    /// The `AudioEvent` as JSON.
+    #[signal]
+    fn audio_event(event: GString);
+    #[signal]
+    fn message_log_entry(player_id: i64);
+    /// `team` is the team's first player id for a solo team, else 100 + the team number.
+    #[signal]
+    fn visibility_updated(team: i64);
+    #[signal]
+    fn turn_started(player_id: i64);
+    /// -1 when there is no winner.
+    #[signal]
+    fn match_over(winner_player_id: i64);
+
+    /// Units, buildings, terrain, techs and civs.
+    #[func]
+    fn catalog(&self) -> GString {
+        gstr(frontend::catalog(&DATA))
+    }
+
+    /// Starts a match from a `MatchConfig` (JSON) on the map `map_id`, whose file text the caller
+    /// read. Returns `{"ok": bool, "error": String}`.
+    #[func]
+    fn new_match(&mut self, config_json: GString, map_id: GString, map_text: GString) -> GString {
+        let result = parse_config(&config_json.to_string()).and_then(|config| {
+            Frontend::new_match(
+                DATA.clone(),
+                config,
+                &map_id.to_string(),
+                &map_text.to_string(),
+            )
+        });
+        match result {
+            Ok((f, events)) => {
+                self.inner = Some(f);
+                self.emit(&events);
+                ok_json(Value::Array(Vec::new()))
+            }
+            Err(e) => err_json(&e),
+        }
+    }
+
+    /// The save file: the whole action log.
+    #[func]
+    fn save_match(&self) -> PackedByteArray {
+        self.inner.as_ref().map_or_else(PackedByteArray::new, |f| {
+            PackedByteArray::from(&f.save()[..])
+        })
+    }
+
+    #[func]
+    fn load_match(&mut self, save_bytes: PackedByteArray) -> GString {
+        match Frontend::load(DATA.clone(), save_bytes.as_slice()) {
+            Ok(f) => {
+                self.inner = Some(f);
+                ok_json(Value::Array(Vec::new()))
+            }
+            Err(e) => err_json(&e),
+        }
+    }
+
+    #[func]
+    fn has_match(&self) -> bool {
+        self.inner.is_some()
+    }
+
+    /// Submits a `Command` (JSON, usually an action's `command` field). Returns
+    /// `{"ok": bool, "error": String, "events": [...]}`.
+    #[func]
+    fn submit_command(&mut self, command_json: GString) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        let cmd = match parse_command(&command_json.to_string()) {
+            Ok(c) => c,
+            Err(e) => return err_json(&e),
+        };
+        match f.submit(cmd) {
+            Ok(events) => {
+                let out = ok_json(events_json(&events));
+                self.emit(&events);
+                out
+            }
+            Err(e) => err_json(&e.to_string()),
+        }
+    }
+
+    #[func]
+    fn active_player(&self) -> i64 {
+        self.inner
+            .as_ref()
+            .map_or(-1, |f| i64::from(f.session.state.active_player.0))
+    }
+
+    #[func]
+    fn get_terrain(&self) -> GString {
+        self.json(|f| f.terrain())
+    }
+
+    #[func]
+    fn get_view(&self, viewer: i64) -> GString {
+        self.json(|f| f.view(PlayerId(viewer as u8)))
+    }
+
+    #[func]
+    fn get_unit_actions(&self, unit_id: i64) -> GString {
+        self.json(|f| f.unit_actions(UnitId(unit_id as u32)))
+    }
+
+    #[func]
+    fn get_building_actions(&self, building_id: i64) -> GString {
+        self.json(|f| f.building_actions(BuildingId(building_id as u32)))
+    }
+
+    #[func]
+    fn get_player_actions(&self) -> GString {
+        self.json(|f| f.player_actions())
+    }
+
+    /// The match state, bincode (ARCHITECTURE.md §13.2).
+    #[func]
+    fn get_state_snapshot(&self) -> PackedByteArray {
+        self.inner.as_ref().map_or_else(PackedByteArray::new, |f| {
+            PackedByteArray::from(&aok_engine::serial::encode(&f.session.state)[..])
+        })
+    }
+}
+
+impl GameEngine {
+    fn json(&self, f: impl FnOnce(&Frontend) -> Value) -> GString {
+        gstr(self.inner.as_ref().map_or(Value::Null, f))
+    }
+
+    fn emit(&mut self, events: &[GameEvent]) {
+        for e in events {
+            match e {
+                GameEvent::UnitDied { unit_id } => {
+                    self.signals().unit_died().emit(i64::from(unit_id.0))
+                }
+                GameEvent::BuildingDestroyed { building_id } => self
+                    .signals()
+                    .building_destroyed()
+                    .emit(i64::from(building_id.0)),
+                GameEvent::Audio(a) => {
+                    let text = serde_json::to_string(a).unwrap_or_default();
+                    self.signals()
+                        .audio_event()
+                        .emit(&GString::from(text.as_str()))
+                }
+                GameEvent::Message(m) => self
+                    .signals()
+                    .message_log_entry()
+                    .emit(i64::from(m.player.0)),
+                GameEvent::VisibilityUpdate { team, .. } => {
+                    let t = match team {
+                        TeamId::Solo(p) => i64::from(p.0),
+                        TeamId::Team(n) => 100 + i64::from(*n),
+                    };
+                    self.signals().visibility_updated().emit(t)
+                }
+                GameEvent::TurnStarted { player_id } => {
+                    self.signals().turn_started().emit(i64::from(player_id.0))
+                }
+                GameEvent::MatchOver { winner } => self
+                    .signals()
+                    .match_over()
+                    .emit(winner.map_or(-1, |p| i64::from(p.0))),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn ok_json(events: Value) -> GString {
+    gstr(json!({"ok": true, "error": null, "events": events}))
+}
+
+fn err_json(e: &str) -> GString {
+    gstr(json!({"ok": false, "error": e, "events": []}))
+}
+
+fn gstr(v: Value) -> GString {
+    GString::from(v.to_string().as_str())
+}

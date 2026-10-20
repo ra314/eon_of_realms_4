@@ -174,3 +174,13 @@ Confirms each divergence is real.
   [ ] ROM parity test: check aok-engine/data/*.ron against Design Docs/*.csv,
       allowing only the rows tagged (DIVERGENCE §18 #n). Deferred: the first
       draft of the data is generated from the CSVs (ARCHITECTURE.md §24).
+
+
+5. Frontend
+-----------
+  [ ] Library text: extract the in-game library (the encyclopedia entries for units,
+      buildings and technologies) from the ROM and add it to the game data. Show the
+      entry when a research or a unit to train is selected, to enrich the game and
+      give players a way to learn its history.
+  [ ] Improve the battle preview display (frontend/game/hud.gd show_battle_preview):
+      it is a plain table of HP, ATK and DEF with a text list of modifiers.

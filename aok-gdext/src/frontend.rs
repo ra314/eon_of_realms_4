@@ -1,0 +1,918 @@
+//! What the Godot frontend sees of a match (ARCHITECTURE.md §13): JSON views of the state for one
+//! viewer, and every action a selected unit, building or player can take now, each with the
+//! exact `Command` to submit. No game rule lives here: availability always comes from
+//! `validate_command` and the engine's queries. Kept free of Godot types so it runs under
+//! `cargo test`.
+
+use aok_engine::command::{Command, CommandError, RelicSource, Resource};
+use aok_engine::data::building::BuildingKind;
+use aok_engine::data::map::{MapFile, TilePos};
+use aok_engine::data::unit::Ability;
+use aok_engine::data::{GameData, MapId};
+use aok_engine::events::{GameEvent, MessageKind, MessageLogEntry, RuinOutcome};
+use aok_engine::modifier::stack::ribbons;
+use aok_engine::modifier::{
+    CostKind, effective_atk, effective_cost, effective_def, effective_range, repair_cost,
+};
+use aok_engine::mutation::{setup_match, validate_command};
+use aok_engine::query;
+use aok_engine::replay::{ActionLog, GameSession};
+use aok_engine::serial;
+use aok_engine::state::{
+    AttackTarget, BuildingId, GameState, MatchConfig, PendingKind, PlayerId, UnitId,
+    VisibilityState,
+};
+use aok_engine::systems::building::{TRADE_RECEIVE, trade_price};
+use aok_engine::systems::combat::preview_battle;
+use aok_engine::systems::income::calculate_turn_income;
+use aok_engine::systems::monk::{can_convert, can_heal};
+use aok_engine::systems::movement::{can_move, effective_speed, reachable_paths};
+use aok_engine::systems::research::{can_advance, techs_of_current_age};
+use aok_engine::systems::vision::unit_sight;
+use aok_engine::systems::{manhattan, target_tiles};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// A live match and the data it runs on.
+pub struct Frontend {
+    pub data: Arc<GameData>,
+    pub session: GameSession,
+}
+
+impl Frontend {
+    /// Sets up a match on `map_text` (a `Maps/` file the caller read).
+    pub fn new_match(
+        data: Arc<GameData>,
+        config: MatchConfig,
+        map_id: &str,
+        map_text: &str,
+    ) -> Result<(Self, Vec<GameEvent>), String> {
+        let map =
+            MapFile::from_json(MapId::new(map_id), map_text, &data).map_err(|e| e.to_string())?;
+        let (state, events) = setup_match(config, &map, &data).map_err(|e| e.to_string())?;
+        let session = GameSession::new(state, None);
+        Ok((Self { data, session }, events))
+    }
+
+    /// The whole action log: the save file (ARCHITECTURE.md §10).
+    pub fn save(&self) -> Vec<u8> {
+        serial::encode(&self.session.log)
+    }
+
+    pub fn load(data: Arc<GameData>, bytes: &[u8]) -> Result<Self, String> {
+        let log: ActionLog = serial::decode(bytes).map_err(|e| e.to_string())?;
+        let session = GameSession::from_log(log, &data, None);
+        Ok(Self { data, session })
+    }
+
+    pub fn submit(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
+        self.session.submit(&self.data, command)
+    }
+
+    fn state(&self) -> &GameState {
+        &self.session.state
+    }
+
+    /// The terrain, which never changes during a match.
+    pub fn terrain(&self) -> Value {
+        let m = &self.state().map;
+        json!({
+            "width": m.width,
+            "height": m.height,
+            "tiles": m.tiles.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The match as `viewer` sees it: their team's visibility, the units and buildings in
+    /// sight, every player's public figures and their own resources and messages.
+    pub fn view(&self, viewer: PlayerId) -> Value {
+        let s = self.state();
+        let d = &*self.data;
+        let team = s.team_of(viewer);
+        let vis = &s.visibility[&team];
+        let at = |p: TilePos| vis.get(&s.map, p);
+        let seen = |p: TilePos| at(p) != VisibilityState::Blackmap;
+        let friendly = |owner: PlayerId| s.are_friendly(owner, viewer);
+
+        let visibility: String = vis
+            .tiles
+            .iter()
+            .map(|v| match v {
+                VisibilityState::Blackmap => 'B',
+                VisibilityState::FogOfWar => 'F',
+                VisibilityState::Visible => 'V',
+            })
+            .collect();
+        let players: Vec<Value> = s
+            .players
+            .iter()
+            .map(|p| {
+                let own = friendly(p.id);
+                let pending = p.pending_research.as_ref().map(|r| match &r.kind {
+                    PendingKind::Tech(t) => json!({"tech": t.as_str(), "name": pretty(t.as_str())}),
+                    PendingKind::AgeAdvance => json!({"age_advance": true, "name": "Age Up"}),
+                });
+                let income = own.then(|| {
+                    let i = calculate_turn_income(s, d, p.id);
+                    json!({"food": i.food, "gold": i.gold})
+                });
+                json!({
+                    "id": p.id.0,
+                    "civ": p.civ.as_str(),
+                    "civ_name": pretty(p.civ.as_str()),
+                    "age": p.age,
+                    "team": s.config.player_configs[p.id.index()].team,
+                    "is_ai": p.is_ai,
+                    "defeated": p.defeated_round.is_some(),
+                    "food": own.then_some(p.food),
+                    "gold": own.then_some(p.gold),
+                    "income": income,
+                    "unit_cap": p.unit_cap,
+                    "unit_count": s.units.values().filter(|u| u.owner == p.id).count(),
+                    "techs_this_age": techs_of_current_age(s, d, p.id),
+                    "pending": if own { pending } else { None },
+                    "score": p.score,
+                })
+            })
+            .collect();
+        let units: Vec<Value> = s
+            .units
+            .values()
+            .filter_map(|u| {
+                let pos = u.pos?;
+                (friendly(u.owner) || at(pos) == VisibilityState::Visible).then(|| {
+                    let rec = &d.units[&u.kind];
+                    json!({
+                        "id": u.id.0,
+                        "kind": u.kind.as_str(),
+                        "name": pretty(u.kind.as_str()),
+                        "owner": u.owner.0,
+                        "hp": u.hp,
+                        "x": pos.x,
+                        "y": pos.y,
+                        "has_moved": u.has_moved,
+                        "has_acted": u.has_acted,
+                        "newly_trained": u.is_newly_trained,
+                        "relic": u.carried_relic,
+                        "ribbons": ribbons(u, rec),
+                        "is_hero": rec.is_hero,
+                        "powered": u.stat_mod.is_some(),
+                    })
+                })
+            })
+            .collect();
+        let buildings: Vec<Value> = s
+            .buildings
+            .values()
+            .filter_map(|b| {
+                let size = d.buildings[&b.kind].footprint;
+                let tiles = s.map.footprint(b.pos, size);
+                (friendly(b.owner) || tiles.iter().any(|t| at(*t) == VisibilityState::Visible))
+                    .then(|| {
+                        json!({
+                            "id": b.id.0,
+                            "kind": kind_str(b.kind),
+                            "name": pretty(&kind_str(b.kind)),
+                            "owner": b.owner.0,
+                            "hp": b.hp,
+                            "x": b.pos.x,
+                            "y": b.pos.y,
+                            "footprint": size,
+                            "complete": b.is_complete,
+                            "active": b.is_active,
+                            "relic": b.has_relic,
+                        })
+                    })
+            })
+            .collect();
+        let visible_tiles = |it: Vec<TilePos>| -> Vec<[u16; 2]> {
+            it.into_iter()
+                .filter(|p| at(*p) == VisibilityState::Visible)
+                .map(|p| [p.x, p.y])
+                .collect()
+        };
+        let pickups: Vec<Value> = s
+            .map
+            .pickups
+            .iter()
+            .filter(|(p, _)| at(**p) == VisibilityState::Visible)
+            .map(|(p, k)| json!({"x": p.x, "y": p.y, "kind": k}))
+            .collect();
+        let resources: Vec<Value> = s
+            .map
+            .resource_tiles
+            .iter()
+            .filter(|(p, _)| seen(**p))
+            .map(|(p, k)| json!({"x": p.x, "y": p.y, "kind": k}))
+            .collect();
+        let flags = |m: &std::collections::BTreeMap<TilePos, _>| -> Vec<[u16; 2]> {
+            m.keys().filter(|p| seen(**p)).map(|p| [p.x, p.y]).collect()
+        };
+        let messages: Vec<Value> = s
+            .message_log
+            .iter()
+            .filter(|m| m.player == viewer)
+            .map(|m| json!({"round": m.round, "text": message_text(s, d, m)}))
+            .collect();
+        json!({
+            "viewer": viewer.0,
+            "round": s.round_number,
+            "active_player": s.active_player.0,
+            "outcome": s.outcome.as_ref().map(|o| json!({
+                "winner": o.winner.0,
+                "ranking": o.ranking.iter().map(|p| p.0).collect::<Vec<_>>(),
+            })),
+            "victory": s.config.victory_condition,
+            "players": players,
+            "visibility": visibility,
+            "units": units,
+            "buildings": buildings,
+            "relics": visible_tiles(s.map.relics.iter().copied().collect()),
+            "ruins": visible_tiles(s.map.ruins.iter().copied().collect()),
+            "pickups": pickups,
+            "resources": resources,
+            "white_flags": flags(&s.map.white_flag_tiles),
+            "mill_flags": flags(&s.map.mill_flag_tiles),
+            "wonders": s.wonder_timers.values().map(|w| json!({
+                "owner": w.owner.0,
+                "rounds_elapsed": w.rounds_elapsed,
+                "rounds_required": w.rounds_required,
+            })).collect::<Vec<_>>(),
+            "messages": messages,
+        })
+    }
+
+    /// A unit's stats, and when it is the active player's, everything it can do now.
+    pub fn unit_actions(&self, id: UnitId) -> Value {
+        let s = self.state();
+        let d = &*self.data;
+        let Some(u) = s.units.get(&id) else {
+            return Value::Null;
+        };
+        let rec = &d.units[&u.kind];
+        let info = json!({
+            "id": id.0,
+            "kind": u.kind.as_str(),
+            "name": pretty(u.kind.as_str()),
+            "owner": u.owner.0,
+            "hp": u.hp,
+            "atk": effective_atk(s, d, id, None, false),
+            "def": effective_def(s, d, AttackTarget::Unit(id), None),
+            "range": effective_range(s, d, id),
+            "speed": effective_speed(s, d, u),
+            "sight": unit_sight(s, d, u, true),
+            "ribbons": ribbons(u, rec),
+            "battles": u.battles_entered,
+            "category": rec.category,
+            "abilities": rec.abilities.iter().map(|a| pretty(&enum_str(&a))).collect::<Vec<_>>(),
+            "has_moved": u.has_moved,
+            "has_acted": u.has_acted,
+            "newly_trained": u.is_newly_trained,
+        });
+        let Some(pos) = u
+            .pos
+            .filter(|_| u.owner == s.active_player && s.outcome.is_none())
+        else {
+            return json!({"info": info});
+        };
+        let ok = |cmd: &Command| validate_command(s, d, cmd).is_ok();
+
+        let mut moves = Vec::new();
+        if can_move(s, id).is_ok() {
+            for (dest, path) in reachable_paths(s, d, id) {
+                let cmd = Command::MoveUnit {
+                    unit_id: id,
+                    path: path.clone(),
+                };
+                if ok(&cmd) {
+                    moves.push(json!({
+                        "x": dest.x,
+                        "y": dest.y,
+                        "path": path.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+                        "command": cmd_json(&cmd),
+                    }));
+                }
+            }
+        }
+
+        let attacks: Vec<Value> = query::attack_targets(s, d, id)
+            .into_iter()
+            .map(|t| {
+                let b = preview_battle(s, d, id, t);
+                let cmd = Command::Attack {
+                    attacker_id: id,
+                    target: t,
+                };
+                json!({
+                    "target": target_json(s, d, t),
+                    "tiles": tiles_json(&target_tiles(s, d, t)),
+                    "attacker_hp": b.attacker_new_hp,
+                    "defender_hp": b.defender_new_hp,
+                    "attacker_killed": b.attacker_killed,
+                    "defender_killed": b.defender_killed,
+                    "countered": b.defender_countered,
+                    "defender_first": b.defender_struck_first,
+                    "breakdown": b.breakdown,
+                    "command": cmd_json(&cmd),
+                })
+            })
+            .collect();
+
+        let mut heals = Vec::new();
+        let mut converts = Vec::new();
+        let mut merges = Vec::new();
+        for (other, o) in &s.units {
+            let Some(opos) = o.pos else { continue };
+            let dist = manhattan(pos, opos);
+            let entry = |cmd: &Command, extra: Value| {
+                let mut v = json!({
+                    "target": target_json(s, d, AttackTarget::Unit(*other)),
+                    "tiles": [[opos.x, opos.y]],
+                    "command": cmd_json(cmd),
+                });
+                if let (Value::Object(m), Value::Object(e)) = (&mut v, extra) {
+                    m.extend(e);
+                }
+                v
+            };
+            if dist <= 1 {
+                let heal = Command::Heal {
+                    healer_id: id,
+                    target_id: *other,
+                };
+                if ok(&heal) {
+                    let amount = can_heal(s, d, id, *other).unwrap_or(0);
+                    heals.push(entry(&heal, json!({"amount": amount})));
+                }
+                let merge = Command::MergeUnit {
+                    initiator_id: id,
+                    target_id: *other,
+                };
+                if ok(&merge) {
+                    merges.push(entry(&merge, json!({})));
+                }
+            }
+            if dist <= 2 {
+                let convert = Command::Convert {
+                    monk_id: id,
+                    target_id: *other,
+                };
+                if ok(&convert) {
+                    let chance = can_convert(s, d, id, *other).unwrap_or(0);
+                    converts.push(entry(&convert, json!({"chance": chance})));
+                }
+            }
+        }
+
+        let mut builds = Vec::new();
+        if rec.abilities.contains(Ability::Build) {
+            let age = s.player(u.owner).age;
+            for (kind, brec) in d.buildings.iter().filter(|(_, b)| b.min_age <= age) {
+                let positions = query::build_positions(s, d, id, *kind);
+                let error = positions.is_empty().then(|| {
+                    let cmd = Command::BuildBuilding {
+                        builder_id: id,
+                        kind: *kind,
+                        pos,
+                    };
+                    validate_command(s, d, &cmd)
+                        .err()
+                        .map_or("no valid position".to_owned(), |e| e.to_string())
+                });
+                builds.push(json!({
+                    "kind": kind_str(*kind),
+                    "name": pretty(&kind_str(*kind)),
+                    "footprint": brec.footprint,
+                    "cost": effective_cost(s, d, u.owner, &CostKind::Build(*kind)),
+                    "error": error,
+                    "options": positions.iter().map(|p| {
+                        let cmd = Command::BuildBuilding { builder_id: id, kind: *kind, pos: *p };
+                        json!({"x": p.x, "y": p.y, "command": cmd_json(&cmd)})
+                    }).collect::<Vec<_>>(),
+                }));
+            }
+        }
+
+        let mut others = Vec::new();
+        let mut other = |label: &str, cmd: Command| {
+            if ok(&cmd) {
+                others.push(json!({"label": label, "command": cmd_json(&cmd)}));
+            }
+        };
+        other(
+            "Finish Building",
+            Command::FinishBuilding { builder_id: id },
+        );
+        other(
+            "Take Relic",
+            Command::CaptureRelic {
+                monk_id: id,
+                from: RelicSource::Tile,
+            },
+        );
+        if let Some(&b) = s.map.buildings.get(&pos) {
+            let cost = repair_cost(s, d, u.owner, b);
+            other(
+                &format!("Repair ({} food, {} gold)", cost.food, cost.gold),
+                Command::RepairBuilding {
+                    builder_id: id,
+                    target_id: b,
+                },
+            );
+            other(
+                "Take Relic from Church",
+                Command::CaptureRelic {
+                    monk_id: id,
+                    from: RelicSource::Church(b),
+                },
+            );
+            other(
+                "Donate Relic",
+                Command::DonateRelic {
+                    monk_id: id,
+                    church_id: b,
+                },
+            );
+        }
+
+        let powers: Vec<Value> = if rec.is_hero {
+            let civ = aok_engine::systems::hero::hero_civ(d, &u.kind);
+            query::hero_powers(s, d, id)
+                .into_iter()
+                .map(|(i, r)| {
+                    let name = civ
+                        .and_then(|c| d.hero_powers.get(c))
+                        .and_then(|p| p.get(usize::from(i)))
+                        .map_or_else(|| format!("Power {}", i + 1), |p| p.name.clone());
+                    let cmd = Command::ActivateHeroPower {
+                        hero_id: id,
+                        power_index: i,
+                    };
+                    match r {
+                        Ok(units) => json!({
+                            "name": name,
+                            "affected": units.iter().map(|u| u.0).collect::<Vec<_>>(),
+                            "error": validate_command(s, d, &cmd).err().map(|e| e.to_string()),
+                            "command": cmd_json(&cmd),
+                        }),
+                        Err(e) => json!({"name": name, "affected": [], "error": e.to_string(), "command": cmd_json(&cmd)}),
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        json!({
+            "info": info,
+            "moves": moves,
+            "attacks": attacks,
+            "heals": heals,
+            "converts": converts,
+            "merges": merges,
+            "builds": builds,
+            "others": others,
+            "powers": powers,
+        })
+    }
+
+    /// A building's state, and when it is the active player's, what it trains and researches.
+    pub fn building_actions(&self, id: BuildingId) -> Value {
+        let s = self.state();
+        let d = &*self.data;
+        let Some(b) = s.buildings.get(&id) else {
+            return Value::Null;
+        };
+        let rec = &d.buildings[&b.kind];
+        let info = json!({
+            "id": id.0,
+            "kind": kind_str(b.kind),
+            "name": pretty(&kind_str(b.kind)),
+            "owner": b.owner.0,
+            "hp": b.hp,
+            "def": effective_def(s, d, AttackTarget::Building(id), None),
+            "food_income": rec.food_income,
+            "gold_income": rec.gold_income,
+            "defense_boost": rec.defense_boost,
+            "complete": b.is_complete,
+            "active": b.is_active,
+            "relic": b.has_relic,
+        });
+        if b.owner != s.active_player || s.outcome.is_some() {
+            return json!({"info": info});
+        }
+        let train: Vec<Value> = query::train_options(s, d, id)
+            .into_iter()
+            .map(|(kind, cost, check)| {
+                let cmd = Command::TrainUnit {
+                    building_id: id,
+                    kind: kind.clone(),
+                };
+                json!({
+                    "kind": kind.as_str(),
+                    "name": pretty(kind.as_str()),
+                    "cost": cost,
+                    "error": check.err().map(|e| e.to_string()),
+                    "command": cmd_json(&cmd),
+                })
+            })
+            .collect();
+        let p = s.player(b.owner);
+        let mut techs: Vec<_> = d.techs.values().filter(|t| t.building == b.kind).collect();
+        techs.sort_by_key(|t| (t.min_age, t.id.clone()));
+        let research: Vec<Value> = techs
+            .into_iter()
+            .map(|t| {
+                let cmd = Command::StartResearch {
+                    building_id: id,
+                    tech_id: t.id.clone(),
+                };
+                let pending = matches!(&p.pending_research, Some(r) if r.kind == PendingKind::Tech(t.id.clone()));
+                json!({
+                    "tech": t.id.as_str(),
+                    "name": pretty(t.id.as_str()),
+                    "age": t.min_age,
+                    "cost": effective_cost(s, d, b.owner, &CostKind::Research(t.id.clone())),
+                    "researched": p.researched_techs.contains(&t.id),
+                    "pending": pending,
+                    "error": validate_command(s, d, &cmd).err().map(|e| e.to_string()),
+                    "command": cmd_json(&cmd),
+                })
+            })
+            .collect();
+        json!({"info": info, "train": train, "research": research})
+    }
+
+    /// The active player's own actions: Age Up, cancelling research, trading, ending the turn.
+    pub fn player_actions(&self) -> Value {
+        let s = self.state();
+        let d = &*self.data;
+        let player = s.active_player;
+        let check = |cmd: &Command| validate_command(s, d, cmd).err().map(|e| e.to_string());
+        let age_cmd = Command::BeginAgeAdvance;
+        let age_up = match can_advance(s, d, player) {
+            Ok(cost) => {
+                json!({"cost": cost, "error": check(&age_cmd), "command": cmd_json(&age_cmd)})
+            }
+            Err(e) => json!({"cost": null, "error": e.to_string(), "command": cmd_json(&age_cmd)}),
+        };
+        let required = d
+            .age_advance_from(s.player(player).age)
+            .map(|r| r.techs_required);
+        let trade = |receive: Resource| {
+            let cmd = Command::TradeResources { receive };
+            json!({"error": check(&cmd), "command": cmd_json(&cmd)})
+        };
+        json!({
+            "age_up": age_up,
+            "age_up_techs_required": required,
+            "cancel": {"error": check(&Command::CancelResearch), "command": cmd_json(&Command::CancelResearch)},
+            "trade_give": trade_price(s, d, player),
+            "trade_receive": TRADE_RECEIVE,
+            "buy_food": trade(Resource::Food),
+            "buy_gold": trade(Resource::Gold),
+            "end_turn": {"error": check(&Command::EndTurn), "command": cmd_json(&Command::EndTurn)},
+        })
+    }
+}
+
+/// Parses a command the frontend built. Godot's JSON writes every number as a float, so integral
+/// floats are turned back into integers first.
+pub fn parse_command(text: &str) -> Result<Command, String> {
+    let mut v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    integral(&mut v);
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
+/// Parses a `MatchConfig` the frontend built (see `parse_command` for numbers).
+pub fn parse_config(text: &str) -> Result<MatchConfig, String> {
+    let mut v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    integral(&mut v);
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
+fn integral(v: &mut Value) {
+    match v {
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64().filter(|_| n.is_f64())
+                && f.fract() == 0.0
+                && (0.0..1.8e19).contains(&f)
+            {
+                *v = Value::from(f as u64);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(integral),
+        Value::Object(o) => o.values_mut().for_each(integral),
+        _ => {}
+    }
+}
+
+/// The events a command produced, for the frontend's animations and sounds.
+pub fn events_json(events: &[GameEvent]) -> Value {
+    Value::Array(
+        events
+            .iter()
+            .filter(|e| !matches!(e, GameEvent::VisibilityUpdate { .. }))
+            .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
+            .collect(),
+    )
+}
+
+/// The static records the frontend shows: unit, building, terrain, tech and civ tables.
+pub fn catalog(data: &GameData) -> Value {
+    json!({
+        "units": data.units.values().collect::<Vec<_>>(),
+        "buildings": data.buildings.values().collect::<Vec<_>>(),
+        "terrain": data.terrain.values().collect::<Vec<_>>(),
+        "techs": data.techs.values().collect::<Vec<_>>(),
+        "civs": data.civs.keys().map(|c| json!({"id": c.as_str(), "name": pretty(c.as_str())})).collect::<Vec<_>>(),
+    })
+}
+
+fn cmd_json(cmd: &Command) -> Value {
+    serde_json::to_value(cmd).unwrap_or(Value::Null)
+}
+
+fn tiles_json(tiles: &[TilePos]) -> Vec<[u16; 2]> {
+    tiles.iter().map(|p| [p.x, p.y]).collect()
+}
+
+fn target_json(s: &GameState, d: &GameData, t: AttackTarget) -> Value {
+    match t {
+        AttackTarget::Unit(id) => {
+            let u = &s.units[&id];
+            json!({"unit": id.0, "name": pretty(u.kind.as_str()), "owner": u.owner.0, "hp": u.hp})
+        }
+        AttackTarget::Building(id) => {
+            let b = &s.buildings[&id];
+            let _ = d;
+            json!({"building": id.0, "name": pretty(&kind_str(b.kind)), "owner": b.owner.0, "hp": b.hp})
+        }
+    }
+}
+
+fn enum_str<T: Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        _ => String::new(),
+    }
+}
+
+/// `BuildingKind` as written in the data files, e.g. `"TOWN_CENTER"`.
+pub fn kind_str(kind: BuildingKind) -> String {
+    enum_str(&kind)
+}
+
+/// `"MEN_AT_ARMS"` → `"Men at Arms"`; `"GoodOmen"` → `"Good Omen"`.
+pub fn pretty(id: &str) -> String {
+    let mut words = Vec::new();
+    for part in id.split('_').filter(|p| !p.is_empty()) {
+        if part.chars().all(|c| c.is_uppercase() || c.is_ascii_digit()) {
+            words.push(part.to_lowercase());
+        } else {
+            // CamelCase
+            let mut w = String::new();
+            for c in part.chars() {
+                if c.is_uppercase() && !w.is_empty() {
+                    words.push(std::mem::take(&mut w).to_lowercase());
+                }
+                w.push(c);
+            }
+            words.push(w.to_lowercase());
+        }
+    }
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if i > 0 && matches!(w.as_str(), "of" | "at" | "the" | "for" | "and") {
+                w.clone()
+            } else {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().chain(c).collect())
+                    .unwrap_or_default()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+fn player_name(s: &GameState, p: PlayerId) -> String {
+    format!("Player {} ({})", p.0 + 1, pretty(s.player(p).civ.as_str()))
+}
+
+/// The message log line for an entry (REQUIREMENTS.md §16).
+pub fn message_text(s: &GameState, d: &GameData, m: &MessageLogEntry) -> String {
+    let building = |id: &BuildingId| {
+        s.buildings
+            .get(id)
+            .map_or("building".to_owned(), |b| pretty(&kind_str(b.kind)))
+    };
+    let _ = d;
+    match &m.kind {
+        MessageKind::TurnIncome { food, gold } => format!("Income: +{food} food, +{gold} gold"),
+        MessageKind::AttackOnOwn {
+            attacker_owner,
+            target,
+            ..
+        } => {
+            let what = match target {
+                AttackTarget::Unit(id) => s
+                    .units
+                    .get(id)
+                    .map_or("unit".to_owned(), |u| pretty(u.kind.as_str())),
+                AttackTarget::Building(id) => building(id),
+            };
+            format!("{} attacked your {what}", player_name(s, *attacker_owner))
+        }
+        MessageKind::ResearchDone { tech_id } => {
+            format!("Research complete: {}", pretty(tech_id.as_str()))
+        }
+        MessageKind::RuinExplored { outcome } => match outcome {
+            RuinOutcome::StoredFood => "Ruins: you found stored food".into(),
+            RuinOutcome::HiddenGold => "Ruins: you found hidden gold".into(),
+            RuinOutcome::LoyalFollower { spawned: Some(k) } => {
+                format!("Ruins: a loyal {} joins you", pretty(k.as_str()))
+            }
+            RuinOutcome::LoyalFollower { spawned: None } => {
+                "Ruins: a follower found no room to join you".into()
+            }
+            RuinOutcome::Wisdom { granted } => {
+                format!("Ruins: ancient wisdom grants {}", pretty(granted.as_str()))
+            }
+            RuinOutcome::UnitLost => "Ruins: the explorer was lost".into(),
+        },
+        MessageKind::RandomEvent { event } => format!("Event: {}", pretty(&format!("{event:?}"))),
+        MessageKind::BuildingCaptured {
+            building_id,
+            new_owner,
+        } => format!(
+            "{} captured by {}",
+            building(building_id),
+            player_name(s, *new_owner)
+        ),
+        MessageKind::BuildingDeactivated { building_id } => {
+            format!("{} is no longer active", building(building_id))
+        }
+        MessageKind::UnitCapWarning => "Unit cap reached".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aok_engine::data::{Age, CivId, ExperimentFlags};
+    use aok_engine::state::{MatchMode, PlayerConfig, VictoryCondition};
+
+    fn config() -> MatchConfig {
+        MatchConfig {
+            match_id: 1,
+            seed: 7,
+            mode: MatchMode::Hotseat,
+            map_id: Some(MapId::new("arabia")),
+            map_seed: 0,
+            player_configs: ["FRANKS", "BRITONS"]
+                .iter()
+                .map(|c| PlayerConfig {
+                    civ: CivId::new(c),
+                    is_ai: false,
+                    personality: None,
+                    difficulty: None,
+                    team: 0,
+                })
+                .collect(),
+            starting_age: Age::Dark,
+            victory_condition: VictoryCondition::Conquest,
+            blackmap: true,
+            fog_of_war: true,
+            heroes_enabled: true,
+            civ_specials: true,
+            random_events: false,
+            bonus_units: false,
+            garrison_bonus: false,
+            experiments: ExperimentFlags::EMPTY,
+        }
+    }
+
+    fn match_on(map: &str) -> Frontend {
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string(format!("../Maps/{map}.txt")).unwrap();
+        Frontend::new_match(data, config(), map, &text).unwrap().0
+    }
+
+    #[test]
+    fn pretty_names() {
+        assert_eq!(pretty("MEN_AT_ARMS"), "Men at Arms");
+        assert_eq!(pretty("TOWN_CENTER"), "Town Center");
+        assert_eq!(pretty("GoodOmen"), "Good Omen");
+        assert_eq!(pretty("FRANKS"), "Franks");
+    }
+
+    #[test]
+    fn godot_json_numbers_parse() {
+        let cmd =
+            parse_command(r#"{"MoveUnit":{"unit_id":3.0,"path":[{"x":1.0,"y":2.0}]}}"#).unwrap();
+        assert_eq!(
+            cmd,
+            Command::MoveUnit {
+                unit_id: UnitId(3),
+                path: vec![TilePos::new(1, 2)]
+            }
+        );
+        assert_eq!(parse_command(r#""EndTurn""#).unwrap(), Command::EndTurn);
+    }
+
+    #[test]
+    fn config_round_trips_through_json() {
+        let text = serde_json::to_string(&config()).unwrap();
+        assert_eq!(parse_config(&text).unwrap(), config());
+    }
+
+    /// Every offered action is accepted, and the view only shows what the viewer may see.
+    #[test]
+    fn offered_commands_are_accepted() {
+        let mut f = match_on("arabia");
+        let view = f.view(PlayerId(0));
+        assert_eq!(view["players"][1]["food"], Value::Null);
+        assert!(view["players"][0]["food"].is_u64());
+        let own: Vec<u64> = view["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["owner"] == 0)
+            .map(|u| u["id"].as_u64().unwrap())
+            .collect();
+        assert!(!own.is_empty());
+        let vis = view["visibility"].as_str().unwrap();
+        for u in view["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["owner"] != 0)
+        {
+            let w = view_width(&f);
+            let i = u["y"].as_u64().unwrap() as usize * w + u["x"].as_u64().unwrap() as usize;
+            assert_eq!(&vis[i..=i], "V");
+        }
+        for id in own {
+            let acts = f.unit_actions(UnitId(id as u32));
+            for key in [
+                "moves", "attacks", "heals", "converts", "merges", "others", "powers",
+            ] {
+                for a in acts[key].as_array().unwrap() {
+                    if a["error"].is_string() {
+                        continue;
+                    }
+                    let cmd = parse_command(&a["command"].to_string()).unwrap();
+                    validate_command(&f.session.state, &f.data, &cmd).unwrap();
+                }
+            }
+            for b in acts["builds"].as_array().unwrap() {
+                for o in b["options"].as_array().unwrap() {
+                    let cmd = parse_command(&o["command"].to_string()).unwrap();
+                    validate_command(&f.session.state, &f.data, &cmd).unwrap();
+                }
+            }
+        }
+        // Move the first unit that can, then save, load and compare.
+        let mover = f
+            .session
+            .state
+            .units
+            .values()
+            .find(|u| u.owner == PlayerId(0))
+            .unwrap()
+            .id;
+        let acts = f.unit_actions(mover);
+        let mv = &acts["moves"][0]["command"];
+        let cmd = parse_command(&mv.to_string()).unwrap();
+        f.submit(cmd).unwrap();
+        f.submit(Command::EndTurn).unwrap();
+        let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
+        assert_eq!(loaded.session.state, f.session.state);
+        assert_eq!(f.view(PlayerId(1))["active_player"], 1);
+    }
+
+    fn view_width(f: &Frontend) -> usize {
+        usize::from(f.session.state.map.width)
+    }
+
+    #[test]
+    fn buildings_offer_training_and_research() {
+        let f = match_on("arabia");
+        let s = &f.session.state;
+        let tc = s
+            .buildings
+            .values()
+            .find(|b| b.owner == PlayerId(0) && b.kind == BuildingKind::TownCenter);
+        if let Some(tc) = tc {
+            let acts = f.building_actions(tc.id);
+            assert!(!acts["train"].as_array().unwrap().is_empty());
+        }
+        let p = f.player_actions();
+        assert!(p["end_turn"]["error"].is_null());
+        assert_eq!(p["trade_receive"], 100);
+    }
+}

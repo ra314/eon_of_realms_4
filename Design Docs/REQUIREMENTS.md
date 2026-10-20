@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.11 | **Status:** Draft
+**Version:** 1.12 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.42, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.43, `BACKGROUND.md`
 
 ---
 
@@ -1333,3 +1333,5 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 | # | Question | Current assumption |
 |---|----------|--------------------|
 | 12 | **Empire Points (future feature).** Not implemented for now. The original (`ROM Findings/T9.md` #1): EP are paid at game end only to a local human, and do not depend on score. Missions: 50 × 1.0 / 1.5 / 2.0 / 2.5 for 0–3 bonus goals, +100 when that civ's campaign is complete, +500 more when all five are; a replay pays only the improvement in bonus goals. Other games: table [player count][AI count][rank]: 2p {100,0} {50,0}; 3p {150,50,0} {100,50,0} {75,50,0}; 4p {200,100,50,0} {150,75,50,0} {150,75,50,0} {100,50,50,0}. The guard `GetPlayer(winner)` is passed a team id in Conquest; reading it as "the human's team won" fits the tables (test: 2p vs 1 AI → 50 EP; 4p vs 3 AIs → 100 EP). Lifetime EP set the Emperor Rank (12 ranks at 0, 200, 400, 600, 900, 1200, 1500, 2000, 2500, 3000, 3500, 4000); current EP are spent in the bonus shop (maps, and bonus units, which are a match option here, §18 #21). | No EP, no profile ranks, no shop |
+| 15 | **Negative purchase costs.** Unit and building costs are not clamped (§6.4), and with every reduction some go below 0: a Briton Scout Cavalry with HUSBANDRY while Recruit for the Cause is active costs 120 − 15 − 20 = 85 food and 30 − 15 − 20 = −5 gold. What the original does with a negative cost (pays the player, clamps, or something else) is untraced. Without hero powers no cost goes below 0 (checked when the data loads). | Each resource of the final cost is clamped at 0 |
+| 16 | **Tech and civ targets by combat type.** The ROM aims category techs and civ deltas at a category id (`cat=INF` in `techs.csv`), which this implementation reads as the unit's combat type (§7.5 Type column). So Villagers, Monks, Joan and Minamoto count as Infantry for CONSCRIPTION, WEAPONSMITHS, SCALE_MAIL and the other Infantry techs (§8.4 already relies on this for hero respawn costs). Not checked in the emulator whether, for example, SCALE_MAIL raises a Villager's DEF. | Category techs apply by combat type, Villagers and Monks included |

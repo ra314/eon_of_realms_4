@@ -139,6 +139,13 @@ Confirms each divergence is real.
       Decide afterwards whether to enable it as a divergence.
       -> ROM: always 0; stats 7/8 appear in no data file. Same unfinished
          feature as the range bonus and Tower/Castle shooting (T9 #3).
+  [ ] Negative purchase costs (§19 #15): what WorldObj::GetFoodCost /
+      GetGoldCost and Player::CreatePaidUnit do when hero-power and tech
+      discounts take a cost below 0 (e.g. a Briton Scout Cavalry with
+      HUSBANDRY and Recruit for the Cause: -5 gold).
+  [ ] Category tech targets (§19 #16): confirm that cat=INF etc. match the
+      unit's unit_type, so Villagers and Monks get Infantry techs (e.g.
+      SCALE_MAIL on a Villager, CONSCRIPTION on a Villager's cost).
 
 
 2. AI system

@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-> **Status: design stage.** The requirements and architecture are written, but no game code has been committed yet. Nothing here is playable.
+> **Status: backend implementation started.** The requirements and architecture are written. The engine crate so far holds only the static game data and its loader; no game rules run yet, and nothing here is playable.
 
 This is an unofficial fan project, not affiliated with or endorsed by Microsoft, Backbone Entertainment or Majesco. *Age of Empires* and *The Age of Kings* are trademarks of their owners.
 
@@ -28,8 +28,12 @@ The game logic will be a pure Rust library. The Godot front end will be a thin l
 ```
 workspace/
 ├── aok-engine/   # Pure Rust game logic (no Godot dependencies)
-└── aok-gdext/    # GDExtension bridge to Godot (input, rendering, scene tree)
+│   └── data/     # game data, one RON file per table
+├── aok-gdext/    # GDExtension bridge to Godot (input, rendering, scene tree); not created yet
+└── tools/        # csv_to_ron.py: one-off bootstrap of the RON data from the ROM CSVs
 ```
+
+Build and test with `cargo test` from the repository root.
 
 Key principles:
 
@@ -50,15 +54,16 @@ Key principles:
 | [`Design Docs/MANUAL.md`](Design%20Docs/MANUAL.md) | The original game's manual, used as a reference for controls and rules. |
 | [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, and automated validation against the original game. |
 | `Design Docs/*.csv` | Game data tables (units, heroes, buildings, terrain, techs, ages) dumped from the original ROM. |
-| `Design Docs/ROM Findings/` | Summary of the ROM decompilation findings that back the requirements (`ALL.md`, `monks.md`). |
+| `Design Docs/ROM Findings/` | Summary of the ROM decompilation findings that back the requirements (`ALL.md`, `T9.md`, `monks.md`). |
+| `aok-engine/data/*.ron` | The engine's game data, generated once from the CSVs and edited by hand since (ARCHITECTURE.md §24). Golden tests keep it in line with REQUIREMENTS.md. |
 
 The full decompilation workspace (ROM extract, the scripts that generate the CSVs, the decoded string bank and the per-topic working notes) is kept outside this repository.
 
 ## Roadmap
 
-1. ✅ Requirements document (v1.11)
-2. Architecture document (v1.42, draft)
-3. Backend implementation in Rust, correctness first, with no Godot integration
+1. ✅ Requirements document (v1.12)
+2. ✅ Architecture document (v1.43)
+3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: workspace, CI and the data layer are done)
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system
 6. End-to-end test suite

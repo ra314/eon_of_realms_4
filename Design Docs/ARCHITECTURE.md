@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.42 | **Status:** Draft
+**Version:** 1.43 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.11, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.12, `BACKGROUND.md`
 
 ---
 
@@ -60,10 +60,13 @@
 workspace/
 ├── aok-engine/         # Pure Rust game logic library (no Godot deps)
 │   └── data/           # static game data, one RON file per table (§24)
-├── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust)
+├── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust); not created until
+│                       # front-end integration (BACKGROUND.md §3, step 4)
 └── tools/
     └── csv_to_ron.py   # one-off bootstrap of data/ from the ROM CSVs (§24); not part of the build
 ```
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy` and `cargo test` on the workspace, with warnings as errors.
 
 `aok-engine` is a library crate. All game tests live here and run without Godot.
 
@@ -76,14 +79,18 @@ workspace/
 ```
 aok-engine/src/
 ├── data/
-│   ├── mod.rs
-│   ├── terrain.rs        # TerrainRecord, TerrainType, TerrainFlags
-│   ├── unit.rs           # UnitRecord, UnitKind, Ability (bitflags)
-│   ├── building.rs       # BuildingRecord, BuildingKind, BuildingFlags
-│   ├── tech.rs           # TechRecord, TechId, TechEffect
-│   ├── civ.rs            # CivRecord, CivId, CostModifierTable
+│   ├── mod.rs            # Age, AgeSet, ExperimentFlags, ResourceCost; string IDs UnitKind,
+│   │                     # TechId, CivId, TerrainType
+│   ├── flags.rs          # Flag trait and FlagSet<F>: enum sets written in RON as lists
+│   ├── terrain.rs        # TerrainRecord, TerrainSpecial
+│   ├── unit.rs           # UnitRecord, UnitType, UnitCategory, Ability
+│   ├── building.rs       # BuildingRecord, BuildingKind, BuildingCategory, MarketPool
+│   ├── tech.rs           # TechRecord, TechEffect, target predicates, MatchupRecord
+│   ├── civ.rs            # CivRecord, HeroAgeStat, CostModifierEntry, ResourceBonus
 │   ├── hero_power.rs     # HeroPowerRecord, PowerCondition, PowerEffect, PowerScope
 │   ├── age.rs            # AgeAdvanceRecord
+│   ├── random.rs         # RuinTable, EventTable
+│   ├── score.rs          # ScoreWeights
 │   ├── map_gen.rs        # procedural MapFile generation (§23.3)
 │   └── registry.rs       # GameData — the single owned collection of all records
 ├── state/
@@ -107,7 +114,7 @@ aok-engine/src/
 │   ├── hero.rs           # precompute_hero_context(), evaluate_power_condition()
 │   ├── conversion.rs     # resolve_conversion(), conversion_chance()
 │   ├── merge.rs          # merge_eligible(), merge_result()
-│   ├── ruin.rs           # resolve_ruin(), ruin_unit_for_age()
+│   ├── ruin.rs           # resolve_ruin()
 │   ├── building.rs       # placement_valid(), castle_training_offer(), church_training_offer(),
 │   │                     # refresh_market_offer()
 │   ├── scoring.rs        # compute_score()
@@ -161,14 +168,22 @@ pub struct GameData {
     pub hero_powers:  BTreeMap<CivId, Vec<HeroPowerRecord>>,  // index = power slot (0..3)
     pub matchups:     Vec<MatchupRecord>,                     // REQUIREMENTS.md §9.5 table
     pub age_advance:  [AgeAdvanceRecord; 3],                  // Dark→Feudal, Feudal→Castle, Castle→Imperial
-    pub ruin_units:   [UnitKind; 4],                          // indexed by Age (0 = Dark)
-    pub events:       Vec<RandomEventRecord>,
+    pub ruins:        RuinTable,                              // outcome weights, rewards, follower per age (§8.11)
+    pub events:       EventTable,                             // chance, first round, the ten events
     pub market_pools: [MarketPool; 4],                        // indexed by Age; REQUIREMENTS.md §5.9 (§8.10)
     pub score:        ScoreWeights,                           // REQUIREMENTS.md §13.4 (§21)
 }
+
+impl GameData {
+    pub fn load(experiments: ExperimentFlags) -> Result<GameData, LoadError>  // embedded files
+    pub fn from_sources(src: &DataSources, experiments: ExperimentFlags) -> Result<GameData, LoadError>
+    pub fn load_test() -> GameData  // production data, no experiments; panics on error
+}
 ```
 
-Validation at load: range bounds on all numeric fields, cross-reference integrity (every `promoted_unit_name` refers to an existing `UnitKind`, every tech in a building's research list exists, every hero power scope refers to valid ability flags).
+**IDs.** Units, techs, civs and terrain are open sets keyed by string newtypes (`UnitKind("KNIGHTS")`, `TechId`, `CivId`, `TerrainType`), so adding a record needs no code change; typos are caught by the cross-reference checks below instead of the compiler. `BuildingKind` is a closed enum because the placement, capture and income rules name buildings (REQUIREMENTS.md §5). Flag sets (`AgeSet`, `AbilitySet`, terrain flags, building categories, `ExperimentFlags`) are `FlagSet<F>`: a `u32` mask over an enum, written in RON as a list.
+
+**Validation at load** (`LoadError::Invalid` lists every problem found): duplicate keys; every referenced unit, building, tech and civ exists (promotions, rosters, tech effects, civ heroes and special units, cost modifiers, hero-power targets, Market pools, ruin followers, events); roster and Market-pool units are available in that age; every `locked` unit gets at least 2 unlock points and no unlocked unit gets any; heroes keep stats and costs in `civs.ron`; `convert_rate` / `heal_amount` are set exactly for CONVERT / HEAL units; every civ has 1–4 hero powers and stats for every age; the three age-advance records are Dark, Feudal, Castle in order; ruin outcomes and events are distinct; and no unit or building can cost below 0 after its civ delta and every tech reduction (§7.4).
 
 ### 4.2 Key Record Definitions
 
@@ -176,32 +191,26 @@ Validation at load: range bounds on all numeric fields, cross-reference integrit
 
 ```rust
 pub struct TerrainRecord {
-    pub speed_cost:        u8,
+    pub kind:              TerrainType,
+    pub speed_cost:        Option<u8>,  // None: no land unit may enter (OCEAN, RIVER, CHASM)
     pub sight_cost:        u8,
     pub defense_boost:     i8,   // percentage points (OCEAN stores −1)
     pub range_boost:       i8,   // may be negative
     pub sight_boost:       u8,
     pub terrain_id:        u8,   // rendering hint
-    pub buildings_allowed: BuildingCategoryFlags,
-    pub special:           TerrainSpecialFlags,
+    pub buildings_allowed: FlagSet<BuildingCategory>,  // Farm, Mine, Castle, Other
+    pub special:           FlagSet<TerrainSpecial>,
 }
 
-bitflags! {
-    pub struct TerrainSpecialFlags: u8 {
-        const NAVAL_ONLY          = 0b00000001;
-        const SIEGE_BLOCKED       = 0b00000010;
-        const CAVALRY_BLOCKED     = 0b00000100;
-        /// Gate for PLAINS_CHARGE ability.
-        const PLAINS_CHARGE_BONUS = 0b00001000;
-        /// Gate for DESERT_CHARGE ability.
-        const DESERT_CHARGE_BONUS = 0b00010000;
-        /// Gate for WOODSMAN ability; checked on the defending unit's tile.
-        const WOODSMAN_BONUS      = 0b00100000;
-        /// SCOUT units' move cost here is 2 (replaces speed_cost).
-        const ROUGH               = 0b01000000;
-        /// No unit may enter (e.g. CHASM).
-        const IMPASSABLE          = 0b10000000;
-    }
+pub enum TerrainSpecial {
+    NavalOnly,
+    SiegeBlocked,
+    CavalryBlocked,
+    PlainsChargeBonus,  // gate for PLAINS_CHARGE
+    DesertChargeBonus,  // gate for DESERT_CHARGE
+    WoodsmanBonus,      // gate for WOODSMAN; checked on the defending unit's tile
+    Rough,              // SCOUT units' move cost here is 2 (replaces speed_cost)
+    Impassable,         // no unit may enter (e.g. CHASM)
 }
 ```
 
@@ -209,6 +218,7 @@ bitflags! {
 
 ```rust
 pub struct UnitRecord {
+    pub kind:         UnitKind,
     pub ages:         AgeSet, // ages the unit is available in; drives promotion (§8.7)
     pub speed:        u8,
     pub attack_range: u8,    // fixed base range; never derived at runtime
@@ -218,7 +228,7 @@ pub struct UnitRecord {
     pub cost_gold:    u32,
     pub sight:        u8,    // default 7; Scout Cavalry 10; naval: see REQUIREMENTS §17.2
     pub unit_type:    UnitType,      // Inf, Rgd, Cav, Siege: combat category for §7.3
-    pub abilities:    AbilityFlags,
+    pub abilities:    AbilitySet,
     pub promoted_unit:Option<UnitKind>,
     pub category:     UnitCategory,  // Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk
     pub convert_rate: u8,            // base conversion %: Monk 20, Elite Monk 40, else 0
@@ -229,6 +239,7 @@ pub struct UnitRecord {
     pub is_hero:      bool,
     pub bonus_unit:   bool,          // the eight bonus units: trainable only with MatchConfig.bonus_units (REQUIREMENTS.md §18 #21)
     pub civ_exclusive:Option<CivId>,
+    pub experiment:   Option<Experiment>,  // e.g. Some(NAVAL); omitted in RON when None (§4.3)
 }
 ```
 
@@ -240,7 +251,7 @@ pub const MAX_HP: u32 = 100;
 
 There is no `required_tech` field; a `locked` unit is trainable once its researched `UnlockUnit` effects give it 2 points.
 
-`AgeSet` is a bitset of `Age`. `UnitType` is separate from `UnitCategory` because Villagers and Monks fight as `Inf` (REQUIREMENTS.md §7.1).
+`AgeSet` is a `FlagSet<Age>`. `UnitType` is separate from `UnitCategory` because Villagers and Monks fight as `Inf` (REQUIREMENTS.md §7.1). Tech effects and civ cost deltas that the ROM aims at a "category" (`cat=INF` in `techs.csv`) target a `UnitType`, so they include Villagers, Monks and the INF heroes (REQUIREMENTS.md §19 #16). `UnitCategory` says what a unit is (Villager, Monk, Naval, …) for rules that name those.
 
 **BuildingRecord** — building data per REQUIREMENTS.md §5.1 and §5.2:
 
@@ -262,13 +273,11 @@ pub struct BuildingRecord {
                                    // MatchConfig.garrison_bonus (DIVERGENCE §18 #17; ROM value 0)
     pub garrison_range_bonus: u8,  // Tower 1, Castle 1, else 0 (ROM attack_range_bonus); same flag
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
-    pub building_category: BuildingCategory,
-    pub unit_roster:       BuildingRoster,
-}
-
-/// Units trainable in each age (REQUIREMENTS.md §5.2a). Not cumulative: each age lists its full set.
-pub struct BuildingRoster {
-    pub by_age: BTreeMap<Age, Vec<UnitKind>>,
+    pub building_category: BuildingCategory,  // terrain flag needed: Farm, Mine, Castle or Other
+    /// Units trainable in each age (REQUIREMENTS.md §5.2a). Not cumulative: each age lists its full set.
+    /// Includes bonus and tech-locked units; training offers filter them.
+    pub unit_roster:       BTreeMap<Age, Vec<UnitKind>>,
+    pub experiment:        Option<Experiment>,
 }
 ```
 
@@ -278,64 +287,67 @@ Exceptions: the Castle's offer comes from `castle_training_offer` (§8.9), the C
 
 ```rust
 pub struct TechRecord {
-    pub id:        TechId,
-    pub building:  BuildingKind,
-    pub cost_food: u32,
-    pub cost_gold: u32,
-    pub min_age:   Age,
-    pub economy:   bool,          // Economy vs Military score (REQUIREMENTS.md §13.4); ROM flag ba9a6bfe
-    pub effects:   Vec<TechEffect>,
+    pub id:         TechId,
+    pub building:   BuildingKind,
+    pub cost_food:  u32,
+    pub cost_gold:  u32,
+    pub min_age:    Age,
+    pub economy:    bool,          // Economy vs Military score (REQUIREMENTS.md §13.4); ROM flag ba9a6bfe
+    pub effects:    Vec<TechEffect>,
+    pub experiment: Option<Experiment>,
 }
 
+/// Deltas are signed: negative is a discount.
 pub enum TechEffect {
-    UnitStatPct     { target: UnitTargetPredicate, stat: StatKind, pct: i32 },
-    BuildingStatPct { target: BuildingTargetPredicate, stat: StatKind, pct: i32 },
+    UnitStatPct       { target: UnitTargetPredicate, stat: StatKind, pct: i32 },
+    BuildingDefPct    { target: BuildingTargetPredicate, pct: i32 },
     AtkVsBuildingsPct { target: UnitTargetPredicate, pct: i32 },  // FLAMING_ARROWS, SAPPERS (§7.3)
-    MatchupOverride { attacker: UnitTargetPredicate, target: MatchupTarget, pct: i32 },  // naval only (§7.3)
-    IncomePct       { target: IncomeTargetPredicate, pct: i32 },
-    CostFlat        { target: CostTargetPredicate, food_delta: i32, gold_delta: i32 },
+    MatchupOverride   { attacker: UnitTargetPredicate, target: MatchupTarget, pct: i32 },  // naval only (§7.3)
+    IncomePct         { target: IncomeTarget, pct: i32 },
+    CostFlat          { target: CostTarget, food_delta: i32, gold_delta: i32 },
     MarketSurchargeDelta { gold: i32 },  // MERCHANTS: −25
     TradeRateImprovement,
-    SightBonus      { target: SightTargetPredicate, delta: u8 },
-    UnlockUnit      { unit: UnitKind, points: u8 },  // 2 = full unlock, 1 = half
-    SpiesEffect,    // handled by vision system (§8.2)
+    SightBonus        { target: SightTarget, delta: u8 },
+    MoveBonus         { target: UnitTargetPredicate, delta: u8 },  // LEATHER_SOLES
+    UnlockUnit        { unit: UnitKind, points: u8 },  // 2 = full unlock, 1 = half
+    Spies,            // handled by vision system (§8.2)
 }
 
 /// Heal and Convert are % of the unit's base heal_amount / convert_rate.
-pub enum StatKind { Atk, Def, Move, Sight, Heal, Convert }
+pub enum StatKind { Atk, Def, Heal, Convert }
 
 pub enum UnitTargetPredicate {
     All,
-    Category    (UnitCategory),
-    AgeCategory { age: Age, category: UnitCategory },  // "Age 2 Infantry": applies only while the player is in `age`
-    Kinds       (Vec<UnitKind>),
+    Type    (UnitType),
+    AgeType { age: Age, unit_type: UnitType },  // "Age 2 Infantry": applies only while the player is in `age`
+    Kinds   (Vec<UnitKind>),
 }
 
 /// What an attack is aimed at, for type-advantage and "vs buildings" modifiers.
 pub enum MatchupTarget {
-    Category  (UnitCategory),
+    Type      (UnitType),
     AnyBuilding,
     Buildings (Vec<BuildingKind>),
 }
 
 pub struct MatchupRecord {
-    pub attacker: UnitTargetPredicate,
+    pub attacker: UnitType,
     pub target:   MatchupTarget,
     pub pct:      i32,
 }
 
-pub enum IncomeTargetPredicate { AllFood, AllGold, Building(BuildingKind), Relics }
+pub enum IncomeTarget { AllFood, AllGold, Building(BuildingKind), Relics }
 
-pub enum SightTargetPredicate { Units(UnitTargetPredicate), Building(BuildingKind) }
+pub enum SightTarget { Units(UnitTargetPredicate), Building(BuildingKind) }
 
-pub enum CostTargetPredicate {
-    Category     (UnitCategory),
-    SpecificUnit (UnitKind),
-    Buildings    (Vec<BuildingKind>),  // WHEELBARROW, HAND_CART, TREAD_CRANE (REQUIREMENTS.md §6.4)
+pub enum CostTarget {
+    Type      (UnitType),
+    Unit      (UnitKind),
+    Buildings (Vec<BuildingKind>),  // WHEELBARROW, HAND_CART, TREAD_CRANE (REQUIREMENTS.md §6.4)
 }
 
 pub enum BuildingTargetPredicate {
-    SpecificKind (BuildingKind),
+    Kind (BuildingKind),
     All,
 }
 ```
@@ -346,6 +358,7 @@ System code never matches on `TechId`; it dispatches on `TechEffect` variants.
 
 ```rust
 pub struct HeroPowerRecord {
+    pub name:      String,  // e.g. "Inspiration"
     pub condition: PowerCondition,
     pub effects:   Vec<PowerEffect>,
     pub scope:     PowerScope,
@@ -369,8 +382,8 @@ pub enum PowerEffect {
     MoveDelta                 { delta: i32 },
     RangeDelta                { delta: i32 },
     ResourceDelta             { food: i32, gold: i32 },
-    PurchaseCostDelta         { food: i32, gold: i32 },  // units, buildings and repairs
-    ResearchCostDelta         { food: i32, gold: i32 },
+    PurchaseCostDelta         { food: i32, gold: i32 },  // units, buildings and repairs; negative = discount
+    ResearchCostDelta         { food: i32, gold: i32 },  // negative = discount
     AtkVsPct                  { target: MatchupTarget, pct: i32 },  // e.g. Pillage: Buildings([MILL, MINE, FARM])
 }
 
@@ -401,7 +414,7 @@ pub struct MarketPool {
 
 ### 4.3 Experiment Flags
 
-When an experiment flag (currently only `NAVAL`) is off, its records are filtered out of `GameData` at load. System code has no runtime flag checks.
+Units, buildings and techs carry `experiment: Option<Experiment>`. When an experiment flag (currently only `NAVAL`) is off, its records are filtered out of `GameData` at load, and roster entries naming a filtered unit are dropped. System code has no runtime flag checks. No naval records exist yet; they are written with the naval work (REQUIREMENTS.md §17).
 
 ---
 
@@ -672,7 +685,7 @@ pub enum ModifierSource {
                                       // PLAINS_CHARGE, DESERT_CHARGE, WOODSMAN
     TypeAdvantage     { pct: i32 },  // matchup table, ATK and DEF (§7.3)
     TechBonus         { pct: i32 },  // incl. AtkVsBuildingsPct against buildings
-    BuildingTechBonus { pct: i32 },  // BuildingStatPct tech effects
+    BuildingTechBonus { pct: i32 },  // BuildingDefPct tech effects
     AdjacentTower     { count: u8 }, // buildings: +25% DEF per cardinally adjacent completed Tower, any owner, no cap
     HeroPowerBonus    { pct: i32 },  // stored as StatMod.source; see §5.3; ignored when negative
     VeteranBonus      { ribbons: u8 },
@@ -698,7 +711,7 @@ pub fn effective_atk(
 /// Effective defense stat for a unit or building.
 /// `opponent` required for matchup-based DEF modifiers (ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR).
 ///
-/// Building DEF: pct_modifiers = BuildingStatPct tech effects + AdjacentTower bonuses.
+/// Building DEF: pct_modifiers = BuildingDefPct tech effects + AdjacentTower bonuses.
 ///   Buildings are never affected by ability matchup modifiers, type advantage or terrain DEF.
 ///
 /// Unit DEF on a building tile:
@@ -746,8 +759,8 @@ The same lookup gives DEF: a unit adds the value for (its own type, the striker'
 
 | Tech           | Effect                                                                  |
 |----------------|-------------------------------------------------------------------------|
-| FLAMING_ARROWS | `AtkVsBuildingsPct { target: Category(Ranged), pct: 50 }` (cancels −50) |
-| SAPPERS        | `AtkVsBuildingsPct { target: Category(Infantry), pct: 17 }` (+33 → +50) |
+| FLAMING_ARROWS | `AtkVsBuildingsPct { target: Type(Rgd), pct: 50 }` (cancels −50) |
+| SAPPERS        | `AtkVsBuildingsPct { target: Type(Inf), pct: 17 }` (+33 → +50) |
 | BOMBARDMENT    | `MatchupOverride { attacker: Kinds([BATTLE_SHIP]), target: AnyBuilding, pct: 50 }` |
 | BALLISTICS     | `UnitStatPct { target: Kinds([ONAGERS, SCORPIONS, HEAVY_SCORPIONS, BOMBARD_CANNONS, TREBUCHET, MONS_MEG, WAR_WOLF]), stat: Atk, pct: 25 }` |
 
@@ -755,19 +768,21 @@ Hero-power `StatMod`s with `vs: Some(..)` (e.g. Pillage, Overwhelming Siege) are
 
 ### 7.4 Cost Calculation
 
-Rules and term definitions: REQUIREMENTS.md §6.4. All terms are flat, per resource:
+Rules and term definitions: REQUIREMENTS.md §6.4. All terms are flat, per resource. Every delta in the data is signed (negative is a discount), so all of them are added:
 
 ```
 unit / building / repair base:
-    final = base + civ_delta + market_surcharge − Σ CostFlat − Σ turn_cost_mods(Purchase)
+    final = base + civ_delta + market_surcharge + Σ CostFlat + Σ turn_cost_mods(Purchase)
 research:
-    final = max(0, base − civ_research_discount − Σ turn_cost_mods(Research))
+    final = max(0, base + civ_research_delta + Σ turn_cost_mods(Research))
 market_surcharge (gold, any Market hire) = 50 + Σ MarketSurchargeDelta
 ```
 
+`civ_delta` is the sum of the matching `CivRecord.cost_modifiers`; `civ_research_delta` is `ResourceBonus::ResearchCostFlat.delta` (Mongols −15).
+
 A hero's `base` is `CivRecord.hero_age_stats[owner's age].cost_food / cost_gold` (REQUIREMENTS.md §8.4); every other term applies as for any unit.
 
-Unit and building costs are not clamped (the original does not clamp; `ResourceCost` is unsigned, so `effective_cost` computes in `i32` and the data must keep results ≥ 0, checked by `GameData::load`).
+Unit and building costs are not clamped (the original does not clamp). `ResourceCost` is unsigned, so `effective_cost` computes in `i32`. `GameData::load` checks that base + civ delta + every tech reduction stays ≥ 0, but a hero-power discount on top can still go below 0 (a Briton Scout Cavalry with HUSBANDRY and Recruit for the Cause: 30 − 15 − 20 = −5 gold). What the original does then is untraced (REQUIREMENTS.md §19 #15); until it is, `effective_cost` clamps each resource at 0.
 
 ```rust
 pub enum CostKind {
@@ -825,7 +840,7 @@ Tiles occupied by enemy units or buildings are impassable only when `Visible` in
 
 **Ambush stop.** `MoveUnit` is validated against visible occupancy only. The apply step walks the path and stops before the first tile holding an enemy unit or building, backing up past friendly-occupied tiles to the last tile the unit may end on. The unit is moved there, pays move points for the tiles entered, and gets `has_moved = true` and `has_acted = true` (remaining move points and its action are lost). An `AmbushStop` event is emitted, then visibility is recomputed (REQUIREMENTS.md §7.8).
 
-`TerrainSpecialFlags` bars applied in the A* neighbor check: `IMPASSABLE` bars every unit; `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
+`TerrainSpecial` flags applied in the A* neighbor check: `IMPASSABLE` bars every unit; `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
 
 `reachable_tiles` results are memoized within a single turn on `UnitId` (local cache in the caller, not in `GameState`).
 
@@ -998,7 +1013,7 @@ pub fn castle_training_offer(
 ) -> Vec<UnitKind>
 ```
 
-Implements REQUIREMENTS.md §5.3a; `civ_specials` semantics in §13.2. Rosters in `buildings.ron` list the bonus units; every training offer (`BuildingRoster` and `castle_training_offer`) drops units with `bonus_unit` unless `config.bonus_units`. Called by `validate_command`, `query_train_options`, and the `TrainUnit` apply path. No state stored on `BuildingInstance`.
+Implements REQUIREMENTS.md §5.3a; `civ_specials` semantics in §13.2. Rosters in `buildings.ron` list the bonus units; every training offer (`unit_roster` and `castle_training_offer`) drops units with `bonus_unit` unless `config.bonus_units`. Called by `validate_command`, `query_train_options`, and the `TrainUnit` apply path. No state stored on `BuildingInstance`.
 
 ```rust
 pub fn church_training_offer(
@@ -1027,7 +1042,6 @@ pub fn resolve_ruin(
     state: &GameState, data: &GameData, unit_id: UnitId, prng: &mut PrngState,
 ) -> RuinOutcome
 
-pub fn ruin_unit_for_age(age: Age) -> UnitKind
 ```
 
 Outcome rules: REQUIREMENTS.md §12.2.
@@ -1042,7 +1056,7 @@ pub enum RuinOutcome {          // weights 35 / 35 / 10 / 5 / 15
 }
 ```
 
-`ruin_unit_for_age`: Militia, Men at Arms, Longswordsmen, Longswordsmen.
+The Loyal Follower is `data.ruins.follower(player.age)` (`ruins.ron`): Militia, Men at Arms, Longswordsmen, Longswordsmen.
 
 ---
 
@@ -1389,11 +1403,8 @@ pub enum VictoryCondition {
     TimeLimit { rounds: u32 },           // 25, 35 or 45 "days" in the UI
 }
 
-bitflags! {
-    pub struct ExperimentFlags: u8 {
-        const NAVAL = 0b00000001;
-    }
-}
+pub type ExperimentFlags = FlagSet<Experiment>;  // §4.1
+pub enum Experiment { Naval }
 ```
 
 In every mode, a player is eliminated when they have no units, no Town Centers and no Castles, unfinished ones included (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left, or when every player with `is_ai == false` has `defeated_round` set (REQUIREMENTS.md §13.6). A defeated player keeps its buildings (no income: `EndTurn` skips its turns) and is skipped in turn order; the frontend shows a defeated local human `full_visibility_map` (§11.4). At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
@@ -1406,7 +1417,7 @@ pub struct CivRecord {
     pub hero_unit:          UnitKind,
     pub special_unit:       UnitKind,
     pub special_unit_elite: UnitKind,
-    pub hero_age_stats:     [HeroAgeStat; 4],       // indexed by Age (0 = Dark); REQUIREMENTS.md §8.2
+    pub hero_age_stats:     BTreeMap<Age, HeroAgeStat>,  // every age (checked at load); REQUIREMENTS.md §8.2
     pub cost_modifiers:     Vec<CostModifierEntry>,
     pub resource_bonus:     ResourceBonus,
 }
@@ -1430,20 +1441,17 @@ pub enum CostModifierTarget {
     Unit     (UnitKind),
     Building (BuildingKind),
     Tech     (TechId),
-    Category (UnitCategory),
+    Type     (UnitType),
 }
 
 pub enum ResourceBonus {
     GoldIncomePct    { pct: i32 },     // Britons, Saracens: +5 on every gold building (not relics)
     FoodIncomePct    { pct: i32 },     // Franks, Japanese:  +5 on every food building
-    ResearchCostFlat { delta: i32 },   // Mongols: −15 food / −15 gold per research
+    ResearchCostFlat { delta: i32 },   // Mongols: −15, on food and on gold, per research
 }
 ```
 
 With `civ_specials` off, `cost_modifiers` and `resource_bonus` are ignored (REQUIREMENTS.md §13.2).
-
-```rust
-```
 
 ### 18.3 VisibilityMap
 
@@ -1808,38 +1816,48 @@ Static data lives in RON files under `aok-engine/data/`, one file per table, loa
 | `terrain.ron`       | `TerrainRecord`s (REQUIREMENTS.md §4.2)                         | generated           |
 | `units.ron`         | `UnitRecord`s (§7.5, §17.2)                                     | generated           |
 | `buildings.ron`     | `BuildingRecord`s and rosters (§5.2, §5.2a)                     | generated           |
-| `techs.ron`         | `TechRecord`s (§11.2, §17.5); costs, ages and buildings         | generated; effects by hand |
+| `techs.ron`         | `TechRecord`s (§11.2, §17.5): costs, ages, buildings and effects | generated           |
 | `ages.ron`          | `AgeAdvanceRecord`s (§3.2)                                      | generated           |
-| `market_pools.ron`  | `MarketPool`s (§5.9)                                            | generated           |
-| `civs.ron`          | `CivRecord`s: hero, special units, hero stats, cost deltas, resource bonus (§2, §8.2) | hero stats generated; rest by hand |
+| `market_pools.ron`  | `MarketPool`s by age (§5.9)                                     | generated           |
+| `civs.ron`          | `CivRecord`s: hero, special units, hero stats, cost deltas, resource bonus (§2, §8.2) | generated |
 | `hero_powers.ron`   | `HeroPowerRecord`s per civ (§8.3)                               | by hand             |
 | `matchups.ron`      | `MatchupRecord`s (§9.5)                                         | by hand             |
-| `ruins.ron`         | Ruin outcomes, weights and units per age (§12.2)                | by hand             |
-| `events.ron`        | `RandomEventRecord`s (§12.1)                                    | by hand             |
+| `ruins.ron`         | `RuinTable`: outcome weights, rewards, follower per age (§12.2) | by hand             |
+| `events.ron`        | `EventTable`: chance, first round, events (§12.1)               | by hand             |
 | `scoring.ron`       | `ScoreWeights` (§13.4)                                          | by hand             |
 
-Naval records (REQUIREMENTS.md §17) live in the same files and are filtered out at load when `NAVAL` is off (§4.3).
+Naval records (REQUIREMENTS.md §17) will live in the same files, tagged `experiment: Some(NAVAL)`, and are filtered out at load when `NAVAL` is off (§4.3).
 
-**Bootstrap.** `tools/csv_to_ron.py` wrote the first draft of the generated tables from `Design Docs/*.csv`, keeping only rows with an `our_name` and converting ROM names to ours. Each hero's four ROM forms in `heroes.csv` become one `UnitRecord` plus `CivRecord.hero_age_stats` (REQUIREMENTS.md §8.2); Minamoto gets `HERO_POWERS`, which the ROM forms lack (§7.5). It also checked once that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one). From then on the RON files are the source: they are edited by hand and never regenerated over. The script is kept for reference and is not run by the build or CI.
+**Bootstrap.** `tools/csv_to_ron.py` wrote the first draft of the generated tables from `Design Docs/*.csv`, keeping only rows with an `our_name` and converting ROM names to ours:
+
+- Each hero's four ROM forms in `heroes.csv` become one `UnitRecord` plus `CivRecord.hero_age_stats`, ordered by following the promotion chain, since Joan's age tags are wrong (REQUIREMENTS.md §8.2). Minamoto gets `HERO_POWERS`, which the ROM forms lack (§7.5).
+- Tech effects are parsed from `effects_decoded`. `cat=INF` and the like become `UnitType` targets (§4.2).
+- The hidden civ techs (`techs.csv`, age 10) become `civs.ron`: cost deltas and the resource bonus. The Frank, Mongol and Saracen "Stables" entry becomes `STABLE` with a DIVERGENCE §18 #23 comment.
+- Values not in the CSVs come from REQUIREMENTS.md: CHASM's name (the CSV leaves it unnamed), RIVER's `NAVAL_ONLY`, Monk and Elite Monk `RELIC_CAPTURE`, `convert_rate`, `heal_amount`, `military_score` and the garrison ATK values (DIVERGENCE §18 #17).
+- It checks its assumptions about the CSVs as it goes, for example that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one).
+
+From then on the RON files are the source: they are edited by hand and never regenerated over (the script refuses to overwrite them without `--force`). The script is kept for reference and is not run by the build or CI.
 
 **Divergences.** A value that differs from the ROM carries a `// DIVERGENCE §18 #n` comment in the RON (REQUIREMENTS.md §18).
 
-There is no automated check of the RON against the CSVs yet (TODO.txt §4).
+There is no automated check of the RON against the CSVs yet (TODO.txt §4). The golden tests check the RON against REQUIREMENTS.md instead (§25.2).
+
+**Syntax.** String IDs are quoted (`"KNIGHTS"`); enums, including `BuildingKind`, are bare (`TOWN_CENTER`, `Castle`); flag sets are lists; per-age tables are maps keyed by `Age`.
 
 ### 24.1 Terrain Record
 
 ```ron
 // data/terrain.ron (one entry)
 (
-    type: PLAINS,
-    speed_cost: 2,
+    kind: "PLAINS",
+    speed_cost: Some(2),
     sight_cost: 2,
     defense_boost: 0,
     range_boost: 0,
     sight_boost: 0,
-    terrain_id: 3,
-    buildings_allowed: "ALL",   // Farm, Mine, Castle, other
-    special: ["PLAINS_CHARGE_BONUS"],
+    terrain_id: 0,
+    buildings_allowed: [Farm, Mine, Castle, Other],
+    special: [PLAINS_CHARGE_BONUS],
 )
 ```
 
@@ -1848,7 +1866,7 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
 ```ron
 // data/units.ron (one entry)
 (
-    kind: KNIGHTS,
+    kind: "KNIGHTS",
     ages: [Castle],
     speed: 10,
     attack_range: 1,
@@ -1858,8 +1876,8 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
     cost_gold: 45,
     sight: 7,
     unit_type: Cav,
-    abilities: ["PLAINS_CHARGE"],
-    promoted_unit: Some(CAVALIERS),
+    abilities: [PLAINS_CHARGE],
+    promoted_unit: Some("CAVALIERS"),
     category: Cavalry,
     convert_rate: 0,
     heal_amount: 0,
@@ -1867,6 +1885,7 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
     locked: false,
     is_mercenary: false,
     is_hero: false,
+    bonus_unit: false,
     civ_exclusive: None,
 )
 ```
@@ -1876,22 +1895,15 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
 ```ron
 // data/techs.ron (one entry)
 (
-    id: IRON_CASTING,
+    id: "IRON_CASTING",
     building: BLACKSMITH,
     cost_food: 250,
     cost_gold: 750,
     min_age: Castle,
+    economy: false,
     effects: [
-        UnitStatPct(
-            target: AgeCategory(age: Castle, category: Infantry),
-            stat: Atk,
-            pct: 25,
-        ),
-        UnitStatPct(
-            target: AgeCategory(age: Castle, category: Cavalry),
-            stat: Atk,
-            pct: 25,
-        ),
+        UnitStatPct(target: AgeType(age: Castle, unit_type: Inf), stat: Atk, pct: 25),
+        UnitStatPct(target: AgeType(age: Castle, unit_type: Cav), stat: Atk, pct: 25),
     ],
 )
 ```
@@ -1899,29 +1911,33 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
 ### 24.4 Hero Power Record
 
 ```ron
-// data/hero_powers.ron (the FRANKS entry)
-[
-    (   // power 0: Inspiration
+// data/hero_powers.ron (the FRANKS entry of a map keyed by civ)
+"FRANKS": [
+    (
+        name: "Inspiration",
         condition: Always,
         effects: [HpDelta(amount: 20)],
         scope: SelfAndCardinalAdjOwn,
     ),
-    (   // power 1: Divine Purpose
+    (
+        name: "Divine Purpose",
         condition: Always,
         effects: [HpDelta(amount: 5)],
         scope: AllOwn,
     ),
-    (   // power 2: Blinding Faith (no combat effect: negative DefPct is ignored)
+    (   // No combat effect: negative DefPct is ignored.
+        name: "Blinding Faith",
         condition: HasVisibleEnemies,
         effects: [DefPct(pct: -25)],
         scope: VisibleEnemy,
     ),
-    (   // power 3: Weakened Resolve
+    (
+        name: "Weakened Resolve",
         condition: HasAdjOrDiagEnemies,
         effects: [HpDelta(amount: -25)],
         scope: AdjOrDiagEnemy,
     ),
-]
+],
 ```
 
 ### 24.5 Civilization Record
@@ -1929,30 +1945,22 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4).
 ```ron
 // data/civs.ron (one entry)
 (
-    id: FRANKS,
-    hero_unit: JOAN_OF_ARC,
-    special_unit: THROWING_AXEMEN,
-    special_unit_elite: ELITE_THROWING_AXEMEN,
-    hero_age_stats: [
-        (atk: 200, def: 350, cost_food:  500, cost_gold:  500),
-        (atk: 250, def: 400, cost_food:  500, cost_gold:  500),
-        (atk: 300, def: 450, cost_food:  750, cost_gold:  750),
-        (atk: 350, def: 500, cost_food: 1000, cost_gold: 1000),
-    ],
+    id: "FRANKS",
+    hero_unit: "JOAN_OF_ARC",
+    special_unit: "THROWING_AXEMEN",
+    special_unit_elite: "ELITE_THROWING_AXEMEN",
+    hero_age_stats: {
+        Dark: (atk: 200, def: 350, cost_food: 500, cost_gold: 500),
+        Feudal: (atk: 250, def: 400, cost_food: 500, cost_gold: 500),
+        Castle: (atk: 300, def: 450, cost_food: 750, cost_gold: 750),
+        Imperial: (atk: 350, def: 500, cost_food: 1000, cost_gold: 1000),
+    },
     cost_modifiers: [   // REQUIREMENTS.md §2.2
-        (target: Building(STABLE), food_delta:  -50, gold_delta:  -50),  // DIVERGENCE §18 #23 (no effect in the ROM)
+        (target: Building(STABLE), food_delta: -50, gold_delta: -50),  // DIVERGENCE §18 #23
         (target: Building(CASTLE), food_delta: -100, gold_delta: -100),
-        (target: Unit(KNIGHTS),    food_delta:  -10, gold_delta:  -10),
-        (target: Unit(CAVALIERS),  food_delta:  -10, gold_delta:  -10),
-        (target: Unit(PALADINS),   food_delta:  -10, gold_delta:  -10),
-        (target: Unit(MONKS),      food_delta:  -10, gold_delta:  -10),
-        (target: Unit(ELITE_MONKS),food_delta:  -10, gold_delta:  -10),
-        (target: Unit(CAMELS),        food_delta: 20, gold_delta: 20),
-        (target: Unit(HEAVY_CAMELS),  food_delta: 20, gold_delta: 20),
-        (target: Unit(HORSE_ARCHERS), food_delta: 20, gold_delta: 20),
-        (target: Unit(HEAVY_HORSE_ARCHERS), food_delta: 20, gold_delta: 20),
-        (target: Unit(SCORPIONS),       food_delta: 20, gold_delta: 20),
-        (target: Unit(HEAVY_SCORPIONS), food_delta: 20, gold_delta: 20),
+        (target: Unit("KNIGHTS"), food_delta: -10, gold_delta: -10),
+        // … CAVALIERS, PALADINS, MONKS, ELITE_MONKS −10; CAMELS, HEAVY_CAMELS, HORSE_ARCHERS,
+        // HEAVY_HORSE_ARCHERS, SCORPIONS, HEAVY_SCORPIONS +20
     ],
     resource_bonus: FoodIncomePct(pct: 5),
 )
@@ -1975,10 +1983,10 @@ All tests run under `cargo test` with no Godot, graphics, or network.
 - `systems::vision`: sight BFS accounts for `sight_cost`, `sight_boost`; SPIES reveals newly built enemy TC complexes.
 - `systems::income`: income at various HP percentages, relic income ±ILLUMINATION, trade rate per improvement level.
 - `systems::merge`: `merge_eligible` rejects mismatched kinds, full-HP units, non-owned units; `merge_result` HP cap; weighted `battles_entered` formula.
-- `data::registry`: `GameData::load` validates cross-references and rejects invalid records.
-- `data` tables: the hand-written tables (hero powers, tech effects, civ deltas and resource bonuses, matchups, ruins, events) match the REQUIREMENTS.md tables they come from (golden tests).
+- `data::registry` (`tests/data_load.rs`): the production data loads; `GameData::load` rejects invalid records (each check is exercised by editing one embedded file) and filters experimental records.
+- `data` tables (`tests/golden_requirements.rs`): every data table matches REQUIREMENTS.md. The tests parse the document's own tables (terrain, units, buildings, rosters and their `{TECH}` gates, Market pools, ages, civ deltas and bonuses, hero stats, techs, matchups, ruins, events, hero powers, abilities) and recompute the §13.4 score example from `scoring.ron`. Effects that the document gives only as prose are transcribed in the test next to the text they come from, and the test fails if that text changes.
 
-**Command integration tests** — construct minimal `GameState`, submit commands via `validate_command` + `apply_command`, assert resulting state. Covers: full combat round with ribbon accumulation; age advance (prerequisites, auto-upgrade, hero stats, tech grant); research (cost deduction, pending queue, effect application next turn); building capture (TC destruction + new TC transfers connected buildings); transport embark/disembark (including destruction with passengers); hero power activation (one per turn, blocks attack, condition, effect, StatMod and `turn_cost_mods` cleared at EndTurn); turn income with HP-scaled buildings; unit merge (initiator removed, HP capped, weighted `battles_entered`, `has_acted = true`).
+**Command integration tests** — construct minimal `GameState`, submit commands via `validate_command` + `apply_command`, assert resulting state. Covers: full combat round with ribbon accumulation; age advance (prerequisites, auto-upgrade, hero stats, tech grant); research (cost deduction, pending queue, effect application next turn); building capture (TC destruction + new TC transfers connected buildings); hero power activation (one per turn, blocks attack, condition, effect, StatMod and `turn_cost_mods` cleared at EndTurn); turn income with HP-scaled buildings; unit merge (initiator removed, HP capped, weighted `battles_entered`, `has_acted = true`).
 
 **Replay determinism tests:**
 
@@ -2003,7 +2011,9 @@ fn replay_is_deterministic() {
 }
 ```
 
-Maintain fixtures for at least: naval, conversion chains, wonder timer, hero respawn.
+Maintain fixtures for at least: ruins and random events (the main users of the game PRNG), conversion chains, wonder timer, hero respawn.
+
+**Naval tests** (`NAVAL` experiment, REQUIREMENTS.md §17) — built with the naval work, not part of the core suite, and run with `GameData::load([Experiment::Naval].into())`: transport embark/disembark (including destruction with passengers), Port spawning and repair, fish income, and a naval replay fixture.
 
 **Snapshot tests:** `insta` golden files for `BattleResult` and `TurnIncome`.
 
@@ -2014,7 +2024,7 @@ In `aok-engine/tests/fixtures/`:
 - `scenario_*.ron` — starting `GameState` + `Vec<Command>` sequence for integration and replay tests.
 - `*.snap` — golden output files for snapshot tests.
 
-`GameData::load_test()` loads the production files in `aok-engine/data/`; there is no separate test dataset.
+`GameData::load_test()` loads the production files in `aok-engine/data/` with no experiments; there is no separate test dataset.
 
 ### 25.4 Benchmarks
 

@@ -3,25 +3,33 @@
 
 use super::economy::{cancel_research, complete_building};
 use super::turn::end_turn;
+use super::units::{activate_power, convert, merge};
 use super::world::{
     add_food, add_gold, check_elimination, destroy_building, kill_unit, message, refresh_visibility,
 };
-use crate::command::{Command, CommandError, Resource};
+use crate::command::{Command, CommandError, RelicSource, Resource};
 use crate::data::GameData;
 use crate::data::ResourceCost;
 use crate::data::building::BuildingKind;
+use crate::data::hero_power::HeroPowerRecord;
 use crate::data::map::PickupKind;
 use crate::data::map::TilePos;
 use crate::data::tech::TechEffect;
 use crate::data::unit::{Ability, MAX_HP};
 use crate::events::{GameEvent, MessageKind};
 use crate::modifier::{CostKind, effective_cost, repair_cost};
+use crate::prng::PrngState;
 use crate::state::{AttackTarget, GameState, UnitId, UnitInstance};
 use crate::state::{
     BuildingId, BuildingInstance, PendingKind, PendingResearch, VictoryCondition, WonderTimer,
 };
 use crate::systems::building::{anchor_for, placement_valid, train_cost, training_offer};
 use crate::systems::combat::{BattleResult, can_attack, resolve_battle};
+use crate::systems::hero::can_activate;
+use crate::systems::monk::{
+    MergeResult, can_capture_from_church, can_capture_from_tile, can_convert, can_donate, can_heal,
+    can_merge,
+};
 use crate::systems::movement::{check_path, walk_path};
 use crate::systems::research::{ResearchError, can_advance, can_research};
 use crate::systems::target_owner;
@@ -55,6 +63,18 @@ pub(super) enum Checked {
         give: u32,
     },
     EndTurn,
+    Power(Box<(HeroPowerRecord, Vec<UnitId>)>),
+    Heal {
+        amount: u32,
+    },
+    /// The roll is drawn when the order is issued; `prng` is the generator after it.
+    Convert {
+        success: bool,
+        prng: PrngState,
+    },
+    Capture,
+    Donate,
+    Merge(MergeResult),
 }
 
 /// Gold or food per Goat and Coin pickup (REQUIREMENTS.md §4.4).
@@ -207,7 +227,65 @@ pub(super) fn check(
             afford(state, cost)?;
             Ok(Checked::AgeUp { cost })
         }
-        _ => Err(CommandError::NotImplemented),
+        Command::ActivateHeroPower {
+            hero_id,
+            power_index,
+        } => {
+            own_unit(state, *hero_id)?;
+            let (power, affected) = can_activate(state, data, *hero_id, *power_index)?;
+            Ok(Checked::Power(Box::new((power.clone(), affected))))
+        }
+        Command::Heal {
+            healer_id,
+            target_id,
+        } => {
+            own_unit(state, *healer_id)?;
+            unit_exists(state, *target_id)?;
+            let amount = can_heal(state, data, *healer_id, *target_id)?;
+            Ok(Checked::Heal { amount })
+        }
+        Command::Convert { monk_id, target_id } => {
+            own_unit(state, *monk_id)?;
+            unit_exists(state, *target_id)?;
+            let chance = can_convert(state, data, *monk_id, *target_id)?;
+            let mut prng = state.prng;
+            let roll = prng.pick_one(100) as i32;
+            Ok(Checked::Convert {
+                success: roll < chance,
+                prng,
+            })
+        }
+        Command::CaptureRelic { monk_id, from } => {
+            own_unit(state, *monk_id)?;
+            match from {
+                RelicSource::Tile => can_capture_from_tile(state, data, *monk_id)?,
+                RelicSource::Church(church) => {
+                    can_capture_from_church(state, data, *monk_id, *church)?
+                }
+            }
+            Ok(Checked::Capture)
+        }
+        Command::DonateRelic { monk_id, church_id } => {
+            own_unit(state, *monk_id)?;
+            can_donate(state, data, *monk_id, *church_id)?;
+            Ok(Checked::Donate)
+        }
+        Command::MergeUnit {
+            initiator_id,
+            target_id,
+        } => {
+            own_unit(state, *initiator_id)?;
+            unit_exists(state, *target_id)?;
+            Ok(Checked::Merge(can_merge(state, *initiator_id, *target_id)?))
+        }
+    }
+}
+
+fn unit_exists(state: &GameState, id: UnitId) -> Result<(), CommandError> {
+    if state.units.contains_key(&id) {
+        Ok(())
+    } else {
+        Err(CommandError::UnknownUnit)
     }
 }
 
@@ -280,6 +358,72 @@ pub(super) fn apply(
                 paid: cost,
             });
         }
+        (
+            Command::ActivateHeroPower {
+                hero_id,
+                power_index,
+            },
+            Checked::Power(p),
+        ) => {
+            let (power, affected) = *p;
+            activate_power(
+                state,
+                data,
+                *hero_id,
+                *power_index,
+                &power,
+                &affected,
+                events,
+            );
+        }
+        (
+            Command::Heal {
+                healer_id,
+                target_id,
+            },
+            Checked::Heal { amount },
+        ) => {
+            act(state, *healer_id);
+            let t = state.units.get_mut(target_id).expect("checked");
+            t.hp = (t.hp + amount).min(MAX_HP);
+        }
+        (Command::Convert { monk_id, target_id }, Checked::Convert { success, prng }) => {
+            state.prng = prng;
+            act(state, *monk_id);
+            if success {
+                convert(state, data, *monk_id, *target_id, events);
+            }
+        }
+        (Command::CaptureRelic { monk_id, from }, Checked::Capture) => {
+            act(state, *monk_id);
+            let m = state.units.get_mut(monk_id).expect("checked");
+            m.carried_relic = true;
+            let pos = m.pos.expect("checked");
+            match from {
+                RelicSource::Tile => {
+                    state.map.relics.remove(&pos);
+                }
+                RelicSource::Church(church) => {
+                    state.buildings.get_mut(church).expect("checked").has_relic = false;
+                }
+            }
+        }
+        (Command::DonateRelic { monk_id, church_id }, Checked::Donate) => {
+            act(state, *monk_id);
+            state.units.get_mut(monk_id).expect("checked").carried_relic = false;
+            state
+                .buildings
+                .get_mut(church_id)
+                .expect("checked")
+                .has_relic = true;
+        }
+        (
+            Command::MergeUnit {
+                initiator_id,
+                target_id,
+            },
+            Checked::Merge(r),
+        ) => merge(state, data, *initiator_id, *target_id, r, events),
         _ => unreachable!("check returned a result for another command"),
     }
 }

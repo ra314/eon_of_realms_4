@@ -642,7 +642,7 @@ All units, including heroes retrained at a Church, enter the map on the training
 ### 7.9 Unit Merging
 Two same-kind units owned by the same player (not just the same team), both below 100 HP and cardinally adjacent, may merge. (DIVERGENCE §18 #1)
 
-**Mechanic:** The player moves the initiator adjacent to the target, then selects Merge. The initiator is removed; the target gains HP (capped at 100). The target's `has_acted` is set to true.
+**Mechanic:** The player moves the initiator adjacent to the target, then selects Merge. The initiator is removed; the target gains HP (capped at 100). The target's `has_acted` is set to true. The merge uses the initiator's action, so a newly trained initiator cannot merge; a Transport carrying units cannot merge. If the initiator carries a relic, the target takes it, or it drops on the initiator's tile if the target already carries one (§10.2).
 
 **`battles_entered` after merge (health-weighted average):** (DIVERGENCE §18 #2)
 

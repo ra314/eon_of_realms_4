@@ -5,6 +5,7 @@ mod commands;
 pub mod economy;
 pub mod setup;
 pub mod turn;
+pub mod units;
 pub mod world;
 
 pub use setup::setup_match;

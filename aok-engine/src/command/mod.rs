@@ -8,6 +8,8 @@ use crate::data::{TechId, UnitKind};
 use crate::state::{AttackTarget, BuildingId, UnitId};
 use crate::systems::building::PlacementError;
 use crate::systems::combat::AttackError;
+use crate::systems::hero::HeroPowerError;
+use crate::systems::monk::{MergeError, MonkError};
 use crate::systems::movement::MoveError;
 use crate::systems::research::ResearchError;
 use serde::{Deserialize, Serialize};
@@ -137,6 +139,10 @@ pub enum CommandError {
     TileOccupied,
     #[error("the unit cap is reached")]
     UnitCap,
-    #[error("not implemented yet")]
-    NotImplemented,
+    #[error(transparent)]
+    HeroPower(#[from] HeroPowerError),
+    #[error(transparent)]
+    Monk(#[from] MonkError),
+    #[error(transparent)]
+    Merge(#[from] MergeError),
 }

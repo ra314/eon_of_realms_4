@@ -3,7 +3,9 @@
 
 pub mod building;
 pub mod combat;
+pub mod hero;
 pub mod income;
+pub mod monk;
 pub mod movement;
 pub mod research;
 pub mod vision;

@@ -115,33 +115,30 @@ aok-engine/src/
 │   ├── vision.rs         # sight_tiles(), unit_sight(), recompute_visibility()
 │   ├── combat.rs         # can_attack(), can_target(), resolve_battle(), preview_battle()
 │   ├── income.rs         # calculate_turn_income(), unit_cap()
-│   ├── tech.rs           # tech_cost(), tech_eligible(), apply_pending_research()
-│   ├── age.rs            # age_advance_eligible(), auto_upgrade_units()
-│   ├── hero.rs           # precompute_hero_context(), evaluate_power_condition()
-│   ├── conversion.rs     # resolve_conversion(), conversion_chance()
-│   ├── merge.rs          # merge_eligible(), merge_result()
+│   ├── research.rs       # can_research(), can_advance(), promotions()
+│   ├── hero.rs           # precompute_hero_context(), power_condition_met(), can_activate()
+│   ├── monk.rs           # can_heal(), convert_chance(), can_convert(), relic checks, can_merge()
 │   ├── ruin.rs           # resolve_ruin()
-│   ├── building.rs       # placement_valid(), castle_training_offer(), church_training_offer(),
-│   │                     # refresh_market_offer()
+│   ├── building.rs       # placement_valid(), training_offer(), refresh_market_offer()
 │   ├── scoring.rs        # compute_score()
 │   └── ai/
 │       ├── mod.rs
 │       ├── eval.rs       # static position evaluation
 │       └── personality.rs # Attila, Turtle, Ave decision trees
 ├── command/
-│   ├── mod.rs
-│   ├── types.rs          # Command enum
-│   ├── validate.rs       # validate_command() -> Result<(), CommandError>
-│   └── error.rs          # CommandError enum
+│   └── mod.rs            # Command enum, RelicSource, CommandError
 ├── mutation/
-│   └── apply.rs          # apply_command() — the single state mutation entry point;
-│                         # deactivate_dependents(), capture_dependents()
+│   ├── mod.rs            # validate_command(), apply_command() — the single state mutation entry point
+│   ├── commands.rs       # per-command check() (pure, shared with validate) and apply()
+│   ├── turn.rs           # start_of_turn(), end_turn()
+│   ├── setup.rs          # setup_match()
+│   ├── world.rs          # deaths, destruction, deactivate_dependents(), visibility, elimination
+│   ├── economy.rs        # construction, capture_dependents(), research, Market refresh
+│   └── units.rs          # activate_power(), convert(), merge()
 ├── events/
 │   └── mod.rs            # GameEvent, AudioEvent, MessageLogEntry, MessageKind, RuinOutcome
 ├── replay/
-│   ├── log.rs            # ActionEntry, ActionLog
-│   ├── session.rs        # GameSession: apply_command + log + save callback (§6.3a)
-│   └── playback.rs       # replay_to()
+│   └── mod.rs            # ActionEntry, ActionLog, GameSession (§6.3a), replay_to()
 ├── net/
 │   ├── protocol.rs       # ClientMessage, ServerMessage
 │   └── server.rs         # MatchServer
@@ -906,19 +903,25 @@ pub struct HeroPrecompute {
 }
 // "adj_diag" = the 8 tiles at Chebyshev distance 1, not an 8-tile radius.
 
-pub fn precompute_hero_context(state: &GameState, hero_id: UnitId) -> HeroPrecompute
-pub fn power_condition_met(precompute: &HeroPrecompute, condition: &PowerCondition) -> bool
+pub fn precompute_hero_context(state: &GameState, data: &GameData, hero_id: UnitId) -> HeroPrecompute
+pub fn power_condition_met(precompute: &HeroPrecompute, condition: PowerCondition) -> bool
 pub fn power_affected_units(
     state: &GameState, precompute: &HeroPrecompute,
-    scope: &PowerScope, hero_id: UnitId,
+    scope: PowerScope, hero_id: UnitId,
 ) -> Vec<UnitId>
+pub fn can_activate(state: &GameState, data: &GameData, hero_id: UnitId, index: u8)
+    -> Result<(&HeroPowerRecord, Vec<UnitId>), HeroPowerError>
+// mutation/units.rs
+pub fn activate_power(..)
 ```
+
+The power list is `hero_powers[civ]` for the civ whose `hero_unit` is the hero's kind. "In sight" uses the hero's sight without its tile's sight bonus (§8.2); "own" is the same owner, "enemy" another team. The lists are in unit-id order.
 
 `ActivateHeroPower` is valid only if the hero's `has_acted` is false, and it sets `has_acted` (one power per turn; no attack after, and none after attacking). Powers whose effects target units also need at least one affected unit. The handler calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` once. Effects:
 
 - `HpDelta`, `ResourceDelta`: applied once, nothing stored. Units reduced to 0 HP die. Gold and food are capped at 999,999.
 - `PurchaseCostDelta`, `ResearchCostDelta`: pushed onto `PlayerState.turn_cost_mods` (§7.4); applied only while the hero still stands on its owner's live, completed Town Center.
-- `AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsPct`: a `StatMod` (§5.3) on each affected unit, replacing any earlier one. `MoveDelta` also refills the unit's move points to `speed + delta`. Negative `AtkPct` / `DefPct` are stored but ignored by the modifier stack (Blinding Faith, Mongol Terror).
+- `AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsPct`: one `StatMod` (§5.3) per power, holding all of that power's stat effects, on each affected unit, replacing any earlier one. `MoveDelta` also refills the unit's move points to `speed + delta`. Negative `AtkPct` / `DefPct` are stored but ignored by the modifier stack (Blinding Faith, Mongol Terror).
 
 Everything stored is removed by `EndTurn`.
 
@@ -977,23 +980,27 @@ pub fn promotions(state: &GameState, data: &GameData, player: PlayerId, new_age:
 
 `promotions` returns `(unit, promoted_kind)` for each unit with a `promoted_unit` whose current record's `ages` contain the previous age but not `new_age` (REQUIREMENTS.md §3.3). The apply step swaps `kind`, ORs the new kind's `ages` into `age_bits`, and keeps HP, `battles_entered`, and position; a promoted unit that has not moved gets the new kind's move points. One step per advance. Hero stats follow from `hero_age_stats[age]` with no extra state, so every hero, Joan included, gains stats each age (REQUIREMENTS.md §18 #13). Market offers are refreshed after the age changes (§8.10).
 
-### 8.8 Unit Merge System (`systems/merge.rs`)
+### 8.8 Unit Merge, Healing, Conversion and Relics (`systems/monk.rs`)
 
 ```rust
-pub fn merge_eligible(state: &GameState, initiator_id: UnitId, target_id: UnitId) -> bool
+pub fn can_merge(state: &GameState, initiator_id: UnitId, target_id: UnitId) -> Result<MergeResult, MergeError>
 
-pub fn merge_result(initiator: &UnitInstance, target: &UnitInstance) -> MergeResult
-
-pub struct MergeResult {
-    pub surviving_id: UnitId,  // always the target
+pub struct MergeResult {                // the target survives
     pub new_hp:       u32,     // min(initiator.hp + target.hp, 100)
     pub new_battles:  u8,      // health-weighted average; see REQUIREMENTS.md §7.9
 }
+
+pub fn can_heal(state, data, healer_id, target_id) -> Result<u32, MonkError>      // HP healed
+pub fn convert_chance(state, data, monk: &UnitInstance, target: &UnitInstance) -> i32
+pub fn can_convert(state, data, monk_id, target_id) -> Result<i32, MonkError>     // the chance
+pub fn can_capture_from_tile / can_capture_from_church / can_donate(..) -> Result<(), MonkError>
 ```
 
-**Eligibility:** Same `UnitKind`, same player (not just same team), both `hp < 100`, initiator `has_acted = false` (may have moved), initiator cardinally adjacent to target.
+**Merge eligibility:** Same `UnitKind`, same player (not just same team), both `hp < 100`, initiator not newly trained, `has_acted = false` (may have moved) and carrying no passengers, initiator cardinally adjacent to target.
 
-**Post-merge:** target `has_acted = true`; initiator removed.
+**Post-merge:** target `has_acted = true` and its move ends; initiator removed. A relic the initiator carries passes to the target, or drops on the initiator's tile if the target carries one.
+
+**Conversion:** the check draws `roll = prng.pick_one(100)` from a copy of the game PRNG and returns the copy; apply stores it, so the roll is fixed when the order is issued and consumed whether the attempt succeeds or not. On success the target changes owner, keeps HP, battles and relic, and is done for the turn (`has_moved`, `has_acted`, 0 move points).
 
 ### 8.9 Training Offers (`systems/building.rs`)
 

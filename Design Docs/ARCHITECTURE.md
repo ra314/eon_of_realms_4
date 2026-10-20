@@ -58,6 +58,7 @@
 
 ```
 workspace/
+├── Maps/               # map files, JSON (§23.1)
 ├── aok-engine/         # Pure Rust game logic library (no Godot deps)
 │   └── data/           # static game data, one RON file per table (§24)
 ├── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust); not created until
@@ -89,6 +90,7 @@ aok-engine/src/
 │   ├── civ.rs            # CivRecord, HeroAgeStat, CostModifierEntry, ResourceBonus
 │   ├── hero_power.rs     # HeroPowerRecord, PowerCondition, PowerEffect, PowerScope
 │   ├── age.rs            # AgeAdvanceRecord
+│   ├── map.rs            # MapFile, TilePos: the JSON maps in Maps/ (§23)
 │   ├── random.rs         # RuinTable, EventTable
 │   ├── score.rs          # ScoreWeights
 │   ├── map_gen.rs        # procedural MapFile generation (§23.3)
@@ -1768,38 +1770,70 @@ On mission completion `aok-gdext` updates `PlayerProfile.campaign_progress` and 
 
 ### 23.1 MapFile Format
 
+Maps are JSON files in `Maps/` at the repository root, one per map, written by the map tooling; the file stem is the `MapId` (`arabia.txt` → `"arabia"`). The engine does no I/O: the caller reads the file and calls `MapFile::from_json(id, text, &data)` (`data/map.rs`), which parses and validates it.
+
+```json
+{
+  "description": "…",
+  "is_legacy": true,                       // a map from the original game
+  "map_size": "(34, 32)",                  // (width, height)
+  "game_map": [["PLAINS", "HILLS", …], …], // rows, top to bottom; TerrainType names
+  "resources": {"(11, 23)": "GOLD", …},    // "(x, y)" → FOOD, GOLD, RUINS, RELIC, GOAT, COINS or FISH
+  "spawn_positions": [                     // one object per starting position, in no particular order
+    {"(11, 11)": "VILLAGER", "(12, 10)": "MILITIA", "(12, 11)": "HERO"},
+    …
+  ]
+}
+```
+
+A spawn entry is a `UnitKind`, a `BuildingKind`, or `HERO`. It parses to:
+
 ```rust
 pub struct MapFile {
     pub id:                 MapId,
+    pub description:        String,
+    pub legacy:             bool,      // is_legacy
     pub width:              u16,
     pub height:             u16,
-    pub tiles:              Vec<TerrainType>,
-    pub starting_positions: Vec<StartingPosition>,  // 2–4, clockwise (REQUIREMENTS.md §13.2)
+    pub tiles:              Vec<TerrainType>,  // row-major, y * width + x
+    pub starting_positions: Vec<StartingPosition>,  // 2–4, file order (REQUIREMENTS.md §13.2)
     pub relics:             Vec<TilePos>,
     pub ruins:              Vec<TilePos>,
-    pub pickups:            Vec<(TilePos, PickupKind)>,
-    pub resource_tiles:     Vec<(TilePos, ResourceTileKind)>,
+    pub pickups:            Vec<(TilePos, PickupKind)>,        // GOAT, COINS
+    pub resource_tiles:     Vec<(TilePos, ResourceTileKind)>,  // FOOD → Wheat, GOLD → GoldDeposit
     pub fish:               Vec<TilePos>,  // NAVAL only; must be on NAVAL_ONLY terrain
 }
 
 pub struct StartingPosition {
-    pub pos:     TilePos,         // starting units are placed on and around it
-    pub objects: Vec<MapObject>,  // pre-placed units and buildings for whoever starts here, every mode
+    pub objects: Vec<MapObject>,  // everything placed for whoever starts here, every mode
 }
 
 pub struct MapObject {
-    pub kind: MapObjectKind,
     pub pos:  TilePos,  // building anchor for 2×2
+    pub kind: MapObjectKind,
 }
 
-pub enum MapObjectKind { Unit(UnitKind), Building(BuildingKind) }
+pub enum MapObjectKind {
+    Unit(UnitKind),
+    Building(BuildingKind),
+    Hero,  // the owner's hero when heroes are on, else a Militia (REQUIREMENTS.md §13.2)
+}
+
+impl MapFile {
+    /// 2 players on 4 positions: the best splits into opposite pairs (REQUIREMENTS.md §13.2).
+    pub fn opposite_pairings(&self) -> Vec<[(usize, usize); 2]>
+}
 ```
 
-Validated at load: positions in bounds, no overlapping special tiles, 2–4 starting positions, each on `buildings_allowed` terrain, `fish` tiles on `NAVAL_ONLY` terrain, `objects` on terrain their kind may occupy (buildings: `buildings_allowed` and resource tiles for Mills / Mines) with no two units or two buildings on one tile.
+`TilePos { x: u16, y: u16 }`, `PickupKind` and `ResourceTileKind` live in `data/map.rs` and are shared with `MapState` (§5.4).
+
+Validated at load (`MapError::Invalid` lists every problem): the grid is rectangular, 1–200 tiles a side and matches `map_size`; every terrain name exists; every position is on the map; resources are known kinds, FISH on `NAVAL_ONLY` terrain and the rest on land; there are 2–4 starting positions, none empty; spawned units are known kinds on land (a unit may start where its type cannot move, as two original maps do with a hero in Swamp); spawned buildings exist in this game's data, fit the terrain's `buildings_allowed` on every footprint tile, and Mills and Mines sit on Wheat and gold; no two units and no two buildings share a tile. A tile holds at most one resource by construction (JSON keys). Units may start on resource, Ruin and pickup tiles.
+
+`tests/maps.rs` loads every file in `Maps/`.
 
 ### 23.2 MapState Initialization
 
-`MapState::from_file(&MapFile)` copies terrain and pickups, relics, ruins and resource tiles; `units` and `buildings` start empty. `MatchInit`, outside campaign missions, assigns starting positions with the game PRNG before any other draw (REQUIREMENTS.md §13.2, §18 #22): with 2 players and 4 positions it draws one of the pairs (0, 2) and (1, 3), then which player takes which end; otherwise it draws a random subset of positions, one per player, in random order (partial Fisher–Yates). In campaign missions player i takes position i. It then places each player's starting units on and around their position, and that position's `objects`, owned by that player: buildings completed and active at 100 HP, units at 100 HP, promoted to the starting age (REQUIREMENTS.md §3.3). Objects of unassigned positions are not placed. It sets each player's food and gold to 1500, or to the mission's `initial_resources` in a campaign mission; nothing else overrides them.
+`MapState::from_file(&MapFile)` copies terrain and pickups, relics, ruins and resource tiles; `units` and `buildings` start empty. `MatchInit`, outside campaign missions, assigns starting positions with the game PRNG before any other draw (REQUIREMENTS.md §13.2, §18 #22): with 2 players and 4 positions it draws one pair from the splits that `opposite_pairings` returns, then which player takes which end; otherwise it draws a random subset of positions, one per player, in random order (partial Fisher–Yates). In campaign missions player i takes position i. It then places each assigned position's `objects`, owned by that player (`Hero` as the civ's `hero_unit`, or `MILITIA` with heroes off): buildings completed and active at 100 HP, units at 100 HP, promoted to the starting age (REQUIREMENTS.md §3.3). Objects of unassigned positions are not placed. It sets each player's food and gold to 1500, or to the mission's `initial_resources` in a campaign mission; nothing else overrides them.
 
 ### 23.3 Procedural Maps
 

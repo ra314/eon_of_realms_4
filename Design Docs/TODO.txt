@@ -146,6 +146,9 @@ Confirms each divergence is real.
   [ ] Category tech targets (§19 #16): confirm that cat=INF etc. match the
       unit's unit_type, so Villagers and Monks get Infantry techs (e.g.
       SCALE_MAIL on a Villager, CONSCRIPTION on a Villager's cost).
+  [ ] Pre-placed map objects (§19 #17): the ROM finding says two bonus-shop
+      maps give Castles and armies; the Maps/ files have no Castles
+      (agincourt, hastings: armies only; hannibals_crossing: player 2).
 
 
 2. AI system

@@ -27,6 +27,7 @@ The game logic will be a pure Rust library. The Godot front end will be a thin l
 
 ```
 workspace/
+├── Maps/         # freeplay maps, JSON, one per file
 ├── aok-engine/   # Pure Rust game logic (no Godot dependencies)
 │   └── data/     # game data, one RON file per table
 ├── aok-gdext/    # GDExtension bridge to Godot (input, rendering, scene tree); not created yet
@@ -55,6 +56,7 @@ Key principles:
 | [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, and automated validation against the original game. |
 | `Design Docs/*.csv` | Game data tables (units, heroes, buildings, terrain, techs, ages) dumped from the original ROM. |
 | `Design Docs/ROM Findings/` | Summary of the ROM decompilation findings that back the requirements (`ALL.md`, `T9.md`, `monks.md`). |
+| `Maps/` | The freeplay maps as JSON: terrain, resources and each start's units. `is_legacy` marks maps from the original game (ARCHITECTURE.md §23.1). |
 | `aok-engine/data/*.ron` | The engine's game data, generated once from the CSVs and edited by hand since (ARCHITECTURE.md §24). Golden tests keep it in line with REQUIREMENTS.md. |
 
 The full decompilation workspace (ROM extract, the scripts that generate the CSVs, the decoded string bank and the per-topic working notes) is kept outside this repository.

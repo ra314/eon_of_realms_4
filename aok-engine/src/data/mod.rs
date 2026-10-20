@@ -8,6 +8,7 @@ pub mod building;
 pub mod civ;
 mod flags;
 pub mod hero_power;
+pub mod map;
 pub mod random;
 pub mod registry;
 pub mod score;
@@ -120,4 +121,8 @@ string_id!(
 string_id!(
     /// A terrain type, e.g. `"PLAINS"`. Keys `terrain.ron`.
     TerrainType
+);
+string_id!(
+    /// A map, named after its file in `Maps/` without the extension, e.g. `"arabia"`.
+    MapId
 );

@@ -119,10 +119,10 @@ func _play_turn(game) -> void:
 			continue
 		if not acts.attacks.is_empty() and not args.has("preview"):
 			game.confirm_attack(acts.attacks[rng.randi() % acts.attacks.size()])
-			await _frames(40)
+			await _settle(game)
 		elif not acts.moves.is_empty():
 			game._do_move(_toward_enemy(game, acts.moves))
-			await _frames(60)
+			await _settle(game)
 		_check(game)
 	for b in game.view.buildings.duplicate():
 		if int(b.owner) != me:
@@ -159,9 +159,14 @@ func _toward_enemy(game, moves: Array) -> Dictionary:
 	return best
 
 
+## Waits until the move or battle animation is over.
+func _settle(game) -> void:
+	await _frames(2)
+	while game.busy:
+		await get_tree().process_frame
+
+
 func _check(game) -> void:
-	if game.busy:
-		await _frames(60)
 	if game.view.is_empty() or not game.view.has("units"):
 		_fail("empty view")
 

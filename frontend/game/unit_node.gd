@@ -9,18 +9,27 @@ const GRAY := preload("res://Assets/Grayscale.gdshader")
 const FIT := 0.86
 const TOKEN_FIT := 0.74
 
+## The sheets run at the original's 24 frames per second.
+const FPS := 24.0
+
 var unit: Dictionary = {}
 var sprite := Sprite2D.new()
+## Used instead of `sprite` when the unit has an animation sheet in its style.
+var anim := AnimatedSprite2D.new()
 var moving := false
 var token := false
+var _frames_for := ""
 
 
 func _init() -> void:
-	sprite.position = Vector2(T, T) / 2 - Vector2(0, 3)
 	var m := ShaderMaterial.new()
 	m.shader = GRAY
-	sprite.material = m
-	add_child(sprite)
+	for s in [sprite, anim]:
+		s.position = Vector2(T, T) / 2 - Vector2(0, 3)
+		s.material = m
+		add_child(s)
+	anim.visible = false
+	anim.animation_finished.connect(_back_to_idle)
 
 
 func set_unit(u: Dictionary) -> void:
@@ -32,9 +41,59 @@ func set_unit(u: Dictionary) -> void:
 		sprite.region_enabled = true
 		sprite.region_rect = used
 		sprite.scale = Vector2.ONE * (T * (TOKEN_FIT if token else FIT)) / maxf(used.size.x, used.size.y)
+	_set_frames(Art.unit_frames(u.kind, u.civ), u.kind + u.civ)
+	# As in the original, odd-numbered players' units face left.
+	var left := int(u.owner) % 2 == 1
+	sprite.flip_h = left
+	anim.flip_h = left
 	var done: bool = u.has_acted or u.newly_trained
 	(sprite.material as ShaderMaterial).set_shader_parameter("gray_percentage", 0.75 if done else 0.0)
+	if anim.visible:
+		if done and anim.animation == &"Idle":
+			anim.pause()
+		elif not done and not anim.is_playing():
+			anim.play()
 	queue_redraw()
+
+
+func _set_frames(frames: SpriteFrames, key: String) -> void:
+	if key == _frames_for:
+		return
+	_frames_for = key
+	anim.visible = frames != null and frames.has_animation(&"Idle")
+	sprite.visible = not anim.visible
+	if not anim.visible:
+		return
+	token = false
+	anim.sprite_frames = frames
+	var first := frames.get_frame_texture(&"Idle", 0)
+	var used := Art.used_rect(first)
+	anim.scale = Vector2.ONE * (T * FIT) / maxf(used.size.x, used.size.y)
+	# Centre the figure, not the frame.
+	anim.offset = first.get_size() / 2 - used.get_center()
+	anim.play(&"Idle")
+	_shuffle()
+
+
+## Plays `name` once (Attack, Build), then goes back to Idle. Returns its length in seconds.
+func play_once(name: StringName) -> float:
+	if not anim.visible or not anim.sprite_frames.has_animation(name):
+		return 0.0
+	anim.sprite_frames.set_animation_loop(name, false)
+	anim.play(name)
+	return anim.sprite_frames.get_frame_count(name) / FPS
+
+
+func _back_to_idle() -> void:
+	anim.play(&"Idle")
+	_shuffle()
+	if unit.get("has_acted", false) or unit.get("newly_trained", false):
+		anim.pause()
+
+
+## A random starting frame, so units with the same animation do not move in step.
+func _shuffle() -> void:
+	anim.frame = randi_range(0, anim.sprite_frames.get_frame_count(anim.animation) - 1)
 
 
 ## Walks the path (tile positions), then calls `done`.
@@ -48,15 +107,21 @@ func walk(path: Array, done: Callable) -> void:
 		done.call())
 
 
-## A short lunge toward `toward` and a flash, for a battle.
-func strike(toward: Vector2) -> void:
+## A battle strike: the Attack animation if the unit has one, else a short lunge toward
+## `toward`; and a flash. Returns how long it takes.
+func strike(toward: Vector2) -> float:
+	var f := create_tween()
+	var target: CanvasItem = anim if anim.visible else sprite
+	f.tween_property(target, "self_modulate", Color(2, 1.6, 1.6), 0.06)
+	f.tween_property(target, "self_modulate", Color.WHITE, 0.2)
+	var length := play_once(&"Attack")
+	if length > 0.0:
+		return length
 	var start := position
 	var tw := create_tween()
 	tw.tween_property(self, "position", start + (toward - start).limit_length(14.0), 0.08)
 	tw.tween_property(self, "position", start, 0.12)
-	var f := create_tween()
-	f.tween_property(sprite, "self_modulate", Color(2, 1.6, 1.6), 0.06)
-	f.tween_property(sprite, "self_modulate", Color.WHITE, 0.2)
+	return 0.2
 
 
 func _draw() -> void:

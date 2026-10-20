@@ -15,6 +15,8 @@ const HEAL_COLOR := Color("5fdc5a")
 const CONVERT_COLOR := Color("ffd84a")
 const MERGE_COLOR := Color("4ae0e0")
 const BUILD_COLOR := Color("ff9a2a")
+## Delay before the second strike of a battle, as in the original.
+const COUNTER_DELAY := 0.35
 
 var terrain_layer: Node2D
 var board: Node2D
@@ -94,6 +96,11 @@ func submit_action(action: Dictionary) -> bool:
 		hud.show_toast(str(r.error), true)
 		refresh()
 		return false
+	var cmd = action.command
+	if cmd is Dictionary and (cmd.has("BuildBuilding") or cmd.has("RepairBuilding") or cmd.has("FinishBuilding")):
+		var builder = board.unit_nodes.get(int(cmd.values()[0].builder_id))
+		if builder:
+			builder.play_once(&"Build")
 	_after(r.events)
 	return true
 
@@ -328,17 +335,32 @@ func confirm_attack(a: Dictionary) -> void:
 		refresh()
 		return
 	busy = true
-	if attacker:
-		attacker.strike(target_pos)
-		_float_text(attacker.position, int(a.attacker_hp) - int(a.breakdown.attacker.current_hp))
 	var defender = board.unit_nodes.get(int(a.target.get("unit", -1)))
-	if defender:
-		defender.strike(attacker.position if attacker else target_pos)
-	_float_text(target_pos, int(a.defender_hp) - int(a.breakdown.defender.current_hp))
-	_spark(target_pos)
-	await get_tree().create_timer(0.45).timeout
+	var attacker_pos: Vector2 = attacker.position if attacker else target_pos
+	# The first striker, then the other side's strike after a beat (the original's 0.35 s).
+	var first = defender if a.defender_first else attacker
+	var second = attacker if a.defender_first else (defender if a.countered else null)
+	var attacker_loss := int(a.attacker_hp) - int(a.breakdown.attacker.current_hp)
+	var defender_loss := int(a.defender_hp) - int(a.breakdown.defender.current_hp)
+	var length := _strike(first, attacker, target_pos, attacker_pos, attacker_loss, defender_loss)
+	if second:
+		await get_tree().create_timer(COUNTER_DELAY).timeout
+		length = maxf(length - COUNTER_DELAY, _strike(second, attacker, target_pos, attacker_pos, attacker_loss, defender_loss))
+	await get_tree().create_timer(maxf(length, 0.45)).timeout
 	busy = false
 	_after(r.events)
+
+
+## One side's strike: its animation, and a spark and the HP change on the side it hits.
+func _strike(striker, attacker, target_pos: Vector2, attacker_pos: Vector2, attacker_loss: int, defender_loss: int) -> float:
+	var hits_defender: bool = striker == attacker
+	var hit_pos := target_pos if hits_defender else attacker_pos
+	var length := 0.0
+	if striker:
+		length = striker.strike(hit_pos)
+	_spark(hit_pos)
+	_float_text(hit_pos, defender_loss if hits_defender else attacker_loss)
+	return length
 
 
 func _float_text(at: Vector2, delta: int) -> void:

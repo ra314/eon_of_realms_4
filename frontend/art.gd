@@ -72,6 +72,18 @@ static func unit_texture(kind: String, civ: String) -> Texture2D:
 	return _styled("res://Assets/Units/Sprites/" + file_name(kind), civ)
 
 
+## The unit's animations (Idle, Attack, and Build for Villagers), if it has a sheet in its style.
+static func unit_frames(kind: String, civ: String) -> SpriteFrames:
+	kind = UNIT_FALLBACK.get(kind, kind)
+	var base := "res://Assets/Units/Animations/" + file_name(kind)
+	for path in [base + "_" + CIV_STYLES.get(civ, "Briton") + ".tres", base + ".tres"]:
+		if not _cache.has(path):
+			_cache[path] = load(path) if ResourceLoader.exists(path) else null
+		if _cache[path] is SpriteFrames:
+			return _cache[path]
+	return null
+
+
 static func building_texture(kind: String, civ: String, complete: bool) -> Texture2D:
 	if not complete:
 		match kind:

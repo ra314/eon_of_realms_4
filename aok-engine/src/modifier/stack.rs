@@ -538,7 +538,8 @@ fn type_advantage(
         .unwrap_or(0)
 }
 
-fn unit_matches(pred: &UnitTargetPredicate, rec: &UnitRecord, owner_age: Age) -> bool {
+/// Whether a tech target predicate covers a unit of this record, for an owner in `owner_age`.
+pub(crate) fn unit_matches(pred: &UnitTargetPredicate, rec: &UnitRecord, owner_age: Age) -> bool {
     match pred {
         UnitTargetPredicate::All => true,
         UnitTargetPredicate::Type(t) => rec.unit_type == *t,

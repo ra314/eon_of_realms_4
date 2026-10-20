@@ -1,0 +1,18 @@
+// Score weights, by hand from REQUIREMENTS.md §13.4 and ARCHITECTURE.md §21 (ROM game file
+// 0x732). The ROM values are Q8, stored here as numerators over 256.
+(
+    category_cap: 9999,
+    per_unit: 19200,                // 75 × 256
+    per_military_point: 38400,      // 150 × 256
+    per_military_tech: 17408,       // 68 × 256
+    per_damage_to_unit: 38,
+    per_damage_to_building: 76,
+    per_max_villager: 46848,        // 183 × 256
+    per_max_market: 81920,          // 320 × 256
+    per_economy_tech: 28416,        // 111 × 256
+    per_income: 128,
+    per_treasury: 64,
+    per_tech: 43392,                // 169.5 × 256
+    full_exploration: 1920000,      // 7500 × 256
+    per_ruin: 80640,                // 315 × 256
+)

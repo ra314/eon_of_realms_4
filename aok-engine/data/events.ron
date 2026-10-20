@@ -1,0 +1,18 @@
+// Random events, by hand from REQUIREMENTS.md §12.1. One is picked with equal odds.
+// Every player gets them, AI included (DIVERGENCE §18 #16); never in campaigns.
+(
+    chance_pct: 12,
+    first_round: 3,
+    events: [
+        (kind: Drought, effect: IncomePct(food_pct: -50, gold_pct: 0)),
+        (kind: BountifulHarvest, effect: IncomePct(food_pct: 50, gold_pct: 0)),
+        (kind: FoolsGold, effect: IncomePct(food_pct: 0, gold_pct: -50)),
+        (kind: GoldRush, effect: IncomePct(food_pct: 0, gold_pct: 50)),
+        (kind: HappySerfs, effect: IncomePct(food_pct: 25, gold_pct: 25)),
+        (kind: RebelSerfs, effect: IncomePct(food_pct: -25, gold_pct: -25)),
+        (kind: BirthBoom, effect: SpawnOnTownCenters(unit: "VILLAGER")),
+        (kind: Plague, effect: HpDeltaAllOwn(amount: -5)),
+        (kind: GoodOmen, effect: Omen(pct: 5)),
+        (kind: IllOmen, effect: Omen(pct: -5)),
+    ],
+)

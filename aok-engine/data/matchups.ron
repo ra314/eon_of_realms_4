@@ -1,0 +1,12 @@
+// Type-advantage table, by hand from REQUIREMENTS.md §9.5 (source: ROM type table).
+// Added to the striker's ATK %; a unit adds (its own type vs the striker's type) to its DEF %.
+// Unlisted pairs are 0.
+[
+    (attacker: Rgd, target: AnyBuilding, pct: -50),
+    (attacker: Cav, target: Type(Inf), pct: 33),
+    (attacker: Cav, target: Type(Rgd), pct: 33),
+    (attacker: Cav, target: AnyBuilding, pct: -50),
+    (attacker: Inf, target: Type(Siege), pct: 33),
+    (attacker: Inf, target: AnyBuilding, pct: 33),
+    (attacker: Siege, target: AnyBuilding, pct: 50),
+]

@@ -1,0 +1,18 @@
+// Ruin outcomes, by hand from REQUIREMENTS.md §12.2.
+(
+    outcomes: [
+        (outcome: StoredFood, weight: 35),
+        (outcome: HiddenGold, weight: 35),
+        (outcome: LoyalFollower, weight: 10),
+        (outcome: Wisdom, weight: 5),
+        (outcome: UnitLost, weight: 15),
+    ],
+    stored_food: 200,
+    hidden_gold: 200,
+    follower_by_age: {
+        Dark: "MILITIA",
+        Feudal: "MEN_AT_ARMS",
+        Castle: "LONGSWORDSMEN",
+        Imperial: "LONGSWORDSMEN",
+    },
+)

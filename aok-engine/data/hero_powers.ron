@@ -1,0 +1,134 @@
+// Hero powers per civilization, by hand from REQUIREMENTS.md §8.3 (source: heroes.csv).
+// Index in each list = power slot. Cost deltas are signed: negative is a discount.
+{
+    "FRANKS": [
+        (
+            name: "Inspiration",
+            condition: Always,
+            effects: [HpDelta(amount: 20)],
+            scope: SelfAndCardinalAdjOwn,
+        ),
+        (
+            name: "Divine Purpose",
+            condition: Always,
+            effects: [HpDelta(amount: 5)],
+            scope: AllOwn,
+        ),
+        (   // No combat effect: negative DefPct is ignored.
+            name: "Blinding Faith",
+            condition: HasVisibleEnemies,
+            effects: [DefPct(pct: -25)],
+            scope: VisibleEnemy,
+        ),
+        (
+            name: "Weakened Resolve",
+            condition: HasAdjOrDiagEnemies,
+            effects: [HpDelta(amount: -25)],
+            scope: AdjOrDiagEnemy,
+        ),
+    ],
+    "JAPANESE": [
+        (
+            name: "Pillage",
+            condition: Always,
+            effects: [AtkVsPct(target: Buildings([MILL, MINE, FARM]), pct: 50)],
+            scope: AllOwn,
+        ),
+        (
+            name: "Warrior Code",
+            condition: IsOnTownCenter,
+            effects: [PurchaseCostDelta(food: -20, gold: -20)],
+            scope: SelfOnly,
+        ),
+        (
+            name: "Guard",
+            condition: HasAdjacentOwn,
+            effects: [AtkPct(pct: 33), DefPct(pct: 33)],
+            scope: CardinalAdjOwn,
+        ),
+        (
+            name: "Inspiring General",
+            condition: Always,
+            effects: [HpDelta(amount: 15)],
+            scope: SelfAndCardinalAdjOwn,
+        ),
+    ],
+    "MONGOLS": [
+        (
+            name: "Patron of the Arts",
+            condition: IsOnTownCenter,
+            effects: [ResearchCostDelta(food: -50, gold: -50)],
+            scope: SelfOnly,
+        ),
+        (
+            name: "Nomadic Travel",
+            condition: HasAdjDiagOwn,
+            effects: [MoveDelta(delta: 5)],
+            scope: AdjDiagOwn,
+        ),
+        (
+            name: "Overwhelming Siege",
+            condition: HasVisibleOwn,
+            effects: [AtkVsPct(target: AnyBuilding, pct: 33)],
+            scope: VisibleOwn,
+        ),
+        (   // No combat effect: negative DefPct is ignored.
+            name: "Mongol Terror",
+            condition: HasVisibleEnemies,
+            effects: [DefPct(pct: -25)],
+            scope: VisibleEnemy,
+        ),
+    ],
+    "SARACENS": [
+        (
+            name: "Benefactor",
+            condition: IsOnTownCenter,
+            effects: [ResourceDelta(food: 0, gold: 100)],
+            scope: SelfOnly,
+        ),
+        (
+            name: "Rain of Arrows",
+            condition: HasVisibleOwnRanged,
+            effects: [AtkPct(pct: 33)],
+            scope: VisibleOwnRanged,
+        ),
+        (
+            name: "Aura of Invincibility",
+            condition: HasVisibleOwn,
+            effects: [DefPct(pct: 33)],
+            scope: VisibleOwn,
+        ),
+        (
+            name: "Hit and Run",
+            condition: HasAdjacentOwn,
+            effects: [MoveDelta(delta: 2), AtkPct(pct: 25)],
+            scope: CardinalAdjOwn,
+        ),
+    ],
+    "BRITONS": [
+        (
+            name: "Reckless and Fierce",
+            condition: HasAdjOrDiagEnemies,
+            effects: [HpDelta(amount: -20)],
+            scope: AdjOrDiagEnemy,
+        ),
+        (
+            name: "Superb Leader",
+            condition: HasVisibleOwn,
+            effects: [AtkPct(pct: 25)],
+            scope: VisibleOwn,
+        ),
+        (
+            name: "Recruit for the Cause",
+            condition: IsOnTownCenter,
+            effects: [PurchaseCostDelta(food: -20, gold: -20)],
+            scope: SelfOnly,
+        ),
+        (
+            name: "Firing Line",
+            condition: HasVisibleOwnRanged,
+            effects: [RangeDelta(delta: 1)],
+            scope: VisibleOwnRanged,
+        ),
+    ],
+}

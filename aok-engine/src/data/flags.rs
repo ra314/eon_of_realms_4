@@ -88,9 +88,13 @@ impl<F: Flag + fmt::Debug> fmt::Debug for FlagSet<F> {
     }
 }
 
+/// Human-readable formats (RON, JSON) get a list of flags; binary formats (saves) the raw mask.
 impl<F: Flag + Serialize> Serialize for FlagSet<F> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(None)?;
+        if !serializer.is_human_readable() {
+            return serializer.serialize_u32(self.bits);
+        }
+        let mut seq = serializer.serialize_seq(Some(self.iter().count()))?;
         for flag in self.iter() {
             seq.serialize_element(&flag)?;
         }
@@ -100,6 +104,19 @@ impl<F: Flag + Serialize> Serialize for FlagSet<F> {
 
 impl<'de, F: Flag + Deserialize<'de>> Deserialize<'de> for FlagSet<F> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if !deserializer.is_human_readable() {
+            let bits = u32::deserialize(deserializer)?;
+            let valid = F::ALL.iter().fold(0, |m, f| m | f.bit());
+            if bits & !valid != 0 {
+                return Err(serde::de::Error::custom(format!(
+                    "invalid flag bits {bits:#x}"
+                )));
+            }
+            return Ok(Self {
+                bits,
+                _flag: PhantomData,
+            });
+        }
         Ok(Vec::<F>::deserialize(deserializer)?.into_iter().collect())
     }
 }
@@ -114,5 +131,14 @@ mod tests {
         let text = ron::to_string(&set).unwrap();
         assert_eq!(text, "[Feudal,Castle]");
         assert_eq!(ron::from_str::<AgeSet>(&text).unwrap(), set);
+    }
+
+    #[test]
+    fn round_trips_through_bincode_as_a_mask() {
+        let set = AgeSet::from([Age::Castle, Age::Feudal]);
+        let bytes = bincode::serialize(&set).unwrap();
+        assert_eq!(bytes, 0b0110u32.to_le_bytes());
+        assert_eq!(bincode::deserialize::<AgeSet>(&bytes).unwrap(), set);
+        assert!(bincode::deserialize::<AgeSet>(&0b1_0000u32.to_le_bytes()).is_err());
     }
 }

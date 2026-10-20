@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-> **Status: backend implementation started.** The requirements and architecture are written. The engine crate so far holds only the static game data and its loader; no game rules run yet, and nothing here is playable.
+> **Status: backend implementation started.** The requirements and architecture are written. The engine crate so far has the game data and map loaders, the match state and its save format, the PRNG, and the modifier stack (effective ATK, DEF, range and costs). No turn or command runs yet, and nothing here is playable.
 
 This is an unofficial fan project, not affiliated with or endorsed by Microsoft, Backbone Entertainment or Majesco. *Age of Empires* and *The Age of Kings* are trademarks of their owners.
 
@@ -65,7 +65,7 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 
 1. ✅ Requirements document (v1.12)
 2. ✅ Architecture document (v1.43)
-3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: workspace, CI and the data layer are done)
+3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG and modifier stack done; systems and commands next)
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system
 6. End-to-end test suite

@@ -40,7 +40,7 @@
 
 **No hardcoded game rules.** Terrain costs, unit stats, abilities, tech effects, hero powers, building rosters, civ bonuses — all are data records loaded at startup. Adding a unit, terrain type, tech, civ, or ability means adding a data record, not editing logic.
 
-**Single modifier stack.** All stat and resource mutations share one `ModifierSource` enum and one set of composition functions. Three query surfaces cover the full domain: `effective_atk`/`effective_def` (combat stats), `calculate_turn_income` (income), and `effective_cost` (training/research costs). All three call `collect_modifiers`.
+**Single modifier stack.** All stat and resource mutations share one `ModifierSource` enum and one set of composition functions. The query surfaces live in `modifier/`: `effective_atk` / `effective_def` / `effective_range` (combat stats, built from `atk_modifiers` / `def_modifiers`) and `effective_cost` (every price). `calculate_turn_income` (§8.5) reads tech and civ income terms the same way. No other code adds a percentage or a cost term.
 
 **Pure functions over state.** Combat, pathfinding, income, and cost computation take `&GameState` + `&GameData` and return results. They never mutate state.
 
@@ -95,17 +95,19 @@ aok-engine/src/
 │   ├── score.rs          # ScoreWeights
 │   ├── map_gen.rs        # procedural MapFile generation (§23.3)
 │   └── registry.rs       # GameData — the single owned collection of all records
+├── prng.rs               # PrngState: the game PRNG (§15)
 ├── state/
-│   ├── mod.rs
-│   ├── game_state.rs     # GameState (root), MatchConfig, ExperimentFlags
+│   ├── mod.rs            # UnitId, BuildingId, PlayerId, TeamId, AttackTarget
+│   ├── game_state.rs     # GameState (root), MatchConfig, PlayerConfig, WonderTimer
 │   ├── player_state.rs   # PlayerState: resources, age, techs, unit cap
 │   ├── map_state.rs      # MapState: 2D grid of TileState
 │   ├── unit_state.rs     # UnitInstance: id, kind, owner, hp, pos, ribbons, status
-│   └── building_state.rs # BuildingInstance: id, kind, owner, hp, pos
+│   └── building_state.rs # BuildingInstance, MarketOffer
 ├── modifier/
 │   ├── mod.rs
 │   ├── source.rs         # ModifierSource enum
-│   └── stack.rs          # collect_modifiers(), effective_stat(), effective_cost()
+│   ├── stack.rs          # apply_pct(), atk_modifiers(), def_modifiers(), effective_atk/def/range()
+│   └── cost.rs           # CostKind, effective_cost(), repair_cost()
 ├── systems/
 │   ├── movement.rs       # find_path(), reachable_tiles(), path_movement_cost()
 │   ├── vision.rs         # recompute_visibility(), sight_budget_bfs()
@@ -133,9 +135,7 @@ aok-engine/src/
 │   └── apply.rs          # apply_command() — the single state mutation entry point;
 │                         # deactivate_dependents(), capture_dependents()
 ├── events/
-│   ├── mod.rs
-│   ├── audio.rs          # AudioEvent enum
-│   └── message.rs        # MessageLogEntry, MessageKind
+│   └── mod.rs            # GameEvent, AudioEvent, MessageLogEntry, MessageKind, RuinOutcome
 ├── replay/
 │   ├── log.rs            # ActionEntry, ActionLog
 │   ├── session.rs        # GameSession: apply_command + log + save callback (§6.3a)
@@ -144,8 +144,7 @@ aok-engine/src/
 │   ├── protocol.rs       # ClientMessage, ServerMessage
 │   └── server.rs         # MatchServer
 └── serial/
-    ├── save.rs           # bincode encode/decode wrappers
-    └── debug.rs          # JSON / RON helpers
+    └── mod.rs            # encode() / decode(): bincode with FORMAT_VERSION in front
 
 aok-gdext/src/
 └── bridge.rs             # Godot class registration, input → Command translation,
@@ -233,6 +232,7 @@ pub struct UnitRecord {
     pub abilities:    AbilitySet,
     pub promoted_unit:Option<UnitKind>,
     pub category:     UnitCategory,  // Infantry, Cavalry, Ranged, Siege, Naval, Villager, Monk
+    pub combat_unit:  bool,          // ROM CombatUnit; false for Villager, Monk, Elite Monk (§7.2)
     pub convert_rate: u8,            // base conversion %: Monk 20, Elite Monk 40, else 0
     pub heal_amount:  u8,            // HP per heal: Monk 20, Elite Monk 30, else 0
     pub unconvertible:bool,          // heroes, Monks, mercenaries, civ specials
@@ -432,7 +432,7 @@ pub struct GameState {
     pub prng:             PrngState,    // game PRNG; see §15
     pub round_number:     u32,          // starts at 1; incremented in EndTurn when active_player wraps
     pub active_player:    PlayerId,
-    pub players:          [PlayerState; 4],
+    pub players:          Vec<PlayerState>,  // indexed by PlayerId; one per player_configs entry
     pub map:              MapState,
     pub units:            BTreeMap<UnitId, UnitInstance>,
     pub buildings:        BTreeMap<BuildingId, BuildingInstance>,
@@ -445,6 +445,8 @@ pub struct GameState {
 ```
 
 Transient hero-power effects live as `StatMod`s on the affected units (§5.3, §8.4).
+
+`GameState::new(config, &map, &data)` builds the state before `MatchInit`: one `PlayerState` per `PlayerConfig` with 1500 food and gold, the map's terrain and features, all-Blackmap visibility per team, no units or buildings, and the PRNG seeded from `config.seed`. It rejects 0 or more than 4 players, unknown civs and maps with fewer starting positions than players.
 
 **ID allocation.** `next_unit_id` and `next_building_id` are the only source of new IDs. Both start at 1; 0 is a sentinel.
 
@@ -470,8 +472,6 @@ pub struct PlayerState {
     pub gold:               u32,
     pub researched_techs:   BTreeSet<TechId>,
     pub unit_cap:           u32,            // cached; recomputed on income events
-    pub tc_count:           u8,             // cached; updated on build/destroy
-    pub trade_improvements: u8,             // researched trade techs; owning a Market adds 1 at query time
     pub turn_cost_mods:     Vec<TurnCostMod>,  // hero-power cost deltas; cleared by EndTurn (§7.4)
     pub pending_research:   Option<PendingResearch>,  // one tech or age advance at a time (§8.6)
     pub omen_pct:           i32,  // random-event omen: 0, +5 or −5; cleared at the player's StartOfTurn (§6.4)
@@ -502,22 +502,24 @@ pub struct UnitInstance {
     pub battles_entered:      u8,
     pub has_moved:            bool,
     pub has_acted:            bool,
+    pub move_points:          u32,              // left this turn; refilled at StartOfTurn and by move powers
     pub is_newly_trained:     bool,             // cleared, with +50 HP, at the owner's next StartOfTurn
     pub carried_relic:        bool,
     pub transport_passengers: Vec<UnitId>,
     pub embarked_in:          Option<UnitId>,
-    pub stat_mods:            Vec<StatMod>,
+    pub stat_mod:             Option<StatMod>,  // at most one; a new power replaces it
 }
 
 /// Hero-power modifier. Attached at activation, removed by EndTurn (§6.4).
-/// A unit holds at most one: a new power replaces it (values are assigned, not added).
+/// Values are assigned, not added.
 pub struct StatMod {
     pub atk_pct:     i32,
     pub def_pct:     i32,
     pub move_delta:  i32,
     pub range_delta: i32,
     pub vs:          Option<MatchupTarget>,  // atk_pct applies only against this target
-    pub source:      ModifierSource,         // for BattleBreakdown label
+    pub hero:        UnitId,                 // the hero and power that set it, for the breakdown
+    pub power_index: u8,
 }
 ```
 
@@ -675,39 +677,40 @@ Each player's turn is a sequence of `apply_command` calls:
 
 ### 7.1 ModifierSource
 
+One labelled term of an ATK or DEF percentage sum; the battle breakdown lists them (§18.4). Zero terms are left out.
+
 ```rust
 pub enum ModifierSource {
-    TerrainDef        { pct: i32 },  // only when the defender's owner is not the active player
-    BuildingOccupied  { pct: i32 },  // unit on a completed building (any owner) with defense_boost > 0:
-                                      // replaces TerrainDef; same active-player rule
-    TerrainRange      { delta: i32 },  // only when attack_range + hero RangeDelta >= 2 (REQUIREMENTS.md §9.1)
-    GarrisonRange     { delta: i32 },  // +garrison_range_bonus on a completed Tower / Castle; same >= 2 rule;
-                                      // only when MatchConfig.garrison_bonus (REQUIREMENTS.md §18 #17)
-    AbilityMatchup    { pct: i32 },  // ANTI_CAVALRY, SCARES_HORSES, CAUSES_FEAR,
-                                      // PLAINS_CHARGE, DESERT_CHARGE, WOODSMAN
-    TypeAdvantage     { pct: i32 },  // matchup table, ATK and DEF (§7.3)
-    TechBonus         { pct: i32 },  // incl. AtkVsBuildingsPct against buildings
-    BuildingTechBonus { pct: i32 },  // BuildingDefPct tech effects
-    AdjacentTower     { count: u8 }, // buildings: +25% DEF per cardinally adjacent completed Tower, any owner, no cap
-    HeroPowerBonus    { pct: i32 },  // stored as StatMod.source; see §5.3; ignored when negative
-    VeteranBonus      { ribbons: u8 },
-    VolleyBonus       { pct: i32 },  // VOLLEY: +33% if pre-battle hp >= 50
-    EventOmen         { pct: i32 },  // owner's PlayerState.omen_pct, on any player's turn (REQUIREMENTS.md §12.1)
-    GarrisonBonus     { pct: i32 },  // ATK only: striker on a completed building with garrison_atk_pct > 0, any owner,
-                                      // active or not; only when MatchConfig.garrison_bonus (REQUIREMENTS.md §9.4)
+    TypeAdvantage  { pct: i32 },                  // §9.5 table, or a researched naval MatchupOverride
+    Ability        { ability: Ability, pct: i32 },// charges, SCARES_HORSES, VOLLEY, WOODSMAN, ANTI_CAVALRY,
+                                                  // CAUSES_FEAR (−25)
+    Tech           { tech: TechId, pct: i32 },    // UnitStatPct, AtkVsBuildingsPct vs buildings, BuildingDefPct
+    Veteran        { ribbons: u8, pct: i32 },     // +15 per ribbon
+    HeroPower      { pct: i32 },                  // the unit's StatMod; only positive values
+    Garrison       { pct: i32 },                  // ATK only; MatchConfig.garrison_bonus (REQUIREMENTS.md §18 #17)
+    EventOmen      { pct: i32 },                  // owner's omen_pct, on any player's turn; units only
+    Terrain        { pct: i32 },                  // defending unit's tile, owner not the active player
+    BuildingTile   { pct: i32 },                  // completed, active building there with defense_boost > 0:
+                                                  // replaces Terrain; same active-player rule
+    AdjacentTowers { count: u8, pct: i32 },       // buildings: +25 per orthogonally adjacent completed,
+                                                  // active Tower, any owner, no cap
 }
 ```
+
+Range is computed separately (`effective_range`, §7.2).
 
 ### 7.2 Effective Stat Calculation
 
 ```rust
-/// Effective attack stat incorporating all modifier sources.
+/// Effective attack stat incorporating all modifier sources. `target: None` leaves out
+/// target-dependent terms (info screens).
 pub fn effective_atk(
     state:       &GameState,
     data:        &GameData,
     unit_id:     UnitId,
-    target:      Option<&AttackTarget>,
-    is_counter:  bool,          // charges apply only to the initiating strike
+    target:      Option<AttackTarget>,
+    is_counter:  bool,          // charges apply only to the initiating strike; Woodsman tests the
+                                // striker's own tile on a counter
 ) -> u32
 
 /// Effective defense stat for a unit or building.
@@ -717,18 +720,23 @@ pub fn effective_atk(
 ///   Buildings are never affected by ability matchup modifiers, type advantage or terrain DEF.
 ///
 /// Unit DEF on a building tile:
-///   Uses building.defense_boost instead of terrain DEF (when > 0).
+///   Uses building.defense_boost instead of terrain DEF (when > 0 and the building is completed and active).
 ///   All other unit DEF modifiers (abilities, tech, StatMods, veterans) apply normally.
-///   If the opponent is not a combat unit (e.g. a Villager), the unit's DEF % total is 0.
+///   If the striker is not a combat unit (`UnitRecord.combat_unit` false: Villagers, Monks), the
+///   defender's DEF % total is 0, for units and buildings alike.
 pub fn effective_def(
     state:    &GameState,
     data:     &GameData,
-    target:   &AttackTarget,
-    opponent: Option<&AttackTarget>,
+    target:   AttackTarget,
+    striker:  Option<UnitId>,   // strikers are always units (buildings never attack)
 ) -> u32
+
+/// §9.1: 1 for melee; otherwise base + hero RangeDelta + tile range_boost (+ garrison_range_bonus
+/// on a completed Tower / Castle with MatchConfig.garrison_bonus).
+pub fn effective_range(state: &GameState, data: &GameData, unit_id: UnitId) -> u32
 ```
 
-Both functions call `collect_modifiers(...)` → `ModifierSource` list, then:
+`effective_atk` and `effective_def` sum the terms of `atk_modifiers(...)` / `def_modifiers(...)` (§7.1), in the order of the ROM's `Combat::GetAttackBonusPct` / `GetDefenseBonusPct` (`ROM Findings/ALL.md` T1 claim 3, T2), then:
 
 ```rust
 /// The only floating-point code in aok-engine (REQUIREMENTS.md §9.3, §16.2).
@@ -747,7 +755,7 @@ HP does not enter the stat; it enters the damage formula (§8.3). Heroes read `b
 
 Percentages sum as `i32`. A negative result becomes 0. Everything around `apply_pct`, including the damage formula, is integer.
 
-`collect_modifiers` is pure and reads transient effects from each unit's `stat_mods` (§5.3). `preview_battle` and `resolve_battle` share this path, so preview always matches resolution.
+`atk_modifiers` and `def_modifiers` are pure and read transient effects from each unit's `stat_mod` (§5.3). `preview_battle` and `resolve_battle` share this path, so preview always matches resolution.
 
 ### 7.3 Type-Advantage Matchup
 
@@ -798,12 +806,16 @@ pub struct TurnCostMod {
     pub applies_to: CostClass,
     pub food:       i32,
     pub gold:       i32,
+    pub hero:       UnitId,  // applies only while this hero stands on its owner's Town Center
 }
 
 pub enum CostClass { Purchase, Research }  // Purchase: units, buildings, repairs
 
 pub fn effective_cost(state: &GameState, data: &GameData, player_id: PlayerId, kind: &CostKind) -> ResourceCost
+pub fn repair_cost(state: &GameState, data: &GameData, player_id: PlayerId, building: BuildingId) -> ResourceCost
 ```
+
+The Market surcharge base (50 gold) is `MARKET_SURCHARGE_GOLD` in `modifier/cost.rs`.
 
 All costs go through `effective_cost`.
 
@@ -1118,7 +1130,7 @@ pub enum MessageKind {
 - **`bincode`**: saves, network, replay seed states.
 - **`ron`** (or JSON): debugging only.
 
-Every saved blob starts with `format_version: u32`. Migration is to be defined before the first public release.
+Every saved blob starts with `format_version: u32` (`serial::encode` / `decode`, `FORMAT_VERSION`); `decode` rejects other versions. Migration is to be defined before the first public release. `FlagSet`s encode as their `u32` mask in bincode and as a list in RON. The `saves_round_trip_byte_for_byte` test checks that a state re-encodes to the same bytes.
 
 ### 10.2 Auto-Save Model
 
@@ -1315,18 +1327,19 @@ The AI has its own PRNG, seeded at the start of its turn from `match_id`, `round
 
 ```rust
 pub struct PrngState {
-    seed: u64,
+    state: u64,
 }
 
 impl PrngState {
-    pub fn from_seed(seed: u64) -> Self             // 0 is replaced by a fixed non-zero constant
-    pub fn next_u64(&mut self) -> u64            // xorshift64
-    pub fn roll_chance(&mut self, pct_x100: u32) -> bool
-    pub fn pick_one(&mut self, n: u32) -> u32    // uniform in [0, n)
+    pub fn from_seed(seed: u64) -> Self                  // 0 is replaced by a fixed non-zero constant
+    pub fn next_u64(&mut self) -> u64                    // xorshift64 (13, 7, 17)
+    pub fn pick_one(&mut self, n: u32) -> u32            // next_u64() % n: uniform in [0, n)
+    pub fn roll_percent(&mut self, pct: u32) -> bool     // pick_one(100) < pct
+    pub fn pick_weighted(&mut self, weights: &[u32]) -> usize  // one draw; ruin outcomes
 }
 ```
 
-xorshift64: period 2^64−1, integer-only. A zero state never changes, so `from_seed` never produces one.
+xorshift64: period 2^64−1, integer-only. A zero state never changes, so `from_seed` never produces one. `GameState::new` seeds it from `MatchConfig.seed`. Every roll is one `next_u64` call, so the number of draws, not their meaning, fixes the sequence.
 
 The state is part of `GameState`. Each `ActionEntry` records a `prng_snapshot` taken before the command runs.
 
@@ -1367,10 +1380,11 @@ The engine is single-threaded with no async I/O.
 ```rust
 pub struct MatchConfig {
     pub match_id:          u64,
+    pub seed:              u64,                // seeds the game PRNG (§15)
     pub mode:              MatchMode,
     pub map_id:            Option<MapId>,
     pub map_seed:          u64,
-    pub player_configs:    Vec<PlayerConfig>,  // length 1–4
+    pub player_configs:    Vec<PlayerConfig>,  // length 1–4; entry i is PlayerId(i)
     pub starting_age:      Age,
     pub victory_condition: VictoryCondition,
     pub blackmap:          bool,
@@ -1391,7 +1405,6 @@ pub enum MatchMode {
 }
 
 pub struct PlayerConfig {
-    pub player_id:   PlayerId,
     pub civ:         CivId,
     pub is_ai:       bool,
     pub personality: Option<AiPersonality>,
@@ -1913,6 +1926,7 @@ There is no automated check of the RON against the CSVs yet (TODO.txt §4). The 
     abilities: [PLAINS_CHARGE],
     promoted_unit: Some("CAVALIERS"),
     category: Cavalry,
+    combat_unit: true,
     convert_rate: 0,
     heal_amount: 0,
     unconvertible: false,

@@ -149,6 +149,9 @@ Confirms each divergence is real.
   [ ] Pre-placed map objects (§19 #17): the ROM finding says two bonus-shop
       maps give Castles and armies; the Maps/ files have no Castles
       (agincourt, hastings: armies only; hannibals_crossing: player 2).
+  [ ] Non-combat units (§19 #18): which unit classes lack CombatUnit type-flag
+      bit 1 (Villager? Monk?). Decides when a defender's DEF % is 0.
+  [ ] Omen on buildings (§19 #19): does world+0x138[owner] reach building DEF?
 
 
 2. AI system

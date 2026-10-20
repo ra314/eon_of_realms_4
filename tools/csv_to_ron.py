@@ -251,6 +251,7 @@ def units_ron(rows, names, heroes):
         abilities: {flags(abilities)},
         promoted_unit: {opt(promoted)},
         category: {category},
+        combat_unit: {str(category not in ("Villager", "Monk")).lower()},
         convert_rate: {convert},
         heal_amount: {heal},
         unconvertible: {str(r['flag_46c8b10f_unconvertible'] == '1').lower()},

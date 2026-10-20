@@ -111,7 +111,7 @@ fn drops_experimental_records_unless_enabled() {
     (
         kind: "TEST_BOAT", ages: [Dark], speed: 3, attack_range: 1, attack_stat: 50,
         defense_stat: 50, cost_food: 100, cost_gold: 125, sight: 6, unit_type: Inf,
-        abilities: [], promoted_unit: None, category: Naval, convert_rate: 0, heal_amount: 0,
+        abilities: [], promoted_unit: None, category: Naval, combat_unit: true, convert_rate: 0, heal_amount: 0,
         unconvertible: false, locked: false, is_mercenary: false, is_hero: false,
         bonus_unit: false, civ_exclusive: None, experiment: Some(NAVAL),
     ),

@@ -27,6 +27,9 @@ pub struct UnitRecord {
     pub abilities: FlagSet<Ability>,
     pub promoted_unit: Option<UnitKind>,
     pub category: UnitCategory,
+    /// A ROM `CombatUnit`. Against a striker that is not one, the defender's DEF % is 0
+    /// (REQUIREMENTS.md §9.4). False for Villagers and Monks (REQUIREMENTS.md §19 #18).
+    pub combat_unit: bool,
     /// Base conversion %: Monk 20, Elite Monk 40, else 0.
     pub convert_rate: u8,
     /// HP per heal: Monk 20, Elite Monk 30, else 0.

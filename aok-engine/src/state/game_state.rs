@@ -1,0 +1,232 @@
+use super::map_state::{MapState, VisibilityMap, VisibilityState};
+use super::player_state::{PlayerState, Score};
+use super::unit_state::UnitInstance;
+use super::{BuildingId, BuildingInstance, PlayerId, TeamId, UnitId};
+use crate::data::map::MapFile;
+use crate::data::{Age, CivId, ExperimentFlags, GameData, MapId};
+use crate::events::MessageLogEntry;
+use crate::prng::PrngState;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Food and gold each player starts with outside campaign missions (REQUIREMENTS.md §13.2).
+pub const STARTING_RESOURCES: u32 = 1500;
+/// The unit cap below 725 income (REQUIREMENTS.md §5.7).
+pub const MIN_UNIT_CAP: u32 = 7;
+
+/// The root of all mutable match state (ARCHITECTURE.md §5.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GameState {
+    pub config: MatchConfig,
+    pub prng: PrngState,
+    /// Starts at 1; incremented by EndTurn when `active_player` wraps. The UI's "day".
+    pub round_number: u32,
+    pub active_player: PlayerId,
+    /// Indexed by `PlayerId`; one per `config.player_configs` entry.
+    pub players: Vec<PlayerState>,
+    pub map: MapState,
+    pub units: BTreeMap<UnitId, UnitInstance>,
+    pub buildings: BTreeMap<BuildingId, BuildingInstance>,
+    /// Monotonic; advanced only by `alloc_unit_id`.
+    pub next_unit_id: u32,
+    /// Monotonic; advanced only by `alloc_building_id`.
+    pub next_building_id: u32,
+    pub wonder_timers: BTreeMap<PlayerId, WonderTimer>,
+    pub message_log: Vec<MessageLogEntry>,
+    /// Per team; serialized and hashed (ARCHITECTURE.md §18.3).
+    pub visibility: BTreeMap<TeamId, VisibilityMap>,
+}
+
+/// Immutable setup parameters (ARCHITECTURE.md §18.1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MatchConfig {
+    pub match_id: u64,
+    /// Seeds the game PRNG (`GameState::prng`).
+    pub seed: u64,
+    pub mode: MatchMode,
+    /// `None`: a procedural map from `map_seed` (ARCHITECTURE.md §23.3).
+    pub map_id: Option<MapId>,
+    pub map_seed: u64,
+    /// 1–4 entries; entry i is `PlayerId(i)`.
+    pub player_configs: Vec<PlayerConfig>,
+    pub starting_age: Age,
+    pub victory_condition: VictoryCondition,
+    pub blackmap: bool,
+    pub fog_of_war: bool,
+    pub heroes_enabled: bool,
+    pub civ_specials: bool,
+    pub random_events: bool,
+    /// Opt-in; always false in campaigns (REQUIREMENTS.md §18 #21).
+    pub bonus_units: bool,
+    /// Opt-in; always false in campaigns (REQUIREMENTS.md §18 #17).
+    pub garrison_bonus: bool,
+    pub experiments: ExperimentFlags,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatchMode {
+    SinglePlayerScenario,
+    Campaign { civ: CivId, mission_index: u8 },
+    Hotseat,
+    Online { lobby_id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerConfig {
+    pub civ: CivId,
+    pub is_ai: bool,
+    pub personality: Option<AiPersonality>,
+    pub difficulty: Option<Difficulty>,
+    /// 0 = free-for-all; a shared non-zero value = allied.
+    pub team: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AiPersonality {
+    Attila,
+    Turtle,
+    Ave,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Difficulty {
+    Easy,
+    Medium,
+    Hard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VictoryCondition {
+    Conquest,
+    /// 15; wins when `rounds_elapsed > rounds_required`.
+    Wonder {
+        rounds_required: u32,
+    },
+    /// 25, 35 or 45 "days" in the UI.
+    TimeLimit {
+        rounds: u32,
+    },
+}
+
+/// At most one per player (ARCHITECTURE.md §20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WonderTimer {
+    pub owner: PlayerId,
+    pub building_id: BuildingId,
+    pub rounds_required: u32,
+    /// Incremented on each round rollover once the Wonder is complete.
+    pub rounds_elapsed: u32,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SetupError {
+    #[error("a match needs 1 to 4 players, not {0}")]
+    PlayerCount(usize),
+    #[error("player {0}: unknown civilization {1}")]
+    UnknownCiv(u8, CivId),
+    #[error("the map has {positions} starting positions for {players} players")]
+    TooFewPositions { positions: usize, players: usize },
+}
+
+impl GameState {
+    /// The state before `MatchInit`: players, map features and all-Blackmap visibility, with no
+    /// units or buildings placed (ARCHITECTURE.md §23.2).
+    pub fn new(config: MatchConfig, map: &MapFile, data: &GameData) -> Result<Self, SetupError> {
+        let n = config.player_configs.len();
+        if !(1..=4).contains(&n) {
+            return Err(SetupError::PlayerCount(n));
+        }
+        if map.starting_positions.len() < n {
+            return Err(SetupError::TooFewPositions {
+                positions: map.starting_positions.len(),
+                players: n,
+            });
+        }
+        let mut players = Vec::with_capacity(n);
+        for (i, pc) in config.player_configs.iter().enumerate() {
+            if !data.civs.contains_key(&pc.civ) {
+                return Err(SetupError::UnknownCiv(i as u8, pc.civ.clone()));
+            }
+            players.push(PlayerState {
+                id: PlayerId(i as u8),
+                civ: pc.civ.clone(),
+                age: config.starting_age,
+                food: STARTING_RESOURCES,
+                gold: STARTING_RESOURCES,
+                researched_techs: BTreeSet::new(),
+                unit_cap: MIN_UNIT_CAP,
+                turn_cost_mods: Vec::new(),
+                pending_research: None,
+                omen_pct: 0,
+                defeated_round: None,
+                is_ai: pc.is_ai,
+                damage_to_units: 0,
+                damage_to_buildings: 0,
+                max_villagers: 0,
+                max_markets: 0,
+                turn_income: 0,
+                ruins_explored: 0,
+                score: Score::default(),
+                score_history: Vec::new(),
+            });
+        }
+        let map_state = MapState::from_file(map);
+        let mut state = GameState {
+            prng: PrngState::from_seed(config.seed),
+            config,
+            round_number: 1,
+            active_player: PlayerId(0),
+            players,
+            visibility: BTreeMap::new(),
+            map: map_state,
+            units: BTreeMap::new(),
+            buildings: BTreeMap::new(),
+            next_unit_id: 1,
+            next_building_id: 1,
+            wonder_timers: BTreeMap::new(),
+            message_log: Vec::new(),
+        };
+        let teams: BTreeSet<TeamId> = (0..n).map(|i| state.team_of(PlayerId(i as u8))).collect();
+        for team in teams {
+            let blank = VisibilityMap::all(VisibilityState::Blackmap, &state.map);
+            state.visibility.insert(team, blank);
+        }
+        Ok(state)
+    }
+
+    pub fn alloc_unit_id(&mut self) -> UnitId {
+        let id = UnitId(self.next_unit_id);
+        self.next_unit_id += 1;
+        id
+    }
+
+    pub fn alloc_building_id(&mut self) -> BuildingId {
+        let id = BuildingId(self.next_building_id);
+        self.next_building_id += 1;
+        id
+    }
+
+    pub fn player(&self, id: PlayerId) -> &PlayerState {
+        &self.players[id.index()]
+    }
+
+    pub fn team_of(&self, player: PlayerId) -> TeamId {
+        match self.config.player_configs[player.index()].team {
+            0 => TeamId::Solo(player),
+            t => TeamId::Team(t),
+        }
+    }
+
+    /// Same team, the player itself included (REQUIREMENTS.md §1.3 "friendly").
+    pub fn are_friendly(&self, a: PlayerId, b: PlayerId) -> bool {
+        self.team_of(a) == self.team_of(b)
+    }
+
+    pub fn unit_at(&self, pos: crate::data::map::TilePos) -> Option<&UnitInstance> {
+        self.map.units.get(&pos).map(|id| &self.units[id])
+    }
+
+    pub fn building_at(&self, pos: crate::data::map::TilePos) -> Option<&BuildingInstance> {
+        self.map.buildings.get(&pos).map(|id| &self.buildings[id])
+    }
+}

@@ -184,3 +184,13 @@ Confirms each divergence is real.
       give players a way to learn its history.
   [ ] Improve the battle preview display (frontend/game/hud.gd show_battle_preview):
       it is a plain table of HP, ATK and DEF with a text list of modifiers.
+  [ ] Sprites for the units with no art of their own. Each borrows a look-alike
+      (Art.UNIT_FALLBACK in frontend/art.gd); remove its entry when its art lands:
+        DARK_RAM             -> BATTERING_RAMS
+        GENOESE_CROSSBOWMEN  -> CROSSBOWMEN
+        KNIGHTS_OF_THE_ROUND -> PALADINS
+        DOPPLEHANDERS        -> DOUBLE_HANDED_SWORDSMEN
+        MONS_MEG             -> BOMBARD_CANNONS
+        SWISS_PIKEMEN        -> ELITE_PIKEMEN
+        WAR_WOLF             -> TREBUCHET
+        WELSH_BOWMEN         -> ELITE_LONGBOWMEN

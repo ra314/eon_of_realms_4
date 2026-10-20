@@ -1,6 +1,6 @@
 extends Node2D
-## One unit on the map: its sprite in its owner's colour, HP, ribbons and relic. Greyed out once
-## it has acted (or was trained this turn), as in the original.
+## One unit on the map: its sprite in its civ's style, owner colour, HP, ribbons and relic.
+## Greyed out once it has acted (or was trained this turn), as in the original.
 
 const T := Art.TILE
 const GRAY := preload("res://Assets/Grayscale.gdshader")
@@ -25,15 +25,13 @@ func _init() -> void:
 
 func set_unit(u: Dictionary) -> void:
 	unit = u
-	var owner := int(u.owner)
-	sprite.texture = Art.unit_texture(u.kind, owner)
+	sprite.texture = Art.unit_texture(u.kind, u.civ)
 	if sprite.texture:
 		token = Art.is_opaque(sprite.texture)
 		var used := Art.used_rect(sprite.texture)
 		sprite.region_enabled = true
 		sprite.region_rect = used
 		sprite.scale = Vector2.ONE * (T * (TOKEN_FIT if token else FIT)) / maxf(used.size.x, used.size.y)
-	sprite.modulate = Art.sprite_modulate(owner)
 	var done: bool = u.has_acted or u.newly_trained
 	(sprite.material as ShaderMaterial).set_shader_parameter("gray_percentage", 0.75 if done else 0.0)
 	queue_redraw()

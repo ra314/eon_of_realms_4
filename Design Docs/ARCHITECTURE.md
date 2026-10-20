@@ -1304,7 +1304,7 @@ func get_state_snapshot() -> PackedByteArray     # bincode GameState
 
 The frontend (`frontend/`, GDScript) renders the views (including the white flags, Mill flags and inactive-building flags, REQUIREMENTS.md §5.6), plays audio on `audio_event`, shows the message log, animates movement and combat, and sends the `Command`s the views offer to `submit_command`. It contains no game logic.
 
-Terrain is drawn from the atlas `Assets/Tiles/Tileset_Map.png`: water (with grass or sand shores) and swamp join their neighbours through 47-tile blob sets, roads through 16-tile sets, using the table `tools/autotile.py` derives from the atlas's edge colours. Unit sprites come in three colour sets, which are player colours, not civilization art; most units only have painted portraits (opaque backgrounds), drawn as framed tokens. Hotseat play hides the map between turns until the next player is ready. Saves go to `user://saves/`.
+Terrain is drawn from the atlas `Assets/Tiles/Tileset_Map.png`: water (with grass or sand shores) and swamp join their neighbours through 47-tile blob sets, roads through 16-tile sets, using the table `tools/autotile.py` derives from the atlas's edge colours. Unit and building art comes in the original's three styles: Britons and Franks share one, Mongols and Saracens another, the Japanese a third; owners are told apart by player-coloured frames and badges. Most unit art is temporary (ripped from the original, with opaque backgrounds) and is drawn as framed tokens until new sprites replace it. Hotseat play hides the map between turns until the next player is ready. Saves go to `user://saves/`.
 
 ---
 

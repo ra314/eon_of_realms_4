@@ -103,10 +103,8 @@ func _building(b: Dictionary, font: Font) -> void:
 	var owner := int(b.owner)
 	var color := Art.player_color(owner)
 	draw_rect(rect.grow(-1), Color(color, 0.25))
-	var tex := Art.building_texture(b.kind, owner, b.complete)
-	var mod := Art.sprite_modulate(owner)
-	if not b.active:
-		mod = mod.darkened(0.45)
+	var tex := Art.building_texture(b.kind, b.civ, b.complete)
+	var mod := Color.WHITE if b.active else Color(0.55, 0.55, 0.55)
 	if tex != null:
 		draw_texture_rect(tex, rect, false, mod)
 	draw_rect(rect.grow(-1), color, false, 2.0)

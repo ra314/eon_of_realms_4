@@ -234,7 +234,7 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 		state = "Has acted this turn"
 	elif u.has_moved:
 		state = "Has moved this turn"
-	_side_header(Art.unit_texture(u.kind, int(u.owner)), u.name, int(u.owner), state)
+	_side_header(Art.unit_texture(u.kind, u.civ), u.name, int(u.owner), state)
 	_stats([
 		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", int(u.def)],
 		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", int(u.sight)],
@@ -287,7 +287,7 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 		state.append("Under construction")
 	if not b.active:
 		state.append("Inactive")
-	_side_header(Art.building_texture(b.kind, int(b.owner), b.complete), b.name, int(b.owner), ", ".join(state))
+	_side_header(Art.building_texture(b.kind, b.civ, b.complete), b.name, int(b.owner), ", ".join(state))
 	var stats := [["Health", int(b.hp)], ["Defense", int(b.def)], ["Defense_Boost", "%d%%" % int(b.defense_boost)]]
 	if int(b.food_income) > 0:
 		stats.append(["Food_Income", int(b.food_income)])
@@ -301,7 +301,7 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 		_section("Train")
 		for t in acts.train:
 			var btn := _action_button("%s — %s" % [t.name, Ui.cost_text(t.cost)], t)
-			btn.icon = Art.unit_texture(t.kind, int(b.owner))
+			btn.icon = Art.unit_texture(t.kind, b.civ)
 			btn.expand_icon = true
 			btn.custom_minimum_size = Vector2(0, 44)
 	var open: Array = acts.research.filter(func(r): return not r.researched)

@@ -1,19 +1,23 @@
 class_name Art
 ## Where each unit, building and map feature's art is, and the player colours.
 ##
-## The sprites come in three colour sets, named after civilizations in the files. They are player
-## colours, not civ art. The cut-out sprites are Briton blue, Japanese orange and Saracen purple;
-## the painted portraits (most units) are Briton red, Japanese blue and Saracen cyan. Each player
-## gets the set closest to their colour; player 4 gets a set tinted red.
+## Unit and building art comes in three styles, as in the original game: Britons and Franks
+## share the Briton art, Mongols and Saracens the Saracen art, and the Japanese have their own.
+## Some units look the same in every style. Owners are told apart by the player colour of
+## the frame, disc and HP badge.
+##
+## Most unit art is temporary, ripped from the original with opaque backgrounds; it is drawn as
+## a framed token until the new cut-out sprites replace it.
 
 const TILE := 64
 
 const PLAYER_COLORS: Array[Color] = [
 	Color("2f6fe0"), Color("f0a020"), Color("9a3fc8"), Color("d03a2f"),
 ]
-const SPRITE_SETS: Array[String] = ["Briton", "Japanese", "Saracen", "Briton"]
-const PORTRAIT_SETS: Array[String] = ["Japanese", "Briton", "Saracen", "Japanese"]
-const PLAYER4_TINT := Color(1.0, 0.55, 0.5)
+const CIV_STYLES := {
+	"BRITONS": "Briton", "FRANKS": "Briton", "MONGOLS": "Saracen", "SARACENS": "Saracen",
+	"JAPANESE": "Japanese",
+}
 
 ## Units with no art of their own use the closest look-alike.
 const UNIT_FALLBACK := {
@@ -57,32 +61,24 @@ static func player_color(player: int) -> Color:
 	return PLAYER_COLORS[player % PLAYER_COLORS.size()]
 
 
-static func sprite_modulate(player: int) -> Color:
-	return PLAYER4_TINT if player % 4 == 3 else Color.WHITE
+## A civ-specific file if there is one, else the shared one.
+static func _styled(base: String, civ: String) -> Texture2D:
+	var t := tex(base + "_" + CIV_STYLES.get(civ, "Briton") + ".png")
+	return t if t != null else tex(base + ".png")
 
 
-static func unit_texture(kind: String, player: int) -> Texture2D:
+static func unit_texture(kind: String, civ: String) -> Texture2D:
 	kind = UNIT_FALLBACK.get(kind, kind)
-	var base := "res://Assets/Units/Sprites/" + file_name(kind)
-	var t := tex(base + ".png")
-	if t == null:
-		t = tex(base + "_" + SPRITE_SETS[player % 4] + ".png")
-		if t != null and is_opaque(t):
-			t = tex(base + "_" + PORTRAIT_SETS[player % 4] + ".png")
-	return t
+	return _styled("res://Assets/Units/Sprites/" + file_name(kind), civ)
 
 
-static func building_texture(kind: String, player: int, complete: bool) -> Texture2D:
+static func building_texture(kind: String, civ: String, complete: bool) -> Texture2D:
 	if not complete:
 		match kind:
 			"FARM": return tex("res://Assets/Buildings/Progress_Farm.png")
 			"CASTLE", "WONDER": return tex("res://Assets/Buildings/Progress_Castle.png")
 			_: return tex("res://Assets/Buildings/Progress_Building.png")
-	var base := "res://Assets/Buildings/" + file_name(kind)
-	var t := tex(base + ".png")
-	if t == null:
-		t = tex(base + "_" + SPRITE_SETS[player % 4] + ".png")
-	return t
+	return _styled("res://Assets/Buildings/" + file_name(kind), civ)
 
 
 static func terrain_display(terrain: String) -> Texture2D:

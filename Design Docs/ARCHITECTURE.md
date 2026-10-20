@@ -772,7 +772,7 @@ Rules and term definitions: REQUIREMENTS.md §6.4. All terms are flat, per resou
 
 ```
 unit / building / repair base:
-    final = base + civ_delta + market_surcharge + Σ CostFlat + Σ turn_cost_mods(Purchase)
+    final = max(0, base + civ_delta + market_surcharge + Σ CostFlat + Σ turn_cost_mods(Purchase))
 research:
     final = max(0, base + civ_research_delta + Σ turn_cost_mods(Research))
 market_surcharge (gold, any Market hire) = 50 + Σ MarketSurchargeDelta
@@ -782,7 +782,7 @@ market_surcharge (gold, any Market hire) = 50 + Σ MarketSurchargeDelta
 
 A hero's `base` is `CivRecord.hero_age_stats[owner's age].cost_food / cost_gold` (REQUIREMENTS.md §8.4); every other term applies as for any unit.
 
-Unit and building costs are not clamped (the original does not clamp). `ResourceCost` is unsigned, so `effective_cost` computes in `i32`. `GameData::load` checks that base + civ delta + every tech reduction stays ≥ 0, but a hero-power discount on top can still go below 0 (a Briton Scout Cavalry with HUSBANDRY and Recruit for the Cause: 30 − 15 − 20 = −5 gold). What the original does then is untraced (REQUIREMENTS.md §19 #15); until it is, `effective_cost` clamps each resource at 0.
+Each resource of every final cost is clamped at 0 (REQUIREMENTS.md §6.4, DIVERGENCE §18 #24; the original clamps only research). `effective_cost` computes in `i32` and clamps before returning the unsigned `ResourceCost`. Only a hero-power discount can push a shipped price below 0: Scout Cavalry for the Britons or Japanese with HUSBANDRY and Recruit for the Cause / Warrior Code, 30 − 15 − 20 = −5 gold, charged as 0. `GameData::load` still rejects data where base + civ delta + every tech reduction is below 0, as a sanity check: no shipped price does that, so it would mean a data error.
 
 ```rust
 pub enum CostKind {

@@ -505,8 +505,10 @@ impl GameData {
         }
     }
 
-    /// Unit and building costs are not clamped (REQUIREMENTS.md §6.4), so base cost plus the civ
-    /// delta plus every tech reduction that can apply must stay ≥ 0 for every civ.
+    /// Sanity check: base cost plus the civ delta plus every tech reduction that can apply stays
+    /// ≥ 0 for every civ. Final costs are clamped at 0 (REQUIREMENTS.md §6.4, DIVERGENCE §18 #24),
+    /// but only a hero-power discount should ever need that; without one, a negative means a data
+    /// error.
     fn validate_costs(&self, p: &mut Vec<String>) {
         for civ in self.civs.values() {
             for u in self.units.values() {

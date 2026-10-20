@@ -9,7 +9,7 @@ use aok_engine::data::{
 };
 use aok_engine::state::{
     BuildingId, BuildingInstance, GameState, MatchConfig, MatchMode, PlayerConfig, PlayerId,
-    UnitId, UnitInstance, VictoryCondition,
+    UnitId, UnitInstance, VictoryCondition, VisibilityState,
 };
 use std::sync::LazyLock;
 
@@ -171,6 +171,13 @@ impl Fixture {
             },
         );
         id
+    }
+
+    /// Every tile `Visible` to every team.
+    pub fn reveal_all(&mut self) {
+        for v in self.state.visibility.values_mut() {
+            v.tiles.fill(VisibilityState::Visible);
+        }
     }
 
     pub fn research(&mut self, player: PlayerId, tech: &str) {

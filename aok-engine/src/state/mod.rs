@@ -10,8 +10,8 @@ pub mod unit_state;
 
 pub use building_state::{BuildingInstance, MarketOffer};
 pub use game_state::{
-    AiPersonality, Difficulty, GameState, MatchConfig, MatchMode, PlayerConfig, VictoryCondition,
-    WonderTimer,
+    AiPersonality, Difficulty, GameState, MatchConfig, MatchMode, MatchOutcome, PlayerConfig,
+    VictoryCondition, WonderTimer,
 };
 pub use map_state::{MapState, VisibilityMap, VisibilityState};
 pub use player_state::{CostClass, PendingKind, PendingResearch, PlayerState, Score, TurnCostMod};

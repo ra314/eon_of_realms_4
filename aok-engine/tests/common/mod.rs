@@ -200,3 +200,10 @@ impl Fixture {
         self.state.buildings.get_mut(&id).unwrap()
     }
 }
+
+/// A map from `Maps/`.
+pub fn load_map(name: &str) -> MapFile {
+    let path = format!("{}/../Maps/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    MapFile::from_json(MapId::new(name), &text, data()).unwrap()
+}

@@ -1,1 +1,118 @@
-//! Player commands and validation (ARCHITECTURE.md §6). Not implemented yet.
+//! Player commands and their errors (ARCHITECTURE.md §6.1, §6.2). Commands are the unit of the
+//! action log and of network play. `mutation::validate_command` checks one; `apply_command`
+//! checks it again and applies it.
+
+use crate::data::building::BuildingKind;
+use crate::data::map::TilePos;
+use crate::data::{TechId, UnitKind};
+use crate::state::{AttackTarget, BuildingId, UnitId};
+use crate::systems::combat::AttackError;
+use crate::systems::movement::MoveError;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Command {
+    /// `path` excludes the unit's tile.
+    MoveUnit {
+        unit_id: UnitId,
+        path: Vec<TilePos>,
+    },
+    Attack {
+        attacker_id: UnitId,
+        target: AttackTarget,
+    },
+    /// A Monk heals a friendly unit (REQUIREMENTS.md §10.1).
+    Heal {
+        healer_id: UnitId,
+        target_id: UnitId,
+    },
+    /// A Monk tries to convert an enemy unit (REQUIREMENTS.md §10.3).
+    Convert {
+        monk_id: UnitId,
+        target_id: UnitId,
+    },
+    ActivateHeroPower {
+        hero_id: UnitId,
+        power_index: u8,
+    },
+    /// Placed on the builder's tile; Castles and Wonders on a chosen anchor whose footprint holds it.
+    BuildBuilding {
+        builder_id: UnitId,
+        kind: BuildingKind,
+        pos: TilePos,
+    },
+    RepairBuilding {
+        builder_id: UnitId,
+        target_id: BuildingId,
+    },
+    /// Completes the unfinished building under the builder.
+    FinishBuilding {
+        builder_id: UnitId,
+    },
+    TrainUnit {
+        building_id: BuildingId,
+        kind: UnitKind,
+    },
+    StartResearch {
+        building_id: BuildingId,
+        tech_id: TechId,
+    },
+    /// Cancels the tech or age advance chosen this turn, refunding what was paid.
+    CancelResearch,
+    /// Receives exactly 100 of `receive` and pays the other resource (REQUIREMENTS.md §6.3).
+    TradeResources {
+        receive: Resource,
+    },
+    /// Pays now; completes at the next StartOfTurn.
+    BeginAgeAdvance,
+    MergeUnit {
+        initiator_id: UnitId,
+        target_id: UnitId,
+    },
+    CaptureRelic {
+        monk_id: UnitId,
+        from: RelicSource,
+    },
+    DonateRelic {
+        monk_id: UnitId,
+        church_id: BuildingId,
+    },
+    EndTurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Resource {
+    Food,
+    Gold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelicSource {
+    /// The Monk's own tile.
+    Tile,
+    /// An own, completed and active Church under the Monk (REQUIREMENTS.md §10.2, §18 #15).
+    Church(BuildingId),
+}
+
+/// Why a command was rejected. Nothing changes when a command is rejected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum CommandError {
+    #[error("the match is over")]
+    MatchOver,
+    #[error("no such unit")]
+    UnknownUnit,
+    #[error("no such building")]
+    UnknownBuilding,
+    #[error("that belongs to another player")]
+    NotYours,
+    #[error(transparent)]
+    Move(#[from] MoveError),
+    #[error(transparent)]
+    Attack(#[from] AttackError),
+    #[error("not enough food or gold: costs {food} food / {gold} gold")]
+    CannotAfford { food: u32, gold: u32 },
+    #[error("trading needs an own completed Town Center or completed, active Market")]
+    NoTradingPost,
+    #[error("not implemented yet")]
+    NotImplemented,
+}

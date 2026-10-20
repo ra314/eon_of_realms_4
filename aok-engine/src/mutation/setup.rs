@@ -1,0 +1,189 @@
+//! Match setup (REQUIREMENTS.md §3.3, §13.2, ARCHITECTURE.md §23.2): the seed state of a match.
+
+use super::turn::start_of_turn;
+use crate::data::building::BuildingKind;
+use crate::data::map::{MapFile, MapObjectKind, TilePos};
+use crate::data::{Age, AgeSet, GameData, UnitKind};
+use crate::events::GameEvent;
+use crate::state::game_state::SetupError;
+use crate::state::{BuildingInstance, GameState, MatchConfig, MatchMode, PlayerId, UnitInstance};
+use crate::systems::movement::effective_speed;
+
+/// The unit on a `Hero` start tile when heroes are off, or in a campaign mission (REQUIREMENTS.md
+/// §13.2; `ROM Findings/T9.md` #16): promoted to the starting age like any placed unit.
+pub const BASIC_UNIT: &str = "MILITIA";
+
+/// Builds the state a match starts from: players on their start positions with their starting
+/// objects, earlier ages' techs granted, and the first player's turn started. Start positions
+/// are drawn with the game PRNG before any other draw.
+pub fn setup_match(
+    config: MatchConfig,
+    map: &MapFile,
+    data: &GameData,
+) -> Result<(GameState, Vec<GameEvent>), SetupError> {
+    let mut state = GameState::new(config, map, data)?;
+    let mut events = Vec::new();
+    let positions = assign_positions(&mut state, map);
+
+    let starting_age = state.config.starting_age;
+    let earlier: Vec<_> = data
+        .techs
+        .values()
+        .filter(|t| t.min_age < starting_age)
+        .map(|t| t.id.clone())
+        .collect();
+    let heroes =
+        state.config.heroes_enabled && !matches!(state.config.mode, MatchMode::Campaign { .. });
+
+    for (i, &pos_index) in positions.iter().enumerate() {
+        let player = PlayerId(i as u8);
+        state.players[i]
+            .researched_techs
+            .extend(earlier.iter().cloned());
+        let civ = state.players[i].civ.clone();
+        for obj in &map.starting_positions[pos_index].objects {
+            match &obj.kind {
+                MapObjectKind::Building(kind) => {
+                    place_building(&mut state, data, player, *kind, obj.pos)
+                }
+                MapObjectKind::Unit(kind) => {
+                    place_unit(&mut state, data, player, kind.clone(), obj.pos)
+                }
+                MapObjectKind::Hero => {
+                    let kind = if heroes {
+                        data.civs[&civ].hero_unit.clone()
+                    } else {
+                        UnitKind::new(BASIC_UNIT)
+                    };
+                    place_unit(&mut state, data, player, kind, obj.pos);
+                }
+            }
+        }
+    }
+    start_of_turn(&mut state, data, PlayerId(0), &mut events);
+    Ok((state, events))
+}
+
+/// Which start position each player takes (REQUIREMENTS.md §13.2, DIVERGENCE §18 #22).
+fn assign_positions(state: &mut GameState, map: &MapFile) -> Vec<usize> {
+    let players = state.players.len();
+    let count = map.starting_positions.len();
+    if matches!(state.config.mode, MatchMode::Campaign { .. }) {
+        return (0..players).collect();
+    }
+    if players == 2 && count == 4 {
+        let pairs: Vec<(usize, usize)> = map.opposite_pairings().into_iter().flatten().collect();
+        let (a, b) = pairs[state.prng.pick_one(pairs.len() as u32) as usize];
+        return if state.prng.pick_one(2) == 0 {
+            vec![a, b]
+        } else {
+            vec![b, a]
+        };
+    }
+    // Partial Fisher–Yates: a random set of positions, one per player, in random order.
+    let mut order: Vec<usize> = (0..count).collect();
+    for i in 0..players {
+        let j = i + state.prng.pick_one((count - i) as u32) as usize;
+        order.swap(i, j);
+    }
+    order.truncate(players);
+    order
+}
+
+/// A starting unit: full HP, able to act on its owner's first turn, promoted to the starting age
+/// one age at a time (REQUIREMENTS.md §3.3).
+pub fn place_unit(
+    state: &mut GameState,
+    data: &GameData,
+    owner: PlayerId,
+    kind: UnitKind,
+    pos: TilePos,
+) {
+    let mut kind = kind;
+    let mut age_bits: AgeSet = data.units[&kind].ages;
+    let mut age = Age::Dark;
+    while let Some(next) = age.next().filter(|n| *n <= state.config.starting_age) {
+        let rec = &data.units[&kind];
+        if let Some(p) = rec
+            .promoted_unit
+            .as_ref()
+            .filter(|_| rec.ages.contains(age) && !rec.ages.contains(next))
+        {
+            kind = p.clone();
+            age_bits = age_bits
+                .iter()
+                .chain(data.units[&kind].ages.iter())
+                .collect();
+        }
+        age = next;
+    }
+    let id = state.alloc_unit_id();
+    let mut unit = UnitInstance {
+        id,
+        kind,
+        owner,
+        hp: 100,
+        pos: Some(pos),
+        age_bits,
+        battles_entered: 0,
+        has_moved: false,
+        has_acted: false,
+        move_points: 0,
+        is_newly_trained: false,
+        carried_relic: false,
+        transport_passengers: Vec::new(),
+        embarked_in: None,
+        stat_mod: None,
+    };
+    unit.move_points = effective_speed(state, data, &unit);
+    state.map.units.insert(pos, id);
+    state.units.insert(id, unit);
+}
+
+/// A starting building: completed and active at 100 HP, anchored to the own TC (town buildings)
+/// or Mill (Farms) beside it.
+pub fn place_building(
+    state: &mut GameState,
+    data: &GameData,
+    owner: PlayerId,
+    kind: BuildingKind,
+    pos: TilePos,
+) {
+    let rec = &data.buildings[&kind];
+    let anchor_kind = if rec.is_town_building {
+        Some(BuildingKind::TownCenter)
+    } else if kind == BuildingKind::Farm {
+        Some(BuildingKind::Mill)
+    } else {
+        None
+    };
+    let anchor_id = anchor_kind.and_then(|k| {
+        state
+            .map
+            .neighbours8(pos)
+            .into_iter()
+            .filter_map(|t| state.building_at(t))
+            .find(|b| b.kind == k && b.owner == owner)
+            .map(|b| b.id)
+    });
+    let id = state.alloc_building_id();
+    for tile in state.map.footprint(pos, rec.footprint) {
+        state.map.buildings.insert(tile, id);
+    }
+    state.buildings.insert(
+        id,
+        BuildingInstance {
+            id,
+            kind,
+            owner,
+            hp: 100,
+            pos,
+            has_relic: false,
+            market_offer: None,
+            anchor_id,
+            is_complete: true,
+            placed_this_turn: false,
+            is_active: true,
+        },
+    );
+}

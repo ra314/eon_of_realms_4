@@ -1,0 +1,90 @@
+//! The turn cycle (ARCHITECTURE.md §6.4). `EndTurn` ends the active player's turn and starts the
+//! next player's, so a turn always begins inside the command that ended the previous one.
+
+use super::world::{add_food, add_gold, check_elimination, message, refresh_visibility};
+use crate::data::GameData;
+use crate::data::unit::MAX_HP;
+use crate::events::{GameEvent, MessageKind};
+use crate::state::{GameState, PlayerId};
+use crate::systems::income::{calculate_turn_income, unit_cap};
+use crate::systems::movement::effective_speed;
+
+/// HP a newly trained unit gains at its owner's next turn start (REQUIREMENTS.md §7.6).
+const READY_HP: u32 = 50;
+
+/// The start of `player`'s turn (ARCHITECTURE.md §6.4).
+pub fn start_of_turn(
+    state: &mut GameState,
+    data: &GameData,
+    player: PlayerId,
+    events: &mut Vec<GameEvent>,
+) {
+    // 1. Actions and moves.
+    let ids: Vec<_> = state
+        .units
+        .values()
+        .filter(|u| u.owner == player)
+        .map(|u| u.id)
+        .collect();
+    for id in &ids {
+        let speed = effective_speed(state, data, &state.units[id]);
+        let u = state.units.get_mut(id).expect("listed above");
+        u.has_moved = false;
+        u.has_acted = false;
+        u.move_points = speed;
+    }
+    // 3. Last turn's trainees are ready.
+    for id in &ids {
+        let u = state.units.get_mut(id).expect("listed above");
+        if u.is_newly_trained {
+            u.is_newly_trained = false;
+            u.hp = (u.hp + READY_HP).min(MAX_HP);
+        }
+    }
+    // 4. Omen, income and the unit cap.
+    state.players[player.index()].omen_pct = 0;
+    let income = calculate_turn_income(state, data, player);
+    add_food(state, player, income.food);
+    add_gold(state, player, income.gold);
+    let cap = unit_cap(state, &income);
+    let p = &mut state.players[player.index()];
+    p.turn_income = income.food + income.gold;
+    p.unit_cap = cap;
+    // 7. Visibility, and the income line of the message log.
+    refresh_visibility(state, data, events);
+    message(
+        state,
+        events,
+        player,
+        MessageKind::TurnIncome {
+            food: income.food,
+            gold: income.gold,
+        },
+    );
+    events.push(GameEvent::TurnStarted { player_id: player });
+}
+
+/// Ends the active player's turn and starts the next one (ARCHITECTURE.md §6.4).
+pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEvent>) {
+    let player = state.active_player;
+    for u in state.units.values_mut() {
+        u.stat_mod = None;
+    }
+    state.players[player.index()].turn_cost_mods.clear();
+    events.push(GameEvent::TurnEnded { player_id: player });
+
+    let n = state.players.len();
+    let next = (1..=n)
+        .map(|step| (player.index() + step) % n)
+        .find(|i| state.players[*i].defeated_round.is_none())
+        .map(|i| PlayerId(i as u8))
+        .unwrap_or(player);
+    if next.index() <= player.index() {
+        state.round_number += 1;
+        check_elimination(state, events);
+    }
+    if state.outcome.is_none() {
+        state.active_player = next;
+        start_of_turn(state, data, next, events);
+    }
+}

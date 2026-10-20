@@ -1,0 +1,252 @@
+//! State changes shared by several commands: resources, deaths, destruction, visibility,
+//! messages, elimination and the end of the match.
+
+use crate::data::GameData;
+use crate::data::building::BuildingKind;
+use crate::data::map::TilePos;
+use crate::data::terrain::TerrainSpecial;
+use crate::events::{GameEvent, MessageKind, MessageLogEntry};
+use crate::state::player_state::TREASURY_CAP;
+use crate::state::{BuildingId, GameState, MatchOutcome, PlayerId, TeamId, UnitId};
+use crate::systems::vision::recompute_visibility;
+use std::collections::BTreeSet;
+
+pub fn add_food(state: &mut GameState, player: PlayerId, amount: u32) {
+    let p = &mut state.players[player.index()];
+    p.food = p.food.saturating_add(amount).min(TREASURY_CAP);
+}
+
+pub fn add_gold(state: &mut GameState, player: PlayerId, amount: u32) {
+    let p = &mut state.players[player.index()];
+    p.gold = p.gold.saturating_add(amount).min(TREASURY_CAP);
+}
+
+pub fn message(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+    player: PlayerId,
+    kind: MessageKind,
+) {
+    let entry = MessageLogEntry {
+        round: state.round_number,
+        player,
+        kind,
+    };
+    state.message_log.push(entry.clone());
+    events.push(GameEvent::Message(entry));
+}
+
+/// Removes a unit: it leaves the map, drops any relic it carries, and its passengers die.
+pub fn kill_unit(state: &mut GameState, data: &GameData, id: UnitId, events: &mut Vec<GameEvent>) {
+    let Some(u) = state.units.remove(&id) else {
+        return;
+    };
+    if let Some(pos) = u.pos {
+        if state.map.units.get(&pos) == Some(&id) {
+            state.map.units.remove(&pos);
+        }
+        if u.carried_relic {
+            drop_relic(state, data, pos);
+        }
+    }
+    for passenger in u.transport_passengers {
+        kill_unit(state, data, passenger, events);
+    }
+    events.push(GameEvent::UnitDied { unit_id: id });
+}
+
+/// Puts a relic on `pos`, or on the nearest land tile without one (DIVERGENCE §18 #20).
+pub fn drop_relic(state: &mut GameState, data: &GameData, pos: TilePos) {
+    let land = |p: TilePos| {
+        let t = &data.terrain[state.map.terrain(p)];
+        t.speed_cost.is_some() && !t.special.contains(TerrainSpecial::Impassable)
+    };
+    let max_r = u32::from(state.map.width) + u32::from(state.map.height);
+    for r in 0..=max_r {
+        for p in ring(state, pos, r) {
+            if !state.map.relics.contains(&p) && land(p) {
+                state.map.relics.insert(p);
+                return;
+            }
+        }
+    }
+}
+
+/// The tiles at Manhattan distance `r` from `pos` on the map, in a fixed order.
+pub fn ring(state: &GameState, pos: TilePos, r: u32) -> Vec<TilePos> {
+    let r = r as i32;
+    let mut out = Vec::new();
+    for dy in -r..=r {
+        let rest = r - dy.abs();
+        let dxs = if rest == 0 {
+            vec![0]
+        } else {
+            vec![-rest, rest]
+        };
+        for dx in dxs {
+            let (x, y) = (i32::from(pos.x) + dx, i32::from(pos.y) + dy);
+            if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
+                let p = TilePos::new(x, y);
+                if state.map.in_bounds(p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Removes a building. A destroyed TC or Mill deactivates its dependents (REQUIREMENTS.md §5.6);
+/// a Church drops its relic; a Wonder's timer stops.
+pub fn destroy_building(
+    state: &mut GameState,
+    data: &GameData,
+    id: BuildingId,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(b) = state.buildings.remove(&id) else {
+        return;
+    };
+    for tile in state
+        .map
+        .footprint(b.pos, data.buildings[&b.kind].footprint)
+    {
+        if state.map.buildings.get(&tile) == Some(&id) {
+            state.map.buildings.remove(&tile);
+        }
+    }
+    if b.has_relic {
+        drop_relic(state, data, b.pos);
+    }
+    leave_flag_sets(state, id);
+    state.wonder_timers.retain(|_, w| w.building_id != id);
+    if matches!(b.kind, BuildingKind::TownCenter | BuildingKind::Mill) && b.is_complete {
+        deactivate_dependents(state, data, &b, events);
+    }
+    events.push(GameEvent::BuildingDestroyed { building_id: id });
+}
+
+/// A destroyed anchor's dependents become inactive, and a flag marks its tile if any did
+/// (ARCHITECTURE.md §19.2). TC: the owner's active town buildings on the 8 tiles around it. Mill:
+/// the owner's active Farms on the 8 tiles around it.
+fn deactivate_dependents(
+    state: &mut GameState,
+    data: &GameData,
+    anchor: &crate::state::BuildingInstance,
+    events: &mut Vec<GameEvent>,
+) {
+    let is_tc = anchor.kind == BuildingKind::TownCenter;
+    let mut complex = BTreeSet::new();
+    for tile in state.map.neighbours8(anchor.pos) {
+        let Some(&id) = state.map.buildings.get(&tile) else {
+            continue;
+        };
+        let b = &state.buildings[&id];
+        let dependent = if is_tc {
+            data.buildings[&b.kind].is_town_building
+        } else {
+            b.kind == BuildingKind::Farm
+        };
+        if dependent && b.owner == anchor.owner && b.is_active {
+            complex.insert(id);
+        }
+    }
+    for id in &complex {
+        let b = state.buildings.get_mut(id).expect("listed above");
+        b.is_active = false;
+        b.anchor_id = None;
+        let owner = b.owner;
+        message(
+            state,
+            events,
+            owner,
+            MessageKind::BuildingDeactivated { building_id: *id },
+        );
+    }
+    if !complex.is_empty() {
+        let flags = if is_tc {
+            &mut state.map.white_flag_tiles
+        } else {
+            &mut state.map.mill_flag_tiles
+        };
+        flags.insert(anchor.pos, complex);
+    }
+}
+
+/// A building leaves every flag complex it is in; a flag whose complex empties is removed.
+pub fn leave_flag_sets(state: &mut GameState, id: BuildingId) {
+    for flags in [
+        &mut state.map.white_flag_tiles,
+        &mut state.map.mill_flag_tiles,
+    ] {
+        for set in flags.values_mut() {
+            set.remove(&id);
+        }
+        flags.retain(|_, set| !set.is_empty());
+    }
+}
+
+/// Recomputes every team's visibility, emitting an update for each team whose map changed.
+pub fn refresh_visibility(state: &mut GameState, data: &GameData, events: &mut Vec<GameEvent>) {
+    let teams: Vec<TeamId> = state.visibility.keys().copied().collect();
+    for team in teams {
+        let map = recompute_visibility(state, data, team);
+        if state.visibility[&team] != map {
+            state.visibility.insert(team, map.clone());
+            events.push(GameEvent::VisibilityUpdate { team, map });
+        }
+    }
+}
+
+/// A player still in the game is eliminated with no units, no Town Centers and no Castles,
+/// unfinished ones included (REQUIREMENTS.md §13.6). The match ends when only one team has
+/// players left, or when no human is left.
+pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    if state.outcome.is_some() {
+        return;
+    }
+    let round = state.round_number;
+    for i in 0..state.players.len() {
+        let id = PlayerId(i as u8);
+        if state.players[i].defeated_round.is_some() {
+            continue;
+        }
+        let has_unit = state.units.values().any(|u| u.owner == id);
+        let has_anchor = state.buildings.values().any(|b| {
+            b.owner == id && matches!(b.kind, BuildingKind::TownCenter | BuildingKind::Castle)
+        });
+        if !has_unit && !has_anchor {
+            state.players[i].defeated_round = Some(round);
+        }
+    }
+    let alive: Vec<PlayerId> = state
+        .players
+        .iter()
+        .filter(|p| p.defeated_round.is_none())
+        .map(|p| p.id)
+        .collect();
+    let teams: BTreeSet<TeamId> = alive.iter().map(|p| state.team_of(*p)).collect();
+    let humans_left = alive.iter().any(|p| !state.player(*p).is_ai);
+    if teams.len() <= 1 || !humans_left {
+        end_match(state, events);
+    }
+}
+
+/// Ranks the players and ends the match (REQUIREMENTS.md §13.6): never defeated first, then
+/// later defeats first, then by latest score.
+pub fn end_match(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    let mut ranking: Vec<PlayerId> = state.players.iter().map(|p| p.id).collect();
+    ranking.sort_by_key(|id| {
+        let p = state.player(*id);
+        (
+            std::cmp::Reverse(p.defeated_round.map_or(u32::MAX, |r| r)),
+            std::cmp::Reverse(p.score.total),
+            *id,
+        )
+    });
+    let winner = ranking[0];
+    state.outcome = Some(MatchOutcome { ranking, winner });
+    events.push(GameEvent::MatchOver {
+        winner: Some(winner),
+    });
+}

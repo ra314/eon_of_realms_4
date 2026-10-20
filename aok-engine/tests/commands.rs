@@ -1,0 +1,399 @@
+//! Match setup, the turn cycle, and the first commands (move, attack, trade, end turn), applied
+//! through `GameSession`.
+
+mod common;
+
+use aok_engine::command::{Command, CommandError, Resource};
+use aok_engine::data::Age;
+use aok_engine::data::building::BuildingKind;
+use aok_engine::data::map::{PickupKind, TilePos};
+use aok_engine::mutation::{setup_match, validate_command};
+use aok_engine::replay::{GameSession, replay_to};
+use aok_engine::serial;
+use aok_engine::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId};
+use aok_engine::systems::movement::MoveError;
+use common::*;
+
+fn units_of(state: &GameState, p: PlayerId) -> Vec<String> {
+    let mut v: Vec<String> = state
+        .units
+        .values()
+        .filter(|u| u.owner == p)
+        .map(|u| u.kind.to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+fn session(f: Fixture) -> GameSession {
+    GameSession::new(f.state, None)
+}
+
+#[test]
+fn setup_places_each_start_and_starts_the_first_turn() {
+    let (state, events) =
+        setup_match(config(&["FRANKS", "BRITONS"]), &load_map("arabia"), data()).unwrap();
+    assert_eq!(units_of(&state, P0), ["JOAN_OF_ARC", "MILITIA", "VILLAGER"]);
+    assert_eq!(
+        units_of(&state, P1),
+        ["MILITIA", "RICHARD_THE_LIONHEART", "VILLAGER"]
+    );
+    assert_eq!((state.active_player, state.round_number), (P0, 1));
+    assert_eq!((state.players[0].food, state.players[0].gold), (1500, 1500));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, aok_engine::events::GameEvent::TurnStarted { .. }))
+    );
+    // 2 players on 4 positions: diagonally opposite (arabia pairs 0/1 and 2/3).
+    let starts: Vec<TilePos> = [P0, P1]
+        .iter()
+        .map(|p| {
+            state
+                .units
+                .values()
+                .find(|u| u.owner == *p && u.kind.as_str() == "VILLAGER")
+                .unwrap()
+                .pos
+                .unwrap()
+        })
+        .collect();
+    let villagers = [
+        TilePos::new(11, 11),
+        TilePos::new(22, 20),
+        TilePos::new(20, 11),
+        TilePos::new(14, 22),
+    ];
+    let i = |p| villagers.iter().position(|v| *v == p).unwrap();
+    let pair = [
+        i(starts[0]).min(i(starts[1])),
+        i(starts[0]).max(i(starts[1])),
+    ];
+    assert!(pair == [0, 1] || pair == [2, 3], "{pair:?}");
+    // Each team sees around its units.
+    let p0_villager = starts[0];
+    assert!(aok_engine::systems::visible_to(&state, P0, p0_villager));
+    assert!(!aok_engine::systems::visible_to(&state, P0, starts[1]));
+}
+
+#[test]
+fn setup_is_deterministic_per_seed() {
+    let run = |seed| {
+        let mut cfg = config(&["FRANKS", "BRITONS", "MONGOLS"]);
+        cfg.seed = seed;
+        serial::encode(&setup_match(cfg, &load_map("arabia"), data()).unwrap().0)
+    };
+    assert_eq!(run(5), run(5));
+    assert!((1..20).any(|s| run(s) != run(5)));
+}
+
+#[test]
+fn a_later_starting_age_promotes_units_and_grants_earlier_techs() {
+    let mut cfg = config(&["FRANKS", "BRITONS"]);
+    cfg.starting_age = Age::Castle;
+    cfg.heroes_enabled = false;
+    let (state, _) = setup_match(cfg, &load_map("arabia"), data()).unwrap();
+    // Militia → Men at Arms → Longswordsmen; the hero tile gets a basic unit.
+    assert_eq!(
+        units_of(&state, P0),
+        ["LONGSWORDSMEN", "LONGSWORDSMEN", "VILLAGER"]
+    );
+    let p = state.player(P0);
+    assert_eq!(p.age, Age::Castle);
+    assert!(p.researched_techs.iter().any(|t| t.as_str() == "LOOM"));
+    assert!(p.researched_techs.iter().any(|t| t.as_str() == "FLETCHING"));
+    assert!(
+        !p.researched_techs
+            .iter()
+            .any(|t| t.as_str() == "CHAIN_MAIL")
+    );
+    let ls = state
+        .units
+        .values()
+        .find(|u| u.kind.as_str() == "LONGSWORDSMEN")
+        .unwrap();
+    assert!(ls.age_bits.contains(Age::Dark) && ls.age_bits.contains(Age::Castle));
+}
+
+#[test]
+fn historical_maps_place_their_armies() {
+    let (state, _) = setup_match(
+        config(&["BRITONS", "FRANKS"]),
+        &load_map("agincourt"),
+        data(),
+    )
+    .unwrap();
+    let total = state.units.len();
+    assert_eq!(total, 17 + 16);
+    assert!(
+        state
+            .units
+            .values()
+            .all(|u| u.hp == 100 && !u.is_newly_trained)
+    );
+}
+
+#[test]
+fn a_unit_moves_once_and_collects_pickups_where_it_stops() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let m = f.unit("MILITIA", P0, 0, 0);
+    f.unit("MILITIA", P1, 4, 1);
+    f.state
+        .map
+        .pickups
+        .insert(TilePos::new(2, 0), PickupKind::Goat);
+    f.state
+        .map
+        .pickups
+        .insert(TilePos::new(1, 0), PickupKind::Coin);
+    f.reveal_all();
+    let mut s = session(f);
+    // Passing over the Coin does nothing; stopping on the Goat gives 100 food.
+    s.submit(
+        data(),
+        Command::MoveUnit {
+            unit_id: m,
+            path: vec![TilePos::new(1, 0), TilePos::new(2, 0)],
+        },
+    )
+    .unwrap();
+    assert_eq!(s.state.units[&m].pos, Some(TilePos::new(2, 0)));
+    assert_eq!(
+        (s.state.players[0].food, s.state.players[0].gold),
+        (1600, 1500)
+    );
+    assert!(s.state.map.pickups.contains_key(&TilePos::new(1, 0)));
+    let again = Command::MoveUnit {
+        unit_id: m,
+        path: vec![TilePos::new(3, 0)],
+    };
+    assert_eq!(
+        s.submit(data(), again),
+        Err(CommandError::Move(MoveError::AlreadyMoved))
+    );
+}
+
+#[test]
+fn commands_only_move_the_active_players_units() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let enemy = f.unit("MILITIA", P1, 4, 1);
+    f.reveal_all();
+    let cmd = Command::MoveUnit {
+        unit_id: enemy,
+        path: vec![TilePos::new(3, 1)],
+    };
+    assert_eq!(
+        validate_command(&f.state, data(), &cmd),
+        Err(CommandError::NotYours)
+    );
+    let ghost = Command::MoveUnit {
+        unit_id: UnitId(99),
+        path: vec![],
+    };
+    assert_eq!(
+        validate_command(&f.state, data(), &ghost),
+        Err(CommandError::UnknownUnit)
+    );
+}
+
+#[test]
+fn an_attack_writes_the_battle_back_and_can_end_the_match() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let k = f.unit("KNIGHTS", P0, 0, 0);
+    let a = f.unit("MILITIA", P0, 0, 1);
+    let m = f.unit("MILITIA", P1, 1, 0);
+    let v = f.unit("VILLAGER", P1, 1, 1);
+    f.u(m).hp = 40;
+    f.reveal_all();
+    let mut s = session(f);
+    // Knights vs Militia at 40: 332 × 100 / 200 = 166, kill.
+    s.submit(
+        data(),
+        Command::Attack {
+            attacker_id: k,
+            target: AttackTarget::Unit(m),
+        },
+    )
+    .unwrap();
+    assert!(!s.state.units.contains_key(&m));
+    assert!(!s.state.map.units.contains_key(&TilePos::new(1, 0)));
+    assert_eq!(s.state.units[&k].battles_entered, 1);
+    assert!(s.state.units[&k].has_acted);
+    assert_eq!(s.state.players[0].damage_to_units, 40);
+    // Acting ends the unit's move.
+    let mv = Command::MoveUnit {
+        unit_id: k,
+        path: vec![TilePos::new(1, 0)],
+    };
+    assert!(s.submit(data(), mv).is_err());
+    assert!(s.state.outcome.is_none());
+    // Militia vs Villager: 100 × 100 / 100 = 100: P1 has nothing left and is eliminated.
+    s.submit(
+        data(),
+        Command::Attack {
+            attacker_id: a,
+            target: AttackTarget::Unit(v),
+        },
+    )
+    .unwrap();
+    let outcome = s.state.outcome.clone().unwrap();
+    assert_eq!(outcome.winner, P0);
+    assert_eq!(s.state.players[1].defeated_round, Some(1));
+    assert_eq!(
+        s.submit(data(), Command::EndTurn),
+        Err(CommandError::MatchOver)
+    );
+}
+
+#[test]
+fn destroying_a_town_center_deactivates_its_complex_under_a_white_flag() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP", "PPPPP"]);
+    let ram = f.unit("BATTERING_RAMS", P0, 4, 1);
+    f.unit("MILITIA", P1, 0, 0);
+    let tc = f.building(BuildingKind::TownCenter, P1, 3, 1);
+    let barracks = f.building(BuildingKind::Barracks, P1, 3, 0);
+    f.b(tc).hp = 1;
+    f.reveal_all();
+    let mut s = session(f);
+    s.submit(
+        data(),
+        Command::Attack {
+            attacker_id: ram,
+            target: AttackTarget::Building(tc),
+        },
+    )
+    .unwrap();
+    assert!(!s.state.buildings.contains_key(&tc));
+    assert!(!s.state.buildings[&barracks].is_active);
+    let flag = &s.state.map.white_flag_tiles[&TilePos::new(3, 1)];
+    assert!(flag.contains(&barracks));
+}
+
+#[test]
+fn trading_needs_a_town_center_or_market_and_improves_with_both() {
+    let mut f = Fixture::new(&["PPPPP"]);
+    let tc = f.building(BuildingKind::TownCenter, P0, 0, 0);
+    f.b(tc).is_complete = false;
+    let mut s = session(f);
+    let buy_food = Command::TradeResources {
+        receive: Resource::Food,
+    };
+    assert_eq!(
+        s.submit(data(), buy_food.clone()),
+        Err(CommandError::NoTradingPost)
+    );
+    s.state.buildings.get_mut(&tc).unwrap().is_complete = true;
+    s.submit(data(), buy_food.clone()).unwrap();
+    assert_eq!(
+        (s.state.players[0].food, s.state.players[0].gold),
+        (1600, 1250)
+    );
+    // A working Market and TRADING: 250 − 25 − 25.
+    let mut f = Fixture::new(&["PPPPP"]);
+    f.building(BuildingKind::Market, P0, 1, 0);
+    f.research(P0, "TRADING");
+    let mut s = session(f);
+    s.submit(
+        data(),
+        Command::TradeResources {
+            receive: Resource::Gold,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (s.state.players[0].food, s.state.players[0].gold),
+        (1300, 1600)
+    );
+    s.state.players[0].food = 199;
+    assert_eq!(
+        s.submit(
+            data(),
+            Command::TradeResources {
+                receive: Resource::Gold
+            }
+        ),
+        Err(CommandError::CannotAfford { food: 200, gold: 0 })
+    );
+}
+
+#[test]
+fn end_turn_passes_play_on_and_starts_the_next_turn() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let m = f.unit("MILITIA", P0, 0, 0);
+    let trainee = f.unit("ARCHERS", P1, 4, 1);
+    f.u(trainee).is_newly_trained = true;
+    f.u(trainee).hp = 50;
+    f.building(BuildingKind::TownCenter, P1, 4, 0);
+    f.u(m).stat_mod = Some(StatMod {
+        atk_pct: 25,
+        def_pct: 0,
+        move_delta: 0,
+        range_delta: 0,
+        vs: None,
+        hero: m,
+        power_index: 0,
+    });
+    f.u(m).has_acted = true;
+    f.reveal_all();
+    let mut s = session(f);
+    s.submit(data(), Command::EndTurn).unwrap();
+    assert_eq!((s.state.active_player, s.state.round_number), (P1, 1));
+    assert_eq!(s.state.units[&m].stat_mod, None); // hero-power effects end with the turn
+    let t = &s.state.units[&trainee];
+    assert!(!t.is_newly_trained && t.hp == 100 && t.move_points == 7);
+    // Britons TC: 25 food, 25 + 5% → 30 gold.
+    assert_eq!(
+        (s.state.players[1].food, s.state.players[1].gold),
+        (1525, 1530)
+    );
+    assert_eq!(s.state.players[1].turn_income, 55);
+    s.submit(data(), Command::EndTurn).unwrap();
+    assert_eq!((s.state.active_player, s.state.round_number), (P0, 2));
+    assert!(!s.state.units[&m].has_acted);
+}
+
+#[test]
+fn replays_rebuild_the_same_state_byte_for_byte() {
+    let (seed, _) =
+        setup_match(config(&["FRANKS", "MONGOLS"]), &load_map("arabia"), data()).unwrap();
+    let mut s = GameSession::new(seed, None);
+    let mut written = Vec::new();
+    // A few turns of moves where possible, then end turn.
+    for _ in 0..6 {
+        let p = s.state.active_player;
+        let units: Vec<UnitId> = s
+            .state
+            .units
+            .values()
+            .filter(|u| u.owner == p)
+            .map(|u| u.id)
+            .collect();
+        for u in units {
+            let reach = aok_engine::systems::movement::reachable_tiles(&s.state, data(), u);
+            if let Some((&to, _)) = reach.iter().max_by_key(|(t, c)| (**c, t.x, t.y)) {
+                let path =
+                    aok_engine::systems::movement::find_path(&s.state, data(), u, to).unwrap();
+                s.submit(data(), Command::MoveUnit { unit_id: u, path })
+                    .unwrap();
+            }
+        }
+        s.submit(data(), Command::EndTurn).unwrap();
+    }
+    written.extend(s.log.entries.iter().map(|e| e.sequence));
+    assert_eq!(written, (0..s.log.entries.len() as u32).collect::<Vec<_>>());
+    let replayed = replay_to(&s.log, data(), s.log.entries.len());
+    assert_eq!(serial::encode(&replayed), serial::encode(&s.state));
+    let loaded = GameSession::from_log(
+        serial::decode(&serial::encode(&s.log)).unwrap(),
+        data(),
+        None,
+    );
+    assert_eq!(loaded.state, s.state);
+    // Stepping back re-executes from the seed.
+    let mid = replay_to(&s.log, data(), 3);
+    assert_eq!(mid.round_number, 1);
+    assert!(
+        s.log.entries.len() > 12,
+        "the script should move units, not only end turns"
+    );
+}

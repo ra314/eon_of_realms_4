@@ -449,7 +449,7 @@ pub struct GameState {
 
 Transient hero-power effects live as `StatMod`s on the affected units (§5.3, §8.4).
 
-`GameState::new(config, &map, &data)` builds the state before `MatchInit`: one `PlayerState` per `PlayerConfig` with 1500 food and gold, the map's terrain and features, all-Blackmap visibility per team, no units or buildings, and the PRNG seeded from `config.seed`. It rejects 0 or more than 4 players, unknown civs and maps with fewer starting positions than players.
+`GameState::new(config, &map, &data)` builds the state before setup places anything (`setup_match`, §6.1): one `PlayerState` per `PlayerConfig` with 1500 food and gold, the map's terrain and features, all-Blackmap visibility per team, no units or buildings, and the PRNG seeded from `config.seed`. It rejects 0 or more than 4 players, unknown civs and maps with fewer starting positions than players.
 
 **ID allocation.** `next_unit_id` and `next_building_id` are the only source of new IDs. Both start at 1; 0 is a sentinel.
 
@@ -558,53 +558,44 @@ pub enum ResourceTileKind { Wheat, GoldDeposit }
 
 ### 6.1 The Command Enum
 
-Player actions are `Command` variants. Engine-generated steps are `InternalCommand`.
+Player actions are `Command` variants (`command/mod.rs`). Every command is issued by the active player; there are no engine-generated commands (match setup and turn starts below).
 
 ```rust
 pub enum Command {
-    MoveUnit         { unit_id: UnitId, path: Vec<TilePos> },
+    MoveUnit         { unit_id: UnitId, path: Vec<TilePos> },   // path excludes the unit's tile
     Attack           { attacker_id: UnitId, target: AttackTarget },
-    UseAbility       { unit_id: UnitId, ability: Ability, target: AbilityTarget },
+    Heal             { healer_id: UnitId, target_id: UnitId },   // REQUIREMENTS.md §10.1
+    Convert          { monk_id: UnitId, target_id: UnitId },     // REQUIREMENTS.md §10.3
     ActivateHeroPower{ hero_id: UnitId, power_index: u8 },
     BuildBuilding    { builder_id: UnitId, kind: BuildingKind, pos: TilePos },
     RepairBuilding   { builder_id: UnitId, target_id: BuildingId },
     FinishBuilding   { builder_id: UnitId },  // completes the unfinished building under the builder
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
-    CancelResearch   { player_id: PlayerId },  // tech or age advance chosen this turn; refunds PendingResearch.paid (§8.6)
-    TradeResources   { player_id: PlayerId, receive: ResourceKind },  // receives exactly 100; pays the other resource; needs an own completed
-                                                                    // TC or completed, active Market (REQUIREMENTS.md §6.3)
-    EmbarkUnit       { unit_id: UnitId, transport_id: UnitId },
-    DisembarkUnit    { unit_id: UnitId, target_pos: TilePos },
-    BeginAgeAdvance  { player_id: PlayerId },  // pays now; completes at the next StartOfTurn (§8.7)
+    CancelResearch,                           // tech or age advance chosen this turn; refunds PendingResearch.paid (§8.6)
+    TradeResources   { receive: Resource },   // receives exactly 100; pays the other resource; needs an own completed
+                                              // TC or completed, active Market (REQUIREMENTS.md §6.3)
+    BeginAgeAdvance,                          // pays now; completes at the next StartOfTurn (§8.7)
     MergeUnit        { initiator_id: UnitId, target_id: UnitId },
     CaptureRelic     { monk_id: UnitId, from: RelicSource },
     DonateRelic      { monk_id: UnitId, church_id: BuildingId },
-    EndTurn          { player_id: PlayerId },
+    EndTurn,
 }
 
-pub enum AttackTarget  { Unit(UnitId), Building(BuildingId) }
-pub enum RelicSource   { Tile(TilePos), Church(BuildingId) }  // Church: own, completed and active only (REQUIREMENTS.md §10.2, §18 #15)
-pub enum AbilityTarget { Unit(UnitId), Building(BuildingId), Tile(TilePos), None }
-
-pub enum InternalCommand {
-    MatchInit,
-    StartOfTurn { player_id: PlayerId },
-}
-
-pub enum EngineCommand {
-    Player(Command),
-    Internal(InternalCommand),
-}
+pub enum Resource      { Food, Gold }
+pub enum AttackTarget  { Unit(UnitId), Building(BuildingId) }    // state/mod.rs
+pub enum RelicSource   { Tile, Church(BuildingId) }  // Church: own, completed and active only (REQUIREMENTS.md §10.2, §18 #15)
 ```
 
-Commands are `Serialize + Deserialize` and are the unit of both the action log and network transmission.
+Naval `EmbarkUnit` / `DisembarkUnit` come with the naval experiment. Commands are `Serialize + Deserialize` and are the unit of both the action log and network transmission. `CommandError` (`command/mod.rs`) says why a command was rejected, wrapping `MoveError`, `AttackError` and the like.
+
+**Match setup.** `mutation::setup_match(config, &map, &data)` builds the seed state: `GameState::new`, start positions drawn with the game PRNG before any other draw (§23.2), earlier ages' techs granted, each start's objects placed, visibility computed, and player 0's `StartOfTurn` run. The `ActionLog` starts from this state.
 
 ### 6.2 Validation
 
-`validate_command(state, data, cmd) -> Result<(), CommandError>` is pure. It checks ownership, action availability, range, tech prerequisites, resources, placement, and ability eligibility.
+`mutation::validate_command(state, data, cmd) -> Result<(), CommandError>` is pure. It checks that the match is not over, ownership (the unit or building is the active player's), action availability, range, tech prerequisites, resources, placement, and ability eligibility. Each command's checks live in one function that also returns what the apply step needs (a battle's result, a path's walk), so the checks the UI sees are exactly the ones applied.
 
-It runs twice per player command: once in the UI or network layer (advisory, for UI gating) and once inside `apply_command` (authoritative). Do not remove the second call.
+It runs twice per command: once in the UI or network layer (advisory, for UI gating) and once inside `apply_command` (authoritative). Do not remove the second call.
 
 ### 6.3 The Single Mutation Entry Point
 
@@ -612,13 +603,13 @@ It runs twice per player command: once in the UI or network layer (advisory, for
 pub fn apply_command(
     state: GameState,
     data:  &GameData,
-    input: &EngineCommand,
+    cmd:   &Command,
 ) -> Result<(GameState, Vec<GameEvent>), CommandError>
 ```
 
 The only function that produces a new `GameState`. Steps:
 
-1. Re-validates the command (for `EngineCommand::Player`). `EngineCommand::Internal` steps are not subject to player-command validation.
+1. Re-validates the command; on error nothing is changed (the consumed state is dropped, so callers keep a copy).
 2. Applies all state mutations.
 3. Produces `Vec<GameEvent>` (audio cues, message log entries, visibility updates).
 4. Returns `(GameState, Vec<GameEvent>)`.
@@ -628,24 +619,26 @@ The only function that produces a new `GameState`. Steps:
 ### 6.3a GameSession
 
 ```rust
-// replay/session.rs
+// replay/mod.rs
+pub type OnEntry = Box<dyn FnMut(&ActionEntry)>;  // save-file append (§10.2)
+
 pub struct GameSession {
     pub state:    GameState,
     pub log:      ActionLog,
-    on_entry:     Option<Box<dyn FnMut(&ActionEntry)>>,  // save-file append (§10.2)
+    on_entry:     Option<OnEntry>,
 }
 
 impl GameSession {
-    pub fn new(seed_state: GameState, on_entry: Option<Box<dyn FnMut(&ActionEntry)>>) -> Self
-    pub fn from_log(log: ActionLog, data: &GameData, on_entry: Option<Box<dyn FnMut(&ActionEntry)>>) -> Self  // load: replay_to the end
-    pub fn submit(&mut self, data: &GameData, cmd: EngineCommand) -> Result<Vec<GameEvent>, CommandError>
+    pub fn new(seed_state: GameState, on_entry: Option<OnEntry>) -> Self
+    pub fn from_log(log: ActionLog, data: &GameData, on_entry: Option<OnEntry>) -> Self  // load: replay_to the end
+    pub fn submit(&mut self, data: &GameData, cmd: Command) -> Result<Vec<GameEvent>, CommandError>
 }
 ```
 
 `submit` is how a live match advances:
 
 1. Snapshots `state.prng`.
-2. Calls `apply_command`. On error, nothing changes and nothing is recorded.
+2. Calls `apply_command` on a copy of the state. On error, nothing changes and nothing is recorded.
 3. On success, appends `ActionEntry { command, prng_snapshot, .. }` to `log` and passes it to `on_entry`, which appends it to the save file (append-only; full state is never re-serialized per command).
 4. Returns the events.
 
@@ -653,14 +646,13 @@ impl GameSession {
 
 ### 6.4 Turn Lifecycle
 
-Each player's turn is a sequence of `apply_command` calls:
+Each player's turn is a sequence of commands ending with `EndTurn`. `EndTurn` ends the active player's turn and runs the next player's `StartOfTurn` in the same command, so every turn starts inside the command that ended the previous one (the first turn inside `setup_match`):
 
 ```
-1. apply_command(Internal(StartOfTurn { player_id }))
-       ← engine-generated; income, pending research, action-flag reset, fog update
-2. [player submits N Player(Command::...) in any order]
-3. apply_command(Player(Command::EndTurn { player_id }))
-       ← player-submitted; cleanup, expire StatMods, advance active_player
+[StartOfTurn(p) ran]  → p submits N commands in any order → EndTurn
+                                                             ├ end p's turn
+                                                             ├ round rollover if play wraps
+                                                             └ StartOfTurn(next)
 ```
 
 **`StartOfTurn`**, in order:
@@ -1031,7 +1023,7 @@ pub fn refresh_market_offer(
 ) -> MarketOffer
 ```
 
-For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, when a Market is reactivated or captured, and in `MatchInit` for Markets placed by a scenario. Never on load: offers are restored from the log (REQUIREMENTS.md §18 #14). Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
+For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, when a Market is reactivated or captured, and in `setup_match` for Markets placed by a scenario. Never on load: offers are restored from the log (REQUIREMENTS.md §18 #14). Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
 
 ### 8.11 Ruin Resolution (`systems/ruin.rs`)
 
@@ -1153,12 +1145,12 @@ pub struct ActionEntry {
     pub sequence:      u32,        // monotonically increasing across the match
     pub round:         u32,
     pub player:        PlayerId,
-    pub command:       EngineCommand,
+    pub command:       Command,
     pub prng_snapshot: PrngState,  // game-PRNG state before any random resolution
 }
 
 pub struct ActionLog {
-    pub seed_state: GameState,     // state at match start (turn 0)
+    pub seed_state: GameState,     // setup_match's result: player 0's first turn has started
     pub entries:    Vec<ActionEntry>,
 }
 ```
@@ -1466,7 +1458,7 @@ pub enum VisibilityState {
 }
 ```
 
-`GameState.visibility` holds one map per team. It starts all-Blackmap at `MatchInit` and is updated by `recompute_visibility` (§8.2). It is serialized and hashed like the rest of `GameState`: attack, conversion and placement validity depend on it, and Fog memory cannot be rebuilt from the current state. A 200×200 map is 40 KB per team. SPIES handling: §8.2 step 4.
+`GameState.visibility` holds one map per team. It starts all-Blackmap in `GameState::new` and is updated by `recompute_visibility` (§8.2). It is serialized and hashed like the rest of `GameState`: attack, conversion and placement validity depend on it, and Fog memory cannot be rebuilt from the current state. A 200×200 map is 40 KB per team. SPIES handling: §8.2 step 4.
 
 `TeamId` is derived from `PlayerConfig.team`: players sharing a non-zero value share a `TeamId`; a player with `team == 0` (free-for-all) gets a `TeamId` of its own.
 
@@ -1817,7 +1809,7 @@ Validated at load (`MapError::Invalid` lists every problem): the grid is rectang
 
 ### 23.2 MapState Initialization
 
-`MapState::from_file(&MapFile)` copies terrain and pickups, relics, ruins and resource tiles; `units` and `buildings` start empty. `MatchInit`, outside campaign missions, assigns starting positions with the game PRNG before any other draw (REQUIREMENTS.md §13.2, §18 #22): with 2 players and 4 positions it draws one pair from the splits that `opposite_pairings` returns, then which player takes which end; otherwise it draws a random subset of positions, one per player, in random order (partial Fisher–Yates). In campaign missions player i takes position i. It then places each assigned position's `objects`, owned by that player (`Hero` as the civ's `hero_unit`, or `MILITIA` with heroes off): buildings completed and active at 100 HP, units at 100 HP, promoted to the starting age (REQUIREMENTS.md §3.3). Objects of unassigned positions are not placed. It sets each player's food and gold to 1500, or to the mission's `initial_resources` in a campaign mission; nothing else overrides them.
+`MapState::from_file(&MapFile)` copies terrain and pickups, relics, ruins and resource tiles; `units` and `buildings` start empty. `setup_match` (§6.1), outside campaign missions, assigns starting positions with the game PRNG before any other draw (REQUIREMENTS.md §13.2, §18 #22): with 2 players and 4 positions it draws one pair from the splits that `opposite_pairings` returns, then which player takes which end; otherwise it draws a random subset of positions, one per player, in random order (partial Fisher–Yates). In campaign missions player i takes position i. It then places each assigned position's `objects`, owned by that player (`Hero` as the civ's `hero_unit`, or `MILITIA` with heroes off): buildings completed and active at 100 HP, units at 100 HP, promoted to the starting age (REQUIREMENTS.md §3.3). Objects of unassigned positions are not placed. It sets each player's food and gold to 1500, or to the mission's `initial_resources` in a campaign mission; nothing else overrides them.
 
 ### 23.3 Procedural Maps
 

@@ -35,6 +35,16 @@ pub struct GameState {
     pub message_log: Vec<MessageLogEntry>,
     /// Per team; serialized and hashed (ARCHITECTURE.md §18.3).
     pub visibility: BTreeMap<TeamId, VisibilityMap>,
+    /// Set when the match ends; no command is accepted after that.
+    pub outcome: Option<MatchOutcome>,
+}
+
+/// The end of a match (REQUIREMENTS.md §13.6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchOutcome {
+    /// Never defeated first, then later defeat rounds first; ties by latest score.
+    pub ranking: Vec<PlayerId>,
+    pub winner: PlayerId,
 }
 
 /// Immutable setup parameters (ARCHITECTURE.md §18.1).
@@ -185,6 +195,7 @@ impl GameState {
             next_building_id: 1,
             wonder_timers: BTreeMap::new(),
             message_log: Vec::new(),
+            outcome: None,
         };
         let teams: BTreeSet<TeamId> = (0..n).map(|i| state.team_of(PlayerId(i as u8))).collect();
         for team in teams {

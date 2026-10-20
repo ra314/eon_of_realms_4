@@ -541,7 +541,7 @@ Max HP is a global constant (100) — not stored per unit.
 | TRANSPORT          | Carries up to 2 land units across water tiles (§15.1)                              |
 | UNITS_ONLY         | May only attack units, not buildings                                               |
 | VOLLEY             | +33% ATK while own HP ≥ 50 (HP at the start of the battle)                         |
-| WOODSMAN           | +33% ATK and DEF when the defending unit stands on FOREST: the target when attacking, itself when countering |
+| WOODSMAN           | +33% ATK when the defender stands on FOREST: the target (unit or building) when attacking, itself when countering. +33% DEF against a unit when the defending unit stands on FOREST (`ROM Findings/ALL.md` T2 claim 11) |
 | ZEAL               | Heals +15 HP after a battle (§9.4 step 5)                                          |
 
 ### 7.5 Unit Data Table

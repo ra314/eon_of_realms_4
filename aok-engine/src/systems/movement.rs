@@ -174,17 +174,41 @@ pub fn find_path(
     }
     let (costs, parent) = search(state, data, unit);
     costs.get(&target)?;
+    Some(trace(&parent, u.pos, target))
+}
+
+/// Every tile `reachable_tiles` gives, with the path `find_path` would choose, from one search.
+pub fn reachable_paths(
+    state: &GameState,
+    data: &GameData,
+    unit: UnitId,
+) -> BTreeMap<TilePos, Vec<TilePos>> {
+    let u = &state.units[&unit];
+    let (costs, parent) = search(state, data, unit);
+    costs
+        .into_keys()
+        .filter(|p| Some(*p) != u.pos && seen(state, u, *p) == Seen::Free)
+        .map(|p| (p, trace(&parent, u.pos, p)))
+        .collect()
+}
+
+/// The path to `target` through the search's parents, start tile excluded.
+fn trace(
+    parent: &BTreeMap<TilePos, TilePos>,
+    start: Option<TilePos>,
+    target: TilePos,
+) -> Vec<TilePos> {
     let mut path = vec![target];
     let mut at = target;
     while let Some(&prev) = parent.get(&at) {
-        if Some(prev) == u.pos {
+        if Some(prev) == start {
             break;
         }
         path.push(prev);
         at = prev;
     }
     path.reverse();
-    Some(path)
+    path
 }
 
 /// Bounded Dijkstra from the unit's tile over tiles its team sees as passable. Ties break on

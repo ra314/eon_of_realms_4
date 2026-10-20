@@ -8,8 +8,8 @@ use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
 use aok_engine::state::{StatMod, VisibilityState};
 use aok_engine::systems::movement::{
-    MoveError, WalkResult, can_move, check_path, effective_speed, find_path, reachable_tiles,
-    tile_move_cost, walk_path,
+    MoveError, WalkResult, can_move, check_path, effective_speed, find_path, reachable_paths,
+    reachable_tiles, tile_move_cost, walk_path,
 };
 use common::*;
 
@@ -75,6 +75,12 @@ fn reachable_tiles_stay_within_move_points() {
     let path = find_path(&f.state, data(), m, t(1, 2)).unwrap();
     assert_eq!(check_path(&f.state, data(), m, &path), Ok(r[&t(1, 2)]));
     assert_eq!(r[&t(1, 2)], 6); // round the forest: (0,1) (0,2) (1,2)
+    // One search gives the same tiles and paths.
+    let paths = reachable_paths(&f.state, data(), m);
+    assert!(paths.keys().eq(r.keys()));
+    for (tile, p) in &paths {
+        assert_eq!(Some(p), find_path(&f.state, data(), m, *tile).as_ref());
+    }
 }
 
 #[test]

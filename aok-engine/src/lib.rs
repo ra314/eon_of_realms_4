@@ -9,6 +9,7 @@ pub mod modifier;
 pub mod mutation;
 pub mod net;
 pub mod prng;
+pub mod query;
 pub mod replay;
 pub mod serial;
 pub mod state;

@@ -127,6 +127,9 @@ aok-engine/src/
 │       └── personality.rs # Attila, Turtle, Ave decision trees
 ├── command/
 │   └── mod.rs            # Command enum, RelicSource, CommandError
+├── query/
+│   └── mod.rs            # legal_commands(), attack_targets(), build_positions(), hero_powers(),
+│                         # train_options(): read-only, each answer checked by validate_command()
 ├── mutation/
 │   ├── mod.rs            # validate_command(), apply_command() — the single state mutation entry point
 │   ├── commands.rs       # per-command check() (pure, shared with validate) and apply()
@@ -1266,6 +1269,8 @@ func get_visibility_map(player_id: int) -> PackedByteArray  # that player's team
 
 ```
 
+The queries are thin wrappers over `aok_engine::query` (and `systems::movement::reachable_paths`, `systems::combat::preview_battle`). Every answer is filtered through `validate_command`, so the UI never offers a command `apply_command` would refuse. `legal_commands(state, data)` lists every command the active player may issue (moves: one per reachable tile, on the cheapest path), `EndTurn` last; the AI (§14) and the random-play test use it.
+
 **Godot signals emitted by `GameEngine`** (the only event channel; emitted from the `GameEvent`s returned by each command):
 `unit_died(unit_id)`, `building_destroyed(building_id)`, `audio_event(event)`, `message_log_entry(entry)`, `visibility_updated(team_id)`, `turn_started(player_id)`, `match_over(winner_player_id)`
 
@@ -2030,6 +2035,8 @@ fn replay_is_deterministic() {
 ```
 
 Maintain fixtures for at least: ruins and random events (the main users of the game PRNG), conversion chains, wonder timer, hero respawn.
+
+**Random play** (`tests/random_play.rs`): whole matches of random commands from `legal_commands` on shipped maps, in every starting age, with extra Monks, relics and damaged units in the seed state. Every offered command must be accepted; after each one the map indexes, HP ranges and treasury caps are checked; at the end the log must replay to the same bytes and the state must survive a save round trip. A short run is part of `cargo test`; `cargo test --release -- --ignored` plays every map with up to 4 players for 40 rounds.
 
 **Naval tests** (`NAVAL` experiment, REQUIREMENTS.md §17) — built with the naval work, not part of the core suite, and run with `GameData::load([Experiment::Naval].into())`: transport embark/disembark (including destruction with passengers), Port spawning and repair, fish income, and a naval replay fixture.
 

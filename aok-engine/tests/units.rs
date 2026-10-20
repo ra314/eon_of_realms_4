@@ -422,3 +422,17 @@ fn merging_sums_hp_and_weights_battles() {
     // floor((4 × 60 + 1 × 30) / 90) = 3.
     assert_eq!((u.hp, u.battles_entered, u.has_acted), (90, 3, true));
 }
+
+#[test]
+fn a_hero_power_kill_can_eliminate_and_end_the_match() {
+    let mut f = fixture(&["FRANKS", "BRITONS"]);
+    let joan = f.unit("JOAN_OF_ARC", P0, 4, 2);
+    let last = f.unit("MILITIA", P1, 4, 1);
+    f.u(last).hp = 25;
+    f.reveal_all();
+    let mut s = GameSession::new(f.state, None);
+    power(&mut s, joan, 3).unwrap();
+    assert!(!s.state.units.contains_key(&last));
+    assert_eq!(s.state.players[1].defeated_round, Some(1));
+    assert_eq!(s.state.outcome.as_ref().unwrap().winner, P0);
+}

@@ -96,8 +96,9 @@ pub fn activate_power(
             }
         }
     }
-    // Elimination waits for the next battle, conversion or rollover (REQUIREMENTS.md §13.6).
+    // A hero-power kill is a kill like a battle's (REQUIREMENTS.md §13.6).
     if died {
+        check_elimination(state, events);
         refresh_visibility(state, data, events);
     }
 }

@@ -1403,7 +1403,7 @@ pub type ExperimentFlags = FlagSet<Experiment>;  // §4.1
 pub enum Experiment { Naval }
 ```
 
-In every mode, a player is eliminated when they have no units, no Town Centers and no Castles, unfinished ones included (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle and conversion; the match ends when only one team has players left, or when every player with `is_ai == false` has `defeated_round` set (REQUIREMENTS.md §13.6). A defeated player keeps its buildings (no income: `EndTurn` skips its turns) and is skipped in turn order; the frontend shows a defeated local human `full_visibility_map` (§11.4). At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
+In every mode, a player is eliminated when they have no units, no Town Centers and no Castles, unfinished ones included (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle, conversion and hero-power kill; the match ends when only one team has players left, or when every player with `is_ai == false` has `defeated_round` set (REQUIREMENTS.md §13.6). A defeated player keeps its buildings (no income: `EndTurn` skips its turns) and is skipped in turn order; the frontend shows a defeated local human `full_visibility_map` (§11.4). At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
 
 ### 18.2 CivRecord
 

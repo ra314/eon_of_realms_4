@@ -3,6 +3,7 @@
 
 pub mod combat;
 pub mod movement;
+pub mod vision;
 
 use crate::data::map::TilePos;
 use crate::state::{AttackTarget, GameState, PlayerId, VisibilityState};

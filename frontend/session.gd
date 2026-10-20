@@ -41,14 +41,22 @@ func map_text(id: String) -> String:
 	return FileAccess.get_file_as_string("%s/%s.txt" % [MAPS_DIR, id])
 
 
-## Starts a match. `config` is a `MatchConfig` as a Dictionary. Returns "" or the error.
-func start_match(config: Dictionary, id: String) -> String:
-	var r: Dictionary = JSON.parse_string(engine.new_match(JSON.stringify(config), id, map_text(id)))
+## Starts a match. `config` is a `MatchConfig` as a Dictionary; `text` is the map file, read from
+## `Maps/` when empty. Returns "" or the error.
+func start_match(config: Dictionary, id: String, text := "") -> String:
+	if text == "":
+		text = map_text(id)
+	var r: Dictionary = JSON.parse_string(engine.new_match(JSON.stringify(config), id, text))
 	if not r.ok:
 		return r.error
 	map_id = id
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
+
+
+## A procedural map: {ok, error, id, text}.
+func generate_map(seed: int, width: int, height: int, roads: bool) -> Dictionary:
+	return JSON.parse_string(engine.generate_map(seed, width, height, roads))
 
 
 func submit(command) -> Dictionary:

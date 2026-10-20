@@ -9,6 +9,7 @@ pub mod civ;
 mod flags;
 pub mod hero_power;
 pub mod map;
+pub mod map_gen;
 pub mod random;
 pub mod registry;
 pub mod score;

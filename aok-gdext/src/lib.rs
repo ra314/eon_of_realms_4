@@ -3,6 +3,8 @@
 
 pub mod frontend;
 
+use aok_engine::data::map::MapFile;
+use aok_engine::data::map_gen::{MapGenParams, generate_json, map_id};
 use aok_engine::data::{ExperimentFlags, GameData};
 use aok_engine::events::GameEvent;
 use aok_engine::state::{BuildingId, PlayerId, TeamId, UnitId};
@@ -54,8 +56,34 @@ impl GameEngine {
         gstr(frontend::catalog(&DATA))
     }
 
+    /// A procedural map (ARCHITECTURE.md §23.3) as map-file JSON, for a preview and `new_match`.
+    /// Returns `{"ok": bool, "error": String, "id": String, "text": String}`.
+    #[func]
+    fn generate_map(&self, seed: i64, width: i64, height: i64, roads: bool) -> GString {
+        let params = MapGenParams {
+            width: width.clamp(0, i64::from(u16::MAX)) as u16,
+            height: height.clamp(0, i64::from(u16::MAX)) as u16,
+            roads,
+        };
+        let seed = seed as u64;
+        // Validated here, so the menu can show why a size is refused.
+        let checked = generate_json(seed, params)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                MapFile::from_json(map_id(seed), &text, &DATA)
+                    .map(|_| text)
+                    .map_err(|e| e.to_string())
+            });
+        gstr(match checked {
+            Ok(text) => {
+                json!({"ok": true, "error": null, "id": map_id(seed).as_str(), "text": text})
+            }
+            Err(e) => json!({"ok": false, "error": e, "id": null, "text": null}),
+        })
+    }
+
     /// Starts a match from a `MatchConfig` (JSON) on the map `map_id`, whose file text the caller
-    /// read. Returns `{"ok": bool, "error": String}`.
+    /// read (or `generate_map` made). Returns `{"ok": bool, "error": String}`.
     #[func]
     fn new_match(&mut self, config_json: GString, map_id: GString, map_text: GString) -> GString {
         let result = parse_config(&config_json.to_string()).and_then(|config| {

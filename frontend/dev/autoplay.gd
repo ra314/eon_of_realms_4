@@ -3,11 +3,13 @@ extends Node
 ##
 ##   godot --path . -- --autoplay [--map=arabia] [--seed=1] [--age=Dark] [--reveal]
 ##       [--menu]          screenshot the setup menu instead of starting a match
+##       [--random=SIDE]   play on a generated SIDE × SIDE map (seed from --seed)
 ##       [--select=KIND]   select the viewer's first unit of KIND (e.g. VILLAGER) or building
 ##       [--build]         with --select=VILLAGER: open the first building with several spots
 ##       [--preview]       open the battle preview for the first unit that can attack
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
+##       [--overview]      zoom out to the whole map before the screenshot
 ##       [--shot=out.png]  screenshot at the end
 ##
 ## Exits with code 1 if any engine call failed.
@@ -32,7 +34,12 @@ func _frames(n: int) -> void:
 
 func _run() -> void:
 	if args.has("menu"):
-		await _frames(10)
+		await _frames(5)
+		if args.has("random"):
+			var menu = get_tree().current_scene
+			menu.map_option.select(0)
+			menu._on_map_selected(0)
+		await _frames(5)
 		_finish()
 		return
 	var config := {
@@ -47,7 +54,19 @@ func _run() -> void:
 		"heroes_enabled": true, "civ_specials": true, "random_events": true,
 		"bonus_units": false, "garrison_bonus": false, "experiments": [],
 	}
-	var err := Session.start_match(config, config.map_id)
+	var err := ""
+	if args.has("random"):
+		var side := int(args.random)
+		var m := Session.generate_map(config.seed, side, side, true)
+		if not m.ok:
+			_fail("generate_map: " + str(m.error))
+			_finish()
+			return
+		config.map_id = null
+		config.map_seed = config.seed
+		err = Session.start_match(config, m.id, m.text)
+	else:
+		err = Session.start_match(config, config.map_id)
 	if err != "":
 		_fail("start_match: " + err)
 		_finish()
@@ -70,6 +89,13 @@ func _run() -> void:
 					break
 	if args.has("preview"):
 		_preview(game)
+	if args.has("overview"):
+		var world := Vector2(game.terrain.width, game.terrain.height) * Art.TILE
+		var fit := minf(1600.0 / world.x, 840.0 / world.y)
+		game.camera.bounds = Rect2()
+		game.camera.zoom = Vector2.ONE * fit
+		game.camera.position = world / 2 + Vector2(0, -30) / fit
+		game.hud.clear_side()
 	await _frames(10)
 	_finish()
 

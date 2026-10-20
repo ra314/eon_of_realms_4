@@ -10,6 +10,8 @@ const VICTORIES := [
 	["Time Limit: 35 days", {"TimeLimit": {"rounds": 35}}],
 	["Time Limit: 45 days", {"TimeLimit": {"rounds": 45}}],
 ]
+## Sizes offered for random maps (the original's maps are at most 50 × 50).
+const RANDOM_SIZES := [["Small (32 × 32)", 32], ["Medium (50 × 50)", 50], ["Large (75 × 75)", 75], ["Huge (100 × 100)", 100]]
 const PREVIEW_COLORS := {
 	"PLAINS": Color("56a000"), "DESERT": Color("d4a763"), "MOUNTAIN": Color("6b5a4a"),
 	"HILLS": Color("3c7609"), "FOREST": Color("1f5a1a"), "SWAMP": Color("566f46"),
@@ -31,6 +33,12 @@ var checks := {}
 var error_label: Label
 var load_menu: PopupMenu
 var spawn_count := 4
+var random_row: HBoxContainer
+var random_size: OptionButton
+var random_roads: CheckBox
+## The generated map, when "Random map" is chosen.
+var random_map := {}
+var random_seed := 0
 
 
 func _ready() -> void:
@@ -69,10 +77,29 @@ func _ready() -> void:
 	left.add_child(Ui.heading("Map"))
 	map_option = OptionButton.new()
 	maps = Session.list_maps()
+	map_option.add_item("Random map")
 	for m in maps:
 		map_option.add_item(m.capitalize())
 	map_option.item_selected.connect(_on_map_selected)
 	left.add_child(map_option)
+	random_row = HBoxContainer.new()
+	random_size = OptionButton.new()
+	for sz in RANDOM_SIZES:
+		random_size.add_item(sz[0])
+	random_size.select(1)
+	random_size.item_selected.connect(func(_i): _generate())
+	random_row.add_child(random_size)
+	random_roads = CheckBox.new()
+	random_roads.text = "Roads"
+	random_roads.button_pressed = true
+	random_roads.toggled.connect(func(_on): _generate())
+	random_row.add_child(random_roads)
+	var regen := Ui.button("New Map")
+	regen.pressed.connect(func():
+		random_seed = randi()
+		_generate())
+	random_row.add_child(regen)
+	left.add_child(random_row)
 	map_preview = TextureRect.new()
 	map_preview.custom_minimum_size = Vector2(320, 320)
 	map_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -150,13 +177,34 @@ func _ready() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	buttons.add_child(quit)
 
-	var default_map := maps.find("arabia")
-	map_option.select(max(default_map, 0))
+	random_seed = randi()
+	map_option.select(maps.find("arabia") + 1)
 	_on_map_selected(map_option.selected)
 
 
+func _is_random() -> bool:
+	return map_option.selected == 0
+
+
 func _on_map_selected(index: int) -> void:
-	var data = JSON.parse_string(Session.map_text(maps[index]))
+	random_row.visible = index == 0
+	if index == 0:
+		_generate()
+	else:
+		_show_map(Session.map_text(maps[index - 1]))
+
+
+func _generate() -> void:
+	var side: int = RANDOM_SIZES[random_size.selected][1]
+	random_map = Session.generate_map(random_seed, side, side, random_roads.button_pressed)
+	if not random_map.ok:
+		map_info.text = "Cannot make this map: " + str(random_map.error)
+		return
+	_show_map(random_map.text)
+
+
+func _show_map(text: String) -> void:
+	var data = JSON.parse_string(text)
 	if not data is Dictionary:
 		map_info.text = "Cannot read this map."
 		return
@@ -217,8 +265,8 @@ func _config() -> Dictionary:
 		"match_id": seed,
 		"seed": seed,
 		"mode": "Hotseat",
-		"map_id": maps[map_option.selected],
-		"map_seed": 0,
+		"map_id": null if _is_random() else maps[map_option.selected - 1],
+		"map_seed": random_seed if _is_random() else 0,
 		"player_configs": players,
 		"starting_age": AGES[age_option.selected],
 		"victory_condition": VICTORIES[victory_option.selected][1],
@@ -234,7 +282,13 @@ func _config() -> Dictionary:
 
 
 func _on_start() -> void:
-	error_label.text = Session.start_match(_config(), maps[map_option.selected])
+	if _is_random():
+		if not random_map.get("ok", false):
+			error_label.text = "Choose another random map."
+			return
+		error_label.text = Session.start_match(_config(), random_map.id, random_map.text)
+	else:
+		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1])
 
 
 func _on_load_pressed(button: Button) -> void:

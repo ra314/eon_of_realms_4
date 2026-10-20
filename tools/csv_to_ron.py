@@ -56,6 +56,8 @@ MILITARY_SCORE = {"CASTLE": 2, "BARRACKS": 1, "ARCHERY_RANGE": 1, "STABLE": 1,
                   "SIEGE_WORKSHOP": 1, "BLACKSMITH": 1}  # §13.4 (ROM Score::Update)
 GARRISON_ATK = {"TOWER": 25, "CASTLE": 25, "TOWN_CENTER": 10}  # §9.4, DIVERGENCE §18 #17
 CATEGORY_OF_BUILDING = {"FARM": "Farm", "MINE": "Mine", "CASTLE": "Castle"}
+# The ROM's placement rules for these name no terrain flag (buildings.csv; REQUIREMENTS.md §19 #20).
+NO_TERRAIN_CHECK = {"MILL", "TOWER"}
 
 
 def fail(msg):
@@ -283,6 +285,7 @@ def buildings_ron(rows, units, names):
         roster_text = "{\n" + "\n".join(roster) + "\n        }" if roster else "{}"
         check(r["file_costs_per_age"] == f"None:{r['cost_food']}/{r['cost_gold']}",
               f"{kind}: cost varies by age")
+        category = "None" if kind in NO_TERRAIN_CHECK else f"Some({CATEGORY_OF_BUILDING.get(kind, 'Other')})"
         garrison = GARRISON_ATK.get(kind, 0)
         check(r["attack_bonus"] in ("", "0"), f"{kind}: the ROM garrison bonus is no longer 0")
         garrison_comment = "  // DIVERGENCE §18 #17 (ROM value 0)" if garrison else ""
@@ -301,7 +304,7 @@ def buildings_ron(rows, units, names):
         garrison_atk_pct: {garrison},{garrison_comment}
         garrison_range_bonus: {r['attack_range_bonus'] or 0},
         footprint: {r['footprint'][0]},
-        building_category: {CATEGORY_OF_BUILDING.get(kind, 'Other')},
+        building_category: {category},
         unit_roster: {roster_text},
     ),""")
     out.append("]")

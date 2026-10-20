@@ -144,3 +144,14 @@ fn spies_reveal_enemy_town_center_complexes_and_towers() {
     let seen = tiles_in_sight(&f.state, data(), team);
     assert_eq!(seen, [t(12, 11), t(12, 12), t(2, 13)].into_iter().collect());
 }
+
+#[test]
+fn a_two_by_two_building_sees_from_all_its_tiles() {
+    let mut f = fixture();
+    // A Castle anchored at (6, 6) covers (5..=6, 5..=6); sight 7 is 3 plains tiles.
+    f.building(BuildingKind::Castle, P0, 6, 6);
+    let seen = tiles_in_sight(&f.state, data(), f.state.team_of(P0));
+    assert!(seen.contains(&t(2, 5)) && seen.contains(&t(6, 2)));
+    assert!(seen.contains(&t(9, 6)) && seen.contains(&t(6, 9)));
+    assert!(!seen.contains(&t(1, 5)) && !seen.contains(&t(10, 6)));
+}

@@ -2,7 +2,8 @@
 //! `Combat::GetAttackBonusPct` / `GetDefenseBonusPct`, `ROM Findings/ALL.md` T1 claim 3 and T2).
 
 use super::source::{ModifierSource, total_pct};
-use crate::data::building::{BuildingKind, BuildingRecord};
+use crate::data::building::BuildingKind;
+use crate::data::map::TilePos;
 use crate::data::tech::{
     BuildingTargetPredicate, MatchupTarget, StatKind, TechEffect, UnitTargetPredicate,
 };
@@ -373,7 +374,7 @@ pub fn def_modifiers(
                     }
                 }
             }
-            let count = adjacent_towers(state, data, b);
+            let count = adjacent_towers(state, b);
             push(
                 &mut out,
                 ModifierSource::AdjacentTowers {
@@ -572,21 +573,31 @@ fn unit_terrain<'a>(
     u.pos.map(|p| &data.terrain[state.map.terrain(p)])
 }
 
-/// Completed, active Towers orthogonally adjacent to any tile of the building, any owner.
-fn adjacent_towers(state: &GameState, data: &GameData, b: &BuildingInstance) -> u8 {
-    let rec: &BuildingRecord = &data.buildings[&b.kind];
-    let own = state.map.footprint(b.pos, rec.footprint);
-    let mut towers: Vec<_> = own
-        .iter()
-        .flat_map(|t| state.map.cardinal_neighbours(*t))
-        .filter(|t| !own.contains(t))
+/// Completed, active Towers orthogonally next to the building, any owner, that stand in the same
+/// town complex as it: the 3×3 around a live Town Center (REQUIREMENTS.md §5.6, DIVERGENCE §18
+/// #25; the original counts any adjacent building). Castles, Wonders and the other standalone
+/// buildings outside a complex get nothing.
+fn adjacent_towers(state: &GameState, b: &BuildingInstance) -> u8 {
+    let complexes: Vec<TilePos> = state
+        .buildings
+        .values()
+        .filter(|tc| {
+            tc.kind == BuildingKind::TownCenter && tc.hp > 0 && chebyshev(tc.pos, b.pos) <= 1
+        })
+        .map(|tc| tc.pos)
+        .collect();
+    state
+        .map
+        .cardinal_neighbours(b.pos)
+        .into_iter()
+        .filter(|t| complexes.iter().any(|tc| chebyshev(*tc, *t) <= 1))
         .filter_map(|t| state.building_at(t))
         .filter(|n| n.kind == BuildingKind::Tower && n.is_working())
-        .map(|n| n.id)
-        .collect();
-    towers.sort();
-    towers.dedup();
-    towers.len() as u8
+        .count() as u8
+}
+
+fn chebyshev(a: TilePos, b: TilePos) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
 
 /// Adds a term unless it is 0, so breakdowns list only what applies.

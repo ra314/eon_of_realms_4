@@ -277,7 +277,8 @@ pub struct BuildingRecord {
                                    // MatchConfig.garrison_bonus (DIVERGENCE §18 #17; ROM value 0)
     pub garrison_range_bonus: u8,  // Tower 1, Castle 1, else 0 (ROM attack_range_bonus); same flag
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
-    pub building_category: BuildingCategory,  // terrain flag needed: Farm, Mine, Castle or Other
+    pub building_category: Option<BuildingCategory>,  // terrain flag needed: Farm, Mine, Castle or Other;
+                                                      // None: no terrain check (Mill, Tower)
     /// Units trainable in each age (REQUIREMENTS.md §5.2a). Not cumulative: each age lists its full set.
     /// Includes bonus and tech-locked units; training offers filter them.
     pub unit_roster:       BTreeMap<Age, Vec<UnitKind>>,
@@ -695,7 +696,8 @@ pub enum ModifierSource {
     BuildingTile   { pct: i32 },                  // completed, active building there with defense_boost > 0:
                                                   // replaces Terrain; same active-player rule
     AdjacentTowers { count: u8, pct: i32 },       // buildings: +25 per orthogonally adjacent completed,
-                                                  // active Tower, any owner, no cap
+                                                  // active Tower, any owner, no cap; only inside the
+                                                  // 3×3 complex of a live TC (DIVERGENCE §18 #25)
 }
 ```
 
@@ -868,7 +870,7 @@ Algorithm:
 
 1. Start from the team's previous `VisibilityMap`. Tiles seen before become `FogOfWar` (stay `Visible` with `fog_of_war` off). `Blackmap` stays `Blackmap` (becomes `FogOfWar`, or `Visible` with fog of war off too, when `blackmap` is off: the map is explored from the start).
 2. Collect the sight sources of every player on the team (units + buildings with vision radius).
-3. For each source, run the sight flood fill (`sight_tiles`, the ROM's `Hero::SightFloodFill`): 4-connected from the source's tile, each tile entered costs its `TerrainRecord.sight_cost`, and a tile is seen while the budget left is ≥ 0 (a tile costing 0 is seen but stops the spread). A unit's budget is its `sight` + researched `SightBonus` + its tile's `sight_boost`; a building's is its `sight` + `SightBonus(Building(kind))` (TOWN_SCOUTS, TOWN_WATCH, TOWN_PATROL). Tiles in sight → `Visible`. Hero-power "in sight" sets use the same fill without the tile's `sight_boost`, as in the ROM.
+3. For each source, run the sight flood fill (`sight_tiles`, the ROM's `Hero::SightFloodFill`): 4-connected from the source's tile, each tile entered costs its `TerrainRecord.sight_cost`, and a tile is seen while the budget left is ≥ 0 (a tile costing 0 is seen but stops the spread). A unit's budget is its `sight` + researched `SightBonus` + its tile's `sight_boost`; a building's is its `sight` + `SightBonus(Building(kind))` (TOWN_SCOUTS, TOWN_WATCH, TOWN_PATROL), filled from each of its footprint tiles. Tiles in sight → `Visible`. Hero-power "in sight" sets use the same fill without the tile's `sight_boost`, as in the ROM.
 4. Apply SPIES visibility (§18.3): if any player on the team has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call, so a TC complex or Tower is revealed as soon as it is placed.
 
 Called by `StartOfTurn` and after every command that moves, adds, or removes one of the team's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `state.visibility[team]` and a `VisibilityUpdate` event is emitted. The Exploration score counts the team's non-Blackmap tiles (§21).
@@ -923,7 +925,7 @@ pub fn power_affected_units(
 `ActivateHeroPower` is valid only if the hero's `has_acted` is false, and it sets `has_acted` (one power per turn; no attack after, and none after attacking). Powers whose effects target units also need at least one affected unit. The handler calls `precompute_hero_context` → `power_condition_met` → `power_affected_units` once. Effects:
 
 - `HpDelta`, `ResourceDelta`: applied once, nothing stored. Units reduced to 0 HP die. Gold and food are capped at 999,999.
-- `PurchaseCostDelta`, `ResearchCostDelta`: pushed onto `PlayerState.turn_cost_mods` (§7.4); applied only while the hero still stands on a Town Center.
+- `PurchaseCostDelta`, `ResearchCostDelta`: pushed onto `PlayerState.turn_cost_mods` (§7.4); applied only while the hero still stands on its owner's live, completed Town Center.
 - `AtkPct`, `DefPct`, `MoveDelta`, `RangeDelta`, `AtkVsPct`: a `StatMod` (§5.3) on each affected unit, replacing any earlier one. `MoveDelta` also refills the unit's move points to `speed + delta`. Negative `AtkPct` / `DefPct` are stored but ignored by the modifier stack (Blinding Faith, Mongol Terror).
 
 Everything stored is removed by `EndTurn`.
@@ -1809,7 +1811,7 @@ impl MapFile {
 
 `TilePos { x: u16, y: u16 }`, `PickupKind` and `ResourceTileKind` live in `data/map.rs` and are shared with `MapState` (§5.4).
 
-Validated at load (`MapError::Invalid` lists every problem): the grid is rectangular, 1–200 tiles a side and matches `map_size`; every terrain name exists; every position is on the map; resources are known kinds, FISH on `NAVAL_ONLY` terrain and the rest on land; there are 2–4 starting positions, none empty; spawned units are known kinds on land (a unit may start where its type cannot move, as two original maps do with a hero in Swamp); spawned buildings exist in this game's data, fit the terrain's `buildings_allowed` on every footprint tile, and Mills and Mines sit on Wheat and gold; no two units and no two buildings share a tile. A tile holds at most one resource by construction (JSON keys). Units may start on resource, Ruin and pickup tiles.
+Validated at load (`MapError::Invalid` lists every problem): the grid is rectangular, 1–200 tiles a side and matches `map_size`; every terrain name exists; every position is on the map; resources are known kinds, FISH on `NAVAL_ONLY` terrain and the rest on land; there are 2–4 starting positions, none empty; spawned units are known kinds on land (a unit may start where its type cannot move, as two original maps do with a hero in Swamp); spawned buildings exist in this game's data, fit the terrain's `buildings_allowed` on every footprint tile (when they have a `building_category`), and Mills and Mines sit on Wheat and gold; no two units and no two buildings share a tile. A tile holds at most one resource by construction (JSON keys). Units may start on resource, Ruin and pickup tiles.
 
 `tests/maps.rs` loads every file in `Maps/`.
 

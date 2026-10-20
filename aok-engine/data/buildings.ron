@@ -18,7 +18,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {
             Feudal: ["ARCHERS", "SKIRMISHERS", "WELSH_BOWMEN"],
             Castle: ["ARCHERS", "CROSSBOWMEN", "ELITE_SKIRMISHERS", "HORSE_ARCHERS", "GENOESE_CROSSBOWMEN", "WELSH_BOWMEN"],
@@ -40,7 +40,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {
             Dark: ["MILITIA"],
             Feudal: ["MEN_AT_ARMS", "SPEARMEN"],
@@ -63,7 +63,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {},
     ),
     (
@@ -81,7 +81,7 @@
         garrison_atk_pct: 25,  // DIVERGENCE §18 #17 (ROM value 0)
         garrison_range_bonus: 1,
         footprint: 2,
-        building_category: Castle,
+        building_category: Some(Castle),
         unit_roster: {
             Castle: ["SAMURAI", "THROWING_AXEMEN", "LONGBOWMEN", "MANGUDAI", "MAMELUKES", "LONGSWORDSMEN"],
             Imperial: ["ELITE_SAMURAI", "ELITE_THROWING_AXEMEN", "ELITE_LONGBOWMEN", "ELITE_MANGUDAI", "ELITE_MAMELUKES", "DOUBLE_HANDED_SWORDSMEN", "DOPPLEHANDERS", "TREBUCHET", "WAR_WOLF"],
@@ -102,7 +102,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {
             Castle: ["MONKS"],
             Imperial: ["ELITE_MONKS"],
@@ -123,7 +123,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Farm,
+        building_category: Some(Farm),
         unit_roster: {},
     ),
     (
@@ -141,7 +141,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {},
     ),
     (
@@ -159,7 +159,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: None,
         unit_roster: {},
     ),
     (
@@ -177,7 +177,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Mine,
+        building_category: Some(Mine),
         unit_roster: {},
     ),
     (
@@ -195,7 +195,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {
             Castle: ["SCORPIONS", "BATTERING_RAMS", "ONAGERS"],
             Imperial: ["SCORPIONS", "HEAVY_SCORPIONS", "BATTERING_RAMS", "SIEGE_RAMS", "ONAGERS", "BOMBARD_CANNONS", "DARK_RAM", "MONS_MEG"],
@@ -216,7 +216,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {
             Dark: ["SCOUT_CAVALRY"],
             Feudal: ["SCOUT_CAVALRY", "LIGHT_CAVALRY"],
@@ -239,7 +239,7 @@
         garrison_atk_pct: 25,  // DIVERGENCE §18 #17 (ROM value 0)
         garrison_range_bonus: 1,
         footprint: 1,
-        building_category: Other,
+        building_category: None,
         unit_roster: {},
     ),
     (
@@ -257,7 +257,7 @@
         garrison_atk_pct: 10,  // DIVERGENCE §18 #17 (ROM value 0)
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {
             Dark: ["VILLAGER"],
             Feudal: ["VILLAGER"],
@@ -280,7 +280,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 1,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {},
     ),
     (
@@ -298,7 +298,7 @@
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
         footprint: 2,
-        building_category: Other,
+        building_category: Some(Other),
         unit_roster: {},
     ),
 ]

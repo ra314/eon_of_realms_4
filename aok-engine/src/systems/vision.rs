@@ -105,17 +105,19 @@ pub fn tiles_in_sight(state: &GameState, data: &GameData, team: TeamId) -> BTree
             ));
         }
     }
+    // A 2×2 building sees from each of its tiles.
     for b in state
         .buildings
         .values()
         .filter(|b| mine(b.owner) && b.hp > 0)
     {
-        seen.extend(sight_tiles(
-            state,
-            data,
-            b.pos,
-            building_sight(state, data, b.owner, b.kind),
-        ));
+        let budget = building_sight(state, data, b.owner, b.kind);
+        for tile in state
+            .map
+            .footprint(b.pos, data.buildings[&b.kind].footprint)
+        {
+            seen.extend(sight_tiles(state, data, tile, budget));
+        }
     }
     let spies = state.players.iter().any(|p| {
         mine(p.id) && researched(state, data, p.id).any(|e| matches!(e, TechEffect::Spies))

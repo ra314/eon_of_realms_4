@@ -290,7 +290,7 @@ When `civ_specials` is off: the single civ special is replaced by all five civil
 
 ### 5.4 Building Placement Constraints
 1. A player with zero Town Centers may only place a Town Center.
-2. Target tile's `buildings_allowed` must permit the building category.
+2. Target tile's `buildings_allowed` must permit the building category: F for Farms, M for Mines, C for Castles, O for every other building, Town Centers included (so no TC on Mountains, `ROM Findings/ALL.md` 5a). Mills and Towers have no terrain check: the ROM's placement rules for them name none (a Mill needs only a wheat tile, a Tower only a TC diagonal; §19 #20).
 3. Building must be available at the player's current age.
 4. `is_town_building = true` buildings must be cardinally adjacent to an own completed TC (Towers: diagonally, §5.5). Every other building except a TC needs at least one own completed TC somewhere.
 5. Standalone buildings (Castle, Wonder, Mill, Mine, Farm, Port) do not require TC adjacency.
@@ -333,7 +333,7 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 
 **Relic in a neutral Church:** The relic remains in place and earns nothing (DIVERGENCE §18 #20). No Monk can take it out; it is freed only when the Church is destroyed (§10.2). If the Church is reactivated or captured, the relic earns for the Church's owner again.
 
-**Tower defense:** Each completed, active Tower gives +25% DEF to every building cardinally adjacent to it, whatever the owner of either. There is no cap. Towers sit on the TC's diagonals and town buildings on its cardinals, so in normal play a building touches at most two Towers (+50%).
+**Tower defense:** Each completed, active Tower gives +25% DEF to every building cardinally adjacent to it in the same town complex, whatever the owner of either. A town complex is the 3×3 around a live Town Center (the TC and its 8 neighbours). Buildings outside a complex, such as Castles, Wonders, Mills, Mines and Farms, get no Tower bonus. (DIVERGENCE §18 #25) There is no cap. Towers sit on the TC's diagonals and town buildings on its cardinals, so in normal play a town building touches at most two Towers (+50%).
 
 ### 5.7 Building & Unit Caps
 
@@ -671,7 +671,7 @@ A power can be activated only if its condition holds at the hero's current tile 
 - Powers that help affect **own** units only; allies are not affected (§1.3). Powers that hurt affect **enemy** units. Buildings are never affected.
 - ATK, DEF and range effects are **assigned**, not added: a power overwrites the previous hero-power values on its targets. Negative ATK and DEF values have no effect in combat (§9.4).
 - Move effects set the unit's bonus and refill its move points to `speed + bonus`, so a unit that has already moved but not acted can move again.
-- *On a Town Center* means the hero stands on its owner's live Town Center at activation; at purchase time the hero must still stand on a Town Center.
+- *On a Town Center* means the hero stands on its owner's live, completed Town Center at activation; at purchase time the hero must still stand on one. An unfinished Town Center does not count.
 
 ### 8.2 Hero Combat Stats & Growth
 In the original each hero is four per-age unit records (forms) with stored stats (`heroes.csv`), chained by the promotion rule of §3.3. The forms differ only in ATK, DEF, stored cost and age tag. This implementation keeps one unit record per hero and stores ATK/DEF per age: a hero always uses the stats for its owner's current age, including a hero placed by a scenario or retrained (§8.4).
@@ -1312,6 +1312,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 22 | Start positions        | Start positions are shuffled among the players; pre-placed map objects belong to a player slot (not traced whether they follow the shuffle) | Pre-placed objects belong to a starting position and go to whoever starts there; with 2 players on a 4-position map the two starts are an opposite pair, chosen from the map's geometry | §13.2 |
 | 23 | Stable civ discount    | Franks, Mongols and Saracens get no Stable discount: their civ techs name a nonexistent "Stables" type | −50 / −50 on the Stable for those three civilizations (310 / 190) | §2.2 |
 | 24 | Negative purchase costs | Unit, building and repair costs are not clamped (`WorldObj::GetFoodCost` / `GetGoldCost` subtract every discount); what a purchase at a negative price does is untraced | Each resource of the final cost is clamped at 0, like research costs | §6.4 |
+| 25 | Tower DEF bonus        | +25% DEF to every orthogonally adjacent building, whatever its kind | Only buildings in the Tower's town complex (the 3×3 around a live TC) | §5.6 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1341,3 +1342,4 @@ To verify against the original game (emulator) or decide. Resolved rows are remo
 | 17 | **Pre-placed objects in the map files.** ROM tracing found three freeplay maps that pre-place objects, two of them giving Castles and armies (§13.2). The shipped `Maps/` files have no Castles: `agincourt` and `hastings` give armies only, and `hannibals_crossing` matches the Barracks, Stable, Blacksmith, Tower and army but on player 2 of a 2-player map, not a third player. Not checked whether the map files or the ROM finding is wrong. | The map files are used as written |
 | 18 | **Which units are not combat units.** The ROM gives no DEF % bonus against a striker that is not a `CombatUnit` (type-flag bit 1; `ROM Findings/ALL.md` T1 claim 3). The CSVs do not record each unit's class: every row carries `CombatUnit` fields, the Villager's included. §9.4 names the Villager as the example; Monks are listed as non-fighting (§7.1). | Villagers, Monks and Elite Monks are not combat units (`combat_unit: false` in `units.ron`); every other unit is |
 | 19 | **Omens on buildings.** The ROM adds the owner's event value to every DEF sum, buildings included (`world+0x138[owner]`, T1 claim 3), but §12.1 gives the omen to the player's units only. | Units only |
+| 20 | **Terrain for Mills and Towers.** `buildings.csv` gives the Mill only a wheat-tile rule and the Tower only a TC-diagonal rule, with no terrain flag, so here they ignore terrain (§5.4). But the TC rule in `ROM Findings/ALL.md` 5a lists "terrain other_buildings_allowed" among the *generic* checks of `Player::CanPlaceBuilding`, which may apply to every building. Not traced whether Mills and Towers pass through that check. | Mills and Towers have no terrain check; Town Centers need other_buildings_allowed |

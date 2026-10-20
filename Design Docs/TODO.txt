@@ -152,6 +152,8 @@ Confirms each divergence is real.
   [ ] Non-combat units (§19 #18): which unit classes lack CombatUnit type-flag
       bit 1 (Villager? Monk?). Decides when a defender's DEF % is 0.
   [ ] Omen on buildings (§19 #19): does world+0x138[owner] reach building DEF?
+  [ ] Mill and Tower terrain (§19 #20): do they pass through the generic
+      other_buildings_allowed check of Player::CanPlaceBuilding, like the TC?
 
 
 2. AI system

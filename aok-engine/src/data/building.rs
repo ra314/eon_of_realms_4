@@ -63,7 +63,9 @@ pub struct BuildingRecord {
     pub garrison_range_bonus: u8,
     /// 1 = 1×1, 2 = 2×2.
     pub footprint: u8,
-    pub building_category: BuildingCategory,
+    /// The terrain `buildings_allowed` flag it needs; `None`: no terrain check (Mill, Tower,
+    /// as in the ROM's placement rules; REQUIREMENTS.md §5.4, §19 #20).
+    pub building_category: Option<BuildingCategory>,
     /// Units trainable in each age (REQUIREMENTS.md §5.2a). Not cumulative: each age lists its
     /// full set. Bonus units and tech-locked units are included; training offers filter them.
     pub unit_roster: BTreeMap<Age, Vec<UnitKind>>,

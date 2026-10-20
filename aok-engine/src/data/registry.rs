@@ -297,7 +297,7 @@ impl GameData {
                 BuildingKind::Castle => Some(BuildingCategory::Castle),
                 _ => None,
             };
-            if expected.is_some_and(|c| c != b.building_category) {
+            if expected.is_some_and(|c| Some(c) != b.building_category) {
                 p.push(format!("{k}: wrong building_category"));
             }
             for (age, list) in &b.unit_roster {

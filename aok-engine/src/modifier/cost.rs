@@ -148,8 +148,8 @@ pub fn repair_cost(
     }
 }
 
-/// A hero-power discount applies only while its hero stands on its owner's Town Center
-/// (REQUIREMENTS.md §8.1).
+/// A hero-power discount applies only while its hero stands on its owner's live, completed Town
+/// Center (REQUIREMENTS.md §8.1).
 fn hero_on_own_town_center(
     state: &GameState,
     player: PlayerId,
@@ -160,7 +160,9 @@ fn hero_on_own_town_center(
         .get(&hero)
         .and_then(|h| h.pos)
         .and_then(|pos| state.building_at(pos))
-        .is_some_and(|b| b.kind == BuildingKind::TownCenter && b.owner == player && b.hp > 0)
+        .is_some_and(|b| {
+            b.kind == BuildingKind::TownCenter && b.owner == player && b.hp > 0 && b.is_complete
+        })
 }
 
 fn signed(v: u32) -> i32 {

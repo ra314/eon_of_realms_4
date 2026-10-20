@@ -157,19 +157,38 @@ fn location_def_applies_only_off_turn_and_a_working_building_replaces_terrain() 
 }
 
 #[test]
-fn adjacent_working_towers_add_25_each() {
+fn towers_add_25_each_to_buildings_of_their_town_complex() {
     let mut f = Fixture::new(MAP);
-    let k = f.unit("KNIGHTS", P1, 0, 0);
-    let barracks = f.building(BuildingKind::Barracks, P0, 2, 2);
-    let t1 = f.building(BuildingKind::Tower, P0, 1, 2);
-    f.building(BuildingKind::Tower, P1, 3, 2); // any owner
-    f.building(BuildingKind::Tower, P0, 1, 1); // diagonal: does not count
+    let k = f.unit("KNIGHTS", P1, 6, 2);
+    // TC at (2, 1); Barracks north of it; Towers on the TC's diagonals beside the Barracks.
+    f.building(BuildingKind::TownCenter, P0, 2, 1);
+    let barracks = f.building(BuildingKind::Barracks, P0, 2, 0);
+    let t1 = f.building(BuildingKind::Tower, P0, 1, 0);
+    f.building(BuildingKind::Tower, P1, 3, 0); // any owner
+    f.building(BuildingKind::Tower, P0, 1, 2); // not next to the Barracks
     assert_eq!(def(&f, B(barracks), k), 450);
     f.b(t1).is_active = false;
     assert_eq!(def(&f, B(barracks), k), 375);
     // Buildings get no type, location or veteran DEF.
     f.research(P0, "MASONRY");
     assert_eq!(def(&f, B(barracks), k), 390);
+}
+
+#[test]
+fn towers_do_nothing_for_buildings_outside_the_complex() {
+    // DIVERGENCE §18 #25: the original gives the bonus to any adjacent building.
+    let mut f = Fixture::new(MAP);
+    let k = f.unit("KNIGHTS", P1, 0, 0);
+    f.building(BuildingKind::TownCenter, P0, 2, 1);
+    f.building(BuildingKind::Tower, P0, 3, 2);
+    let mine = f.building(BuildingKind::Mine, P0, 4, 2); // next to the Tower, outside the 3×3
+    assert_eq!(def(&f, B(mine), k), 300);
+    // Without a live Town Center there is no complex.
+    let mut g = Fixture::new(MAP);
+    let k = g.unit("KNIGHTS", P1, 0, 0);
+    let barracks = g.building(BuildingKind::Barracks, P0, 2, 0);
+    g.building(BuildingKind::Tower, P0, 1, 0);
+    assert_eq!(def(&g, B(barracks), k), 300);
 }
 
 #[test]
@@ -376,7 +395,13 @@ fn hero_power_discounts_need_the_hero_on_a_town_center_and_clamp_at_zero() {
         ),
         rc(50, 150)
     );
-    // Someone else's TC does not count.
+    // An unfinished TC does not count, nor does someone else's.
+    f.b(tc).is_complete = false;
+    assert_eq!(
+        train(&f, P1, BuildingKind::Stable, "SCOUT_CAVALRY"),
+        rc(105, 15)
+    );
+    f.b(tc).is_complete = true;
     f.b(tc).owner = P0;
     assert_eq!(
         train(&f, P1, BuildingKind::Stable, "SCOUT_CAVALRY"),

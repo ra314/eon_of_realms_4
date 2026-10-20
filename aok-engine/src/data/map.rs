@@ -331,7 +331,8 @@ fn building_fits(
         BuildingKind::Mine => Some(ResourceTileKind::GoldDeposit),
         _ => None,
     };
-    t.buildings_allowed.contains(rec.building_category)
+    rec.building_category
+        .is_none_or(|c| t.buildings_allowed.contains(c))
         && needs.is_none_or(|n| resource == Some(&n))
 }
 

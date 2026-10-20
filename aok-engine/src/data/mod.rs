@@ -86,11 +86,12 @@ macro_rules! string_id {
         $(#[$meta])*
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(transparent)]
-        pub struct $name(pub String);
+        /// Shared, so clones (a map has one per tile) are a reference-count bump.
+        pub struct $name(pub std::sync::Arc<str>);
 
         impl $name {
             pub fn new(id: &str) -> Self {
-                Self(id.to_owned())
+                Self(id.into())
             }
 
             pub fn as_str(&self) -> &str {

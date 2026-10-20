@@ -2053,11 +2053,15 @@ In `aok-engine/tests/fixtures/`:
 
 ### 25.4 Benchmarks
 
-In `aok-engine/benches/`:
-- `pathfinding.rs` — `find_path` and `reachable_tiles` on 200×200; must remain < 5 ms.
-- `command_resolution.rs` — worst-case single commands (`StartOfTurn`, `EndTurn`, large `MoveUnit`) with realistic unit counts; each < 16 ms.
-- `vision_recompute.rs` — `recompute_visibility` for all teams on 200×200.
-- `serialize.rs` — round-trip `bincode` encode/decode of a realistic `GameState`.
-- `backward_scrub.rs` — step backward through a full-length match log (§11.2).
+`aok-engine/benches/engine.rs` (criterion), on a 200×200 map with 4 players at the unit cap (40 units each) and 20 buildings each:
 
-Run with `cargo bench`; CI stores results to catch regressions.
+| Benchmark | Target (§16) | Measured (release, dev container) |
+|---|---|---|
+| `pathfinding/reachable_tiles`, `pathfinding/find_path` (Scout Cavalry) | < 5 ms | ~30 µs |
+| `vision/recompute_one_team` | < 5 ms | ~0.22 ms |
+| `command/end_turn` (EndTurn + the next StartOfTurn, through `GameSession::submit`) | < 16 ms | ~2.2 ms |
+| `command/long_move` | < 16 ms | ~2.2 ms |
+| `serialize/round_trip` (bincode encode + decode) | < 5 ms | ~3.6 ms |
+| `replay/backward_step_N_entries` (`replay_to` over a 20-round log) | none | ~1.1 ms per entry |
+
+Run with `cargo bench`. CI compiles the benches (clippy `--all-targets`) but does not run them. A command's cost is mostly the visibility refresh of every team (§8.2) and, through `submit`, the state clone; string ids are `Arc<str>`, so cloning the map's terrain grid is a reference-count bump per tile.

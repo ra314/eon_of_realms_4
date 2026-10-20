@@ -182,7 +182,11 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
         .game_map
         .into_iter()
         .flatten()
-        .map(TerrainType)
+        // Share the terrain table's ids, so tiles of one terrain point at one string.
+        .map(|name| {
+            let t = TerrainType::new(&name);
+            data.terrain.get_key_value(&t).map_or(t, |(k, _)| k.clone())
+        })
         .collect();
     for t in tiles.iter().collect::<BTreeSet<_>>() {
         if !data.terrain.contains_key(t) {

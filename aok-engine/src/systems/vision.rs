@@ -10,7 +10,7 @@ use crate::data::map::TilePos;
 use crate::data::tech::{SightTarget, TechEffect};
 use crate::modifier::stack::unit_matches;
 use crate::state::{GameState, PlayerId, TeamId, UnitInstance, VisibilityMap, VisibilityState};
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeSet, BinaryHeap};
 
 /// The tiles seen from `from` with `budget` sight points, `from` included.
 pub fn sight_tiles(
@@ -19,12 +19,42 @@ pub fn sight_tiles(
     from: TilePos,
     budget: u32,
 ) -> BTreeSet<TilePos> {
-    let mut best: BTreeMap<TilePos, u32> = BTreeMap::new();
+    let mut out = BTreeSet::new();
+    flood(state, data, from, budget, |p| {
+        out.insert(p);
+    });
+    out
+}
+
+/// The sight flood fill, calling `seen` once per tile seen. Every tile but a 0-cost one costs at
+/// least 1, so the fill stays within `budget` + 1 tiles of `from` (a 0-cost tile is seen but
+/// does not spread); the best budgets live in a dense box of that radius.
+fn flood(
+    state: &GameState,
+    data: &GameData,
+    from: TilePos,
+    budget: u32,
+    mut seen: impl FnMut(TilePos),
+) {
+    let r = i32::try_from(budget)
+        .unwrap_or(i32::MAX / 4)
+        .saturating_add(1);
+    let side = (2 * r + 1) as usize;
+    let slot = |p: TilePos| {
+        let (dx, dy) = (
+            i32::from(p.x) - i32::from(from.x) + r,
+            i32::from(p.y) - i32::from(from.y) + r,
+        );
+        dy as usize * side + dx as usize
+    };
+    // Best remaining budget + 1 per tile; 0 = not reached.
+    let mut best = vec![0u32; side * side];
     let mut heap = BinaryHeap::new();
-    best.insert(from, budget);
+    best[slot(from)] = budget + 1;
+    seen(from);
     heap.push((budget, from));
     while let Some((left, pos)) = heap.pop() {
-        if best.get(&pos).is_some_and(|b| *b > left) {
+        if best[slot(pos)] > left + 1 {
             continue;
         }
         for next in state.map.cardinal_neighbours(pos) {
@@ -32,8 +62,12 @@ pub fn sight_tiles(
             let Some(rest) = left.checked_sub(cost) else {
                 continue;
             };
-            if best.get(&next).is_none_or(|b| rest > *b) {
-                best.insert(next, rest);
+            let b = &mut best[slot(next)];
+            if *b == 0 {
+                seen(next);
+            }
+            if rest + 1 > *b {
+                *b = rest + 1;
                 // A tile costing 0 is seen but stops the spread (Fov::GetSightCost).
                 if cost > 0 {
                     heap.push((rest, next));
@@ -41,7 +75,6 @@ pub fn sight_tiles(
             }
         }
     }
-    best.into_keys().collect()
 }
 
 /// A unit's sight points: base sight plus researched sight techs. `on_tile` adds the terrain
@@ -93,16 +126,30 @@ fn researched<'a>(
 
 /// Everything the team sees right now: its units' and buildings' sight, plus SPIES.
 pub fn tiles_in_sight(state: &GameState, data: &GameData, team: TeamId) -> BTreeSet<TilePos> {
-    let mine = |p: PlayerId| state.team_of(p) == team;
     let mut seen = BTreeSet::new();
+    for_each_in_sight(state, data, team, |p| {
+        seen.insert(p);
+    });
+    seen
+}
+
+/// Calls `seen` for every tile the team sees, possibly more than once per tile.
+fn for_each_in_sight(
+    state: &GameState,
+    data: &GameData,
+    team: TeamId,
+    mut seen: impl FnMut(TilePos),
+) {
+    let mine = |p: PlayerId| state.team_of(p) == team;
     for u in state.units.values().filter(|u| mine(u.owner) && u.hp > 0) {
         if let Some(pos) = u.pos {
-            seen.extend(sight_tiles(
+            flood(
                 state,
                 data,
                 pos,
                 unit_sight(state, data, u, true),
-            ));
+                &mut seen,
+            );
         }
     }
     // A 2×2 building sees from each of its tiles.
@@ -116,16 +163,15 @@ pub fn tiles_in_sight(state: &GameState, data: &GameData, team: TeamId) -> BTree
             .map
             .footprint(b.pos, data.buildings[&b.kind].footprint)
         {
-            seen.extend(sight_tiles(state, data, tile, budget));
+            flood(state, data, tile, budget, &mut seen);
         }
     }
     let spies = state.players.iter().any(|p| {
         mine(p.id) && researched(state, data, p.id).any(|e| matches!(e, TechEffect::Spies))
     });
     if spies {
-        seen.extend(spies_tiles(state, data, team));
+        spies_tiles(state, data, team).into_iter().for_each(seen);
     }
-    seen
 }
 
 /// REQUIREMENTS.md §15.2 (DIVERGENCE §18 #3): every enemy Town Center complex (the TC and the
@@ -163,7 +209,6 @@ fn spies_tiles(state: &GameState, data: &GameData, team: TeamId) -> BTreeSet<Til
 /// are `Visible`. Others keep their memory: seen before → `FogOfWar` (or still `Visible` with fog
 /// of war off); never seen → `Blackmap` (or explored from the start with Blackmap off).
 pub fn recompute_visibility(state: &GameState, data: &GameData, team: TeamId) -> VisibilityMap {
-    let in_sight = tiles_in_sight(state, data, team);
     let fog = state.config.fog_of_war;
     let blackmap = state.config.blackmap;
     let remembered = if fog {
@@ -179,10 +224,9 @@ pub fn recompute_visibility(state: &GameState, data: &GameData, team: TeamId) ->
             _ => remembered,
         };
     }
-    for pos in in_sight {
-        let i = state.map.index(pos);
-        map.tiles[i] = VisibilityState::Visible;
-    }
+    for_each_in_sight(state, data, team, |pos| {
+        map.tiles[state.map.index(pos)] = VisibilityState::Visible;
+    });
     map
 }
 

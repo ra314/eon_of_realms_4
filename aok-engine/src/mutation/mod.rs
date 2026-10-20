@@ -3,6 +3,7 @@
 
 mod commands;
 pub mod economy;
+pub mod random;
 pub mod setup;
 pub mod turn;
 pub mod units;

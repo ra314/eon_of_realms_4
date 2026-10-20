@@ -8,6 +8,8 @@ pub mod income;
 pub mod monk;
 pub mod movement;
 pub mod research;
+pub mod ruin;
+pub mod score;
 pub mod vision;
 
 use crate::data::map::TilePos;

@@ -2,6 +2,7 @@
 //! checks the UI sees are exactly the ones applied.
 
 use super::economy::{cancel_research, complete_building};
+use super::random::explore_ruin;
 use super::turn::end_turn;
 use super::units::{activate_power, convert, merge};
 use super::world::{
@@ -473,6 +474,7 @@ fn move_unit(
     }
     if walk.end != from {
         stop_on_tile(state, owner, walk.end);
+        explore_ruin(state, data, id, walk.end, events);
     }
     refresh_visibility(state, data, events);
 }

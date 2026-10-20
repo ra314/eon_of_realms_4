@@ -8,6 +8,8 @@ use crate::data::terrain::TerrainSpecial;
 use crate::events::{GameEvent, MessageKind, MessageLogEntry};
 use crate::state::player_state::TREASURY_CAP;
 use crate::state::{BuildingId, GameState, MatchOutcome, PlayerId, TeamId, UnitId};
+use crate::systems::ruin::ring;
+use crate::systems::score::{compute_score, villagers_and_markets};
 use crate::systems::vision::recompute_visibility;
 use std::collections::BTreeSet;
 
@@ -70,30 +72,6 @@ pub fn drop_relic(state: &mut GameState, data: &GameData, pos: TilePos) {
             }
         }
     }
-}
-
-/// The tiles at Manhattan distance `r` from `pos` on the map, in a fixed order.
-pub fn ring(state: &GameState, pos: TilePos, r: u32) -> Vec<TilePos> {
-    let r = r as i32;
-    let mut out = Vec::new();
-    for dy in -r..=r {
-        let rest = r - dy.abs();
-        let dxs = if rest == 0 {
-            vec![0]
-        } else {
-            vec![-rest, rest]
-        };
-        for dx in dxs {
-            let (x, y) = (i32::from(pos.x) + dx, i32::from(pos.y) + dy);
-            if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
-                let p = TilePos::new(x, y);
-                if state.map.in_bounds(p) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
 }
 
 /// Removes a building. A destroyed TC or Mill deactivates its dependents (REQUIREMENTS.md §5.6);
@@ -249,4 +227,59 @@ pub fn end_match(state: &mut GameState, events: &mut Vec<GameEvent>) {
     events.push(GameEvent::MatchOver {
         winner: Some(winner),
     });
+}
+
+/// Samples the running maxima, then recomputes the score and records it (ARCHITECTURE.md §21).
+pub fn update_score(state: &mut GameState, data: &GameData, player: PlayerId) {
+    let (villagers, markets) = villagers_and_markets(state, data, player);
+    let p = &mut state.players[player.index()];
+    p.max_villagers = p.max_villagers.max(villagers);
+    p.max_markets = p.max_markets.max(markets);
+    let score = compute_score(state, data, player);
+    let p = &mut state.players[player.index()];
+    p.score = score;
+    p.score_history.push(score);
+}
+
+/// Round rollover: completed Wonders age a round; one that has stood for more than the required
+/// rounds ends the match, and every player without such a Wonder is defeated (§20).
+pub fn wonder_rollover(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    if state.outcome.is_some() {
+        return;
+    }
+    let mut winners = BTreeSet::new();
+    for timer in state.wonder_timers.values_mut() {
+        if state
+            .buildings
+            .get(&timer.building_id)
+            .is_some_and(|b| b.is_complete)
+        {
+            timer.rounds_elapsed += 1;
+            if timer.rounds_elapsed > timer.rounds_required {
+                winners.insert(timer.owner);
+            }
+        }
+    }
+    if winners.is_empty() {
+        return;
+    }
+    let round = state.round_number;
+    for p in state
+        .players
+        .iter_mut()
+        .filter(|p| !winners.contains(&p.id))
+    {
+        p.defeated_round.get_or_insert(round);
+    }
+    end_match(state, events);
+}
+
+/// Time Limit: the match ends at the rollover where the round passes the limit (§13.6).
+pub fn check_time_limit(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    if let crate::state::VictoryCondition::TimeLimit { rounds } = state.config.victory_condition
+        && state.outcome.is_none()
+        && state.round_number > rounds
+    {
+        end_match(state, events);
+    }
 }

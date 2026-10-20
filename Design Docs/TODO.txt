@@ -154,6 +154,8 @@ Confirms each divergence is real.
   [ ] Omen on buildings (§19 #19): does world+0x138[owner] reach building DEF?
   [ ] Mill and Tower terrain (§19 #20): do they pass through the generic
       other_buildings_allowed check of Player::CanPlaceBuilding, like the TC?
+  [ ] Defeated human sees the whole map (REQUIREMENTS.md §13.6): not done in
+      the engine yet; decide whether the engine or the frontend reveals it.
 
 
 2. AI system

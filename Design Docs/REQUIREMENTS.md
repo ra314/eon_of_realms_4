@@ -1056,9 +1056,9 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 | Wisdom of the Ancients | 5%     | Receive one free technology (below)              |
 | Unit Lost!             | 15%    | The exploring unit is killed (heroes included)   |
 
-**TECH selection:** pick uniformly among techs the player could research now: not yet researched, `age` ≤ the player's current age, prerequisites done. Cost and required building are ignored. The tech completes instantly. If there is no candidate, or the player already has a research or Age Up pending (§11.1), the ruin rolls another outcome instead. Log the tech name if one is granted.
+**TECH selection:** pick uniformly among techs the player could research now: not yet researched, `age` ≤ the player's current age, prerequisites done. Cost and required building are ignored. The tech completes instantly. If there is no candidate, or the player already has a research or Age Up pending (§11.1), the ruin rolls another outcome instead. (Implemented as one draw with Wisdom's weight set to 0, which has the same odds.) Log the tech name if one is granted.
 
-**UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` at the nearest free tile to the exploring unit, searching outward in rings, at 100 HP and able to act this turn (not subject to §7.6). If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
+**UNIT spawning:** Spawn `ruin_unit_for_age(player.age)` at the nearest free tile to the exploring unit (no unit, no other player's building, terrain the unit can enter), searching outward in Manhattan rings, at 100 HP and able to act this turn (not subject to §7.6). If no valid tile exists, log this to the player. Spawning may exceed the unit cap.
 
 **Ruin unit by age:** Dark — Militia; Feudal — Men at Arms; Castle — Longswordsmen; Imperial — Longswordsmen.
 

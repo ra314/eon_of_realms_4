@@ -661,7 +661,7 @@ Each player's turn is a sequence of commands ending with `EndTurn`. `EndTurn` en
 6. Rolls the player's random event (if enabled, any player including AI, not a campaign, round ≥ 3, 12%; REQUIREMENTS.md §12.1).
 7. Recomputes visibility and logs income.
 
-**`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), updates the player's score (§21), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented and every defeated player's score is updated.
+**`EndTurn`** removes every `StatMod` on every unit, clears the player's `turn_cost_mods`, refreshes the offer of each Market the player owns (§8.10), updates the player's score (§21), then advances `active_player` to the next non-eliminated player. If that player's index is lower than the current one, `round_number` is incremented and every defeated player's score is updated. The rollover then checks, in order: elimination (§18.1), Wonder timers (§20), the time limit (REQUIREMENTS.md §13.6). If the match is still on, the next player's `StartOfTurn` runs.
 
 ---
 
@@ -1026,14 +1026,18 @@ pub fn refresh_market_offer(
 
 For each of 3 slots: with `mercenary_chance`% (game PRNG) draw from `data.market_pools[player.age].mercenary`, otherwise from `.regular`; uniform, without replacement within the refresh. No offer before the Feudal Age. Called in `EndTurn` for each Market the player owns, on age advance, when a Market is completed, reactivated or captured, and in `setup_match` for Markets placed by a scenario. Never on load: offers are restored from the log (REQUIREMENTS.md §18 #14). Market offers skip civ and lock checks. The gold surcharge is applied in `effective_cost` for every `CostKind::Train { building: MARKET, .. }` (§7.4).
 
-### 8.11 Ruin Resolution (`systems/ruin.rs`)
+### 8.11 Ruin Resolution (`systems/ruin.rs`, `mutation/random.rs`)
 
 ```rust
-pub fn resolve_ruin(
-    state: &GameState, data: &GameData, unit_id: UnitId, prng: &mut PrngState,
-) -> RuinOutcome
-
+pub fn draw_ruin(state: &GameState, data: &GameData, player: PlayerId, prng: &mut PrngState) -> RuinDraw
+pub fn wisdom_candidates(state: &GameState, data: &GameData, player: PlayerId) -> Vec<TechId>
+pub fn nearest_free_tile(state, data, kind: &UnitKind, owner: PlayerId, from: TilePos) -> Option<TilePos>
+// mutation/random.rs
+pub fn explore_ruin(..)        // on a unit's stop, after Goat / Coin pickups
+pub fn roll_random_event(..)   // StartOfTurn step 6
 ```
+
+One `pick_weighted` draw over the outcome weights; when Wisdom is not allowed (no candidate, or a research pending) its weight is 0 for that draw, which has the same odds as rerolling. Wisdom then picks a candidate with `pick_one` (candidates in id order). Loyal Follower and Birth Boom units go to `nearest_free_tile`: Manhattan rings outward from the tile, the first tile with no unit, no other player's building, and terrain the unit can enter. They spawn at 100 HP with full move points.
 
 Outcome rules: REQUIREMENTS.md §12.2.
 
@@ -1604,7 +1608,7 @@ Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leave
 Active when `MatchConfig.victory_condition == VictoryCondition::Wonder { rounds_required }`.
 
 - **Create:** `BuildBuilding` for a Wonder inserts a `WonderTimer`.
-- **Advance:** each round rollover increments `rounds_elapsed` of every completed Wonder; when it exceeds `rounds_required` (15), emit `MatchOver`.
+- **Advance:** each round rollover increments `rounds_elapsed` of every Wonder that is complete; when it exceeds `rounds_required` (15), emit `MatchOver`.
 - **Reset:** destruction removes the timer; damage does not (REQUIREMENTS.md §13.5). A new Wonder starts a new timer.
 - **End:** every player without a qualifying Wonder, allies of its owner included, gets `defeated_round` = the current round; players are then ranked as in §18.1, so several Wonder owners passing on the same rollover are separated by score (REQUIREMENTS.md §13.6).
 

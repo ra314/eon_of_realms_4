@@ -4,7 +4,11 @@
 use super::economy::{
     complete_building, complete_with_builders, refresh_markets, resolve_research,
 };
-use super::world::{add_food, add_gold, check_elimination, message, refresh_visibility};
+use super::random::roll_random_event;
+use super::world::{
+    add_food, add_gold, check_elimination, check_time_limit, message, refresh_visibility,
+    update_score, wonder_rollover,
+};
 use crate::data::GameData;
 use crate::data::unit::MAX_HP;
 use crate::events::{GameEvent, MessageKind};
@@ -60,6 +64,8 @@ pub fn start_of_turn(
     for id in deferred {
         complete_building(state, data, id, events);
     }
+    // 6. The player's random event.
+    roll_random_event(state, data, player, income.food, income.gold, events);
     // 7. Visibility, and the income line of the message log.
     refresh_visibility(state, data, events);
     message(
@@ -82,6 +88,7 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
     }
     state.players[player.index()].turn_cost_mods.clear();
     refresh_markets(state, data, player);
+    update_score(state, data, player);
     events.push(GameEvent::TurnEnded { player_id: player });
 
     let n = state.players.len();
@@ -92,7 +99,18 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
         .unwrap_or(player);
     if next.index() <= player.index() {
         state.round_number += 1;
+        let defeated: Vec<PlayerId> = state
+            .players
+            .iter()
+            .filter(|p| p.defeated_round.is_some())
+            .map(|p| p.id)
+            .collect();
+        for p in defeated {
+            update_score(state, data, p);
+        }
         check_elimination(state, events);
+        wonder_rollover(state, events);
+        check_time_limit(state, events);
     }
     if state.outcome.is_none() {
         state.active_player = next;

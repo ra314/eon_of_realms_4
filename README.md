@@ -65,7 +65,7 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 
 1. ✅ Requirements document (v1.12)
 2. ✅ Architecture document (v1.43)
-3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG and modifier stack done; systems and commands next)
+3. Backend implementation in Rust, correctness first, with no Godot integration (in progress: data layer, maps, state, PRNG, modifier stack, combat, movement, vision and income done; commands and the turn loop next)
 4. Front-end integration: Godot rendering, input and audio hooks
 5. AI system
 6. End-to-end test suite

@@ -109,10 +109,12 @@ aok-engine/src/
 │   ├── stack.rs          # apply_pct(), atk_modifiers(), def_modifiers(), effective_atk/def/range()
 │   └── cost.rs           # CostKind, effective_cost(), repair_cost()
 ├── systems/
-│   ├── movement.rs       # find_path(), reachable_tiles(), path_movement_cost()
-│   ├── vision.rs         # recompute_visibility(), sight_budget_bfs()
-│   ├── combat.rs         # resolve_battle(), preview_battle(), build_battle_breakdown()
-│   ├── income.rs         # calculate_turn_income()
+│   ├── mod.rs            # manhattan(), visible_to(), target helpers
+│   ├── movement.rs       # tile_move_cost(), effective_speed(), reachable_tiles(), find_path(),
+│   │                     # check_path(), walk_path()
+│   ├── vision.rs         # sight_tiles(), unit_sight(), recompute_visibility()
+│   ├── combat.rs         # can_attack(), can_target(), resolve_battle(), preview_battle()
+│   ├── income.rs         # calculate_turn_income(), unit_cap()
 │   ├── tech.rs           # tech_cost(), tech_eligible(), apply_pending_research()
 │   ├── age.rs            # age_advance_eligible(), auto_upgrade_units()
 │   ├── hero.rs           # precompute_hero_context(), evaluate_power_condition()
@@ -828,35 +830,28 @@ Systems are pure functions over `&GameState` and `&GameData`. They never call `a
 ### 8.1 Movement System (`systems/movement.rs`)
 
 ```rust
-pub fn find_path(
-    state: &GameState, data: &GameData,
-    unit_id: UnitId, target: TilePos,
-) -> Option<Vec<TilePos>>
-
-pub fn reachable_tiles(
-    state: &GameState, data: &GameData,
-    unit_id: UnitId,
-) -> Vec<TilePos>
-
-pub fn path_movement_cost(
-    state: &GameState, data: &GameData,
-    unit_id: UnitId, path: &[TilePos],
-) -> u32
+pub fn tile_move_cost(state: &GameState, data: &GameData, unit: &UnitRecord, pos: TilePos) -> Option<u32>
+pub fn effective_speed(state: &GameState, data: &GameData, unit: &UnitInstance) -> u32
+pub fn reachable_tiles(state: &GameState, data: &GameData, unit_id: UnitId) -> BTreeMap<TilePos, u32>
+pub fn find_path(state: &GameState, data: &GameData, unit_id: UnitId, target: TilePos) -> Option<Vec<TilePos>>
+pub fn check_path(state: &GameState, data: &GameData, unit_id: UnitId, path: &[TilePos]) -> Result<u32, MoveError>
+pub fn walk_path(state: &GameState, data: &GameData, unit_id: UnitId, path: &[TilePos]) -> WalkResult
 ```
 
-**Algorithm:** A* with integer priority queue. Edge weight priority order per tile:
+**Tile cost** (`tile_move_cost`), per tile entered:
 
-1. If tile contains any building: cost **1**, regardless of terrain.
-2. Else if unit has `SCOUT` and the terrain has `ROUGH`: **2**.
-3. Else: `TerrainRecord.speed_cost`.
+1. `IMPASSABLE` and `NAVAL_ONLY` bar land units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`.
+2. If the tile contains any building: cost **1**, regardless of terrain.
+3. Else if the unit has `SCOUT` and the terrain has `ROUGH`: **2**.
+4. Else: `TerrainRecord.speed_cost`.
 
-Tiles occupied by enemy units or buildings are impassable only when `Visible` in the mover's team `VisibilityMap`; hidden occupants are ignored, so paths and `reachable_tiles` reveal nothing (the AI uses the same functions). A unit may pass through tiles held by friendly (same-team) units but not stop there (REQUIREMENTS.md §7.8).
+**Move points.** `UnitInstance.move_points` is refilled to `effective_speed` (speed + researched `MoveBonus` + the hero-power `move_delta`) at the owner's `StartOfTurn` and by move powers. A move spends the path's cost; a unit may move again while it has points left and has not acted (REQUIREMENTS.md §7.8).
 
-**Ambush stop.** `MoveUnit` is validated against visible occupancy only. The apply step walks the path and stops before the first tile holding an enemy unit or building, backing up past friendly-occupied tiles to the last tile the unit may end on. The unit is moved there, pays move points for the tiles entered, and gets `has_moved = true` and `has_acted = true` (remaining move points and its action are lost). An `AmbushStop` event is emitted, then visibility is recomputed (REQUIREMENTS.md §7.8).
+**Planning** (`reachable_tiles`, `find_path`, `check_path`) uses what the mover's team sees: tiles holding enemy units or buildings are impassable only when `Visible` in its `VisibilityMap`; hidden occupants are ignored, so paths and `reachable_tiles` reveal nothing (the AI uses the same functions). A unit may pass through tiles held by friendly (same-team) units but not stop there. The search is a Dijkstra bounded by the unit's move points (budgets are small, so A* buys nothing); ties break on `TilePos` order, so the chosen path is the same on every machine.
 
-`TerrainSpecial` flags applied in the A* neighbor check: `IMPASSABLE` bars every unit; `NAVAL_ONLY` bars non-naval units; `SIEGE_BLOCKED` bars `UnitType::Siege` unless the tile holds a building; `CAVALRY_BLOCKED` bars `UnitType::Cav`. Naval units cannot leave a `NAVAL_ONLY` tile to a non-`NAVAL_ONLY` tile (except the Port land-tile spawn/move rule in REQUIREMENTS.md §17.3).
+**Ambush stop** (`walk_path`). `MoveUnit` is validated by `check_path` against visible occupancy only. The apply step walks the path and stops before the first tile holding an enemy unit or building, seen or not, backing up past friendly-occupied tiles to the last tile the unit may end on. The unit is moved there, pays move points for the tiles up to it, and gets `has_moved = true` and `has_acted = true` (remaining move points and its action are lost). An `AmbushStop` event is emitted, then visibility is recomputed (REQUIREMENTS.md §7.8).
 
-`reachable_tiles` results are memoized within a single turn on `UnitId` (local cache in the caller, not in `GameState`).
+Naval movement (REQUIREMENTS.md §17.3) comes with the naval experiment.
 
 **Tile-effect timing:** Ruin, Goat, and Coin tile effects trigger only when a unit **stops** on the tile.
 
@@ -871,10 +866,10 @@ pub fn recompute_visibility(
 
 Algorithm:
 
-1. Clone the team's `VisibilityMap`. Downgrade `Visible` → `FogOfWar`. `Blackmap` stays `Blackmap`.
+1. Start from the team's previous `VisibilityMap`. Tiles seen before become `FogOfWar` (stay `Visible` with `fog_of_war` off). `Blackmap` stays `Blackmap` (becomes `FogOfWar`, or `Visible` with fog of war off too, when `blackmap` is off: the map is explored from the start).
 2. Collect the sight sources of every player on the team (units + buildings with vision radius).
-3. For each source, run sight-budget BFS: each step consumes `TerrainRecord.sight_cost`. Tiles within budget → `Visible`.
-4. Apply SPIES visibility (§18.3): if any player on the team has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call.
+3. For each source, run the sight flood fill (`sight_tiles`, the ROM's `Hero::SightFloodFill`): 4-connected from the source's tile, each tile entered costs its `TerrainRecord.sight_cost`, and a tile is seen while the budget left is ≥ 0 (a tile costing 0 is seen but stops the spread). A unit's budget is its `sight` + researched `SightBonus` + its tile's `sight_boost`; a building's is its `sight` + `SightBonus(Building(kind))` (TOWN_SCOUTS, TOWN_WATCH, TOWN_PATROL). Tiles in sight → `Visible`. Hero-power "in sight" sets use the same fill without the tile's `sight_boost`, as in the ROM.
+4. Apply SPIES visibility (§18.3): if any player on the team has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call, so a TC complex or Tower is revealed as soon as it is placed.
 
 Called by `StartOfTurn` and after every command that moves, adds, or removes one of the team's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `state.visibility[team]` and a `VisibilityUpdate` event is emitted. The Exploration score counts the team's non-Blackmap tiles (§21).
 
@@ -883,28 +878,15 @@ The replay viewer calls `full_visibility_map(state) -> VisibilityMap` (all tiles
 ### 8.3 Combat System (`systems/combat.rs`)
 
 ```rust
-pub struct BattleInput<'a> {
-    pub attacker_id: UnitId,
-    pub defender:    AttackTarget,  // unit or building
-    pub state:       &'a GameState,
-    pub data:        &'a GameData,
-}
-
-pub struct BattleResult {
-    pub attacker_hp_delta:  i32,
-    pub defender_hp_delta:  i32,
-    pub attacker_new_hp:    u32,
-    pub defender_new_hp:    u32,
-    pub attacker_killed:    bool,
-    pub defender_killed:    bool,
-    pub ribbons_earned:     Vec<UnitId>,
-    pub modifier_breakdown: BattleBreakdown,
-    pub audio_events:       Vec<AudioEvent>,
-}
-
-pub fn resolve_battle(input: &BattleInput) -> BattleResult
-pub fn preview_battle(input: &BattleInput) -> BattleResult  // identical logic; no side effects
+pub fn can_attack(state: &GameState, data: &GameData, attacker: UnitId, target: AttackTarget) -> Result<(), AttackError>
+pub fn can_target(state: &GameState, data: &GameData, unit: UnitId, target: AttackTarget, is_counter: bool) -> Result<(), AttackError>
+pub fn resolve_battle(state: &GameState, data: &GameData, attacker: UnitId, defender: AttackTarget) -> BattleResult
+pub fn preview_battle(state: &GameState, data: &GameData, attacker: UnitId, defender: AttackTarget) -> BattleResult  // = resolve_battle
 ```
+
+`can_target` is the ROM's `CombatUnit::CanTarget`: enemy, alive, on a tile visible to the unit's team, base ATK not 0, within `effective_range` (a 2×2 building is in range if any of its tiles is), `MIN_RANGE_2`, `UNITS_ONLY` / `BUILDINGS_ONLY`, and, for initiating strikes only, the melee CAV/SIEGE rule against targets on tiles the unit cannot enter. `can_attack` adds the action checks: not acted, not newly trained, not moved with `NO_MOVE_AND_ATTACK`. A counter needs only `can_target(.., is_counter = true)` and no `NO_COUNTERATTACK`, so a newly trained unit still counterattacks.
+
+`BattleResult` (`systems/combat.rs`) holds every `Strike` (striker side, battle HP used, ATK, DEF, damage), the counter and first-strike flags, ZEAL heals, new HP and kills, the units that earn a ribbon, the score damage for each side, the `BattleBreakdown` (§18.4) and the audio events.
 
 Sequence: REQUIREMENTS.md §9.4. Each strike:
 
@@ -912,7 +894,7 @@ Sequence: REQUIREMENTS.md §9.4. Each strike:
 damage = if striker_hp == 0 { 0 } else { max(1, atk × striker_hp / (2 × def)) }   // multiply before dividing
 ```
 
-`striker_hp` is the striker's battle-local HP (100 with `FRENZY`). Battle HP is local until the end; the final HP is floored at 0.
+`striker_hp` is the striker's battle-local HP (100 with `FRENZY`). Battle HP is local until the end; the final HP is floored at 0. ATK and DEF are recomputed for every strike; the defender's strikes are counters (`is_counter = true`). A DEF of 0 is treated as 1 to avoid dividing by zero.
 
 The apply step credits score damage (REQUIREMENTS.md §13.4): the attacker's owner gets the defender's HP lost plus any ZEAL heal, in `damage_to_units` or `damage_to_buildings`; the defender's owner gets the attacker's HP lost plus any ZEAL heal in `damage_to_units`.
 
@@ -974,7 +956,7 @@ Relic gold: `Σ (base_relic + base_relic × Σ IncomePct(Relics) / 100)` over ow
 
 When NAVAL is enabled: for each own `UnitInstance` with `FISHING_NET` on a `MapState.fish` tile, +150 food is added (scaled by the boat's `current_hp / 100`).
 
-`unit_cap` is recomputed after income: `clamp(7 + (food + gold income − 600) / 125, 7, 40 or 30)` (REQUIREMENTS.md §5.7).
+`unit_cap(state, &income)` is recomputed after income: `clamp(7 + (food + gold income − 600) / 125, 7, 40 or 30)` (REQUIREMENTS.md §5.7). The relic base is `RELIC_GOLD` = 200 (DIVERGENCE §18 #10). `TurnIncome.sources` lists each building's share and the relics' for the message log.
 
 ### 8.6 Research System (`systems/tech.rs`)
 
@@ -1354,7 +1336,7 @@ From REQUIREMENTS.md §16.2:
 | Requirement                | Target            | Approach                                                                              |
 |----------------------------|-------------------|---------------------------------------------------------------------------------------|
 | Single `apply_command`     | < 16 ms           | No I/O beyond `GameSession`'s append callback (§10.2); worst case is `StartOfTurn`               |
-| Pathfinding on 200×200 map | < 5 ms            | A* with integer priority queue; `reachable_tiles` uses Dijkstra BFS with early exit  |
+| Pathfinding on 200×200 map | < 5 ms            | Dijkstra bounded by the unit's move points (§8.1)                                     |
 | Vision recompute           | < 5 ms per team   | Sight BFS with flat bitset visibility accumulator; early exit at budget exhaustion    |
 | State serialization (full) | < 5 ms            | `bincode` on `GameState`; pre-allocated buffer                                        |
 
@@ -1494,34 +1476,21 @@ Backs the pre-battle preview (REQUIREMENTS.md §9.2).
 pub struct BattleBreakdown {
     pub attacker:     SideBreakdown,
     pub defender:     SideBreakdown,
-    pub is_favorable: Favorability,
+    pub favorability: Favorability,
 }
 
 pub struct SideBreakdown {
     pub current_hp:    u32,
     pub predicted_hp:  u32,
-    pub effective_atk: u32,
+    pub effective_atk: u32,                  // of its first strike; 0 if it does not strike
     pub effective_def: u32,
-    pub modifiers:     Vec<ModifierLine>,
+    pub atk_modifiers: Vec<ModifierSource>,  // §7.1, labelled terms
+    pub def_modifiers: Vec<ModifierSource>,
     pub strikes_first: bool,
 }
 
-pub struct ModifierLine {
-    pub label:   ModifierLabel,
-    pub atk_pct: i32,
-    pub def_pct: i32,
-}
-
+/// Which side loses less HP: Favorable for the attacker if the defender loses more.
 pub enum Favorability { Favorable, Unfavorable, Even }
-
-pub enum ModifierLabel {
-    Terrain,
-    Ability    (Ability),
-    TypeAdvantage,
-    Technology (TechId),
-    HeroPower,
-    Veteran    { ribbons: u8 },
-}
 ```
 
 ### 18.5 PendingResearch

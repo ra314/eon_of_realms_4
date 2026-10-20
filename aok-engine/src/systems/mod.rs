@@ -2,6 +2,7 @@
 //! state; `mutation/` applies their results.
 
 pub mod combat;
+pub mod income;
 pub mod movement;
 pub mod vision;
 

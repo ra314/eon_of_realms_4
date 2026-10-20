@@ -624,7 +624,7 @@ Max HP is a global constant (100) — not stored per unit.
 Tech-gated units are unlocked by the tech's `UnlockUnit` effect, not by a field on the unit. A gated unit needs 2 unlock points; a full unlock gives 2, a half unlock 1: ARENA → Champions; SQUIRES → Paladins; CHEMISTRY → Hand Cannoneers (full), Bombard Cannons (half); SIEGE_ENG → Siege Rams, Heavy Scorpions, Trebuchet, War Wolf, Dark Ram (full), Bombard Cannons, Mons Meg (half); CHEMISTRY also half-unlocks Mons Meg. Bombard Cannons and Mons Meg therefore need both CHEMISTRY and SIEGE_ENG.
 
 ### 7.6 Newly Trained Unit Status
-All units, including heroes retrained at a Church, enter the map on the training building's tile at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this. At the start of the owner's next turn a newly trained unit that is still alive gains +50 HP (capped at 100). Until then it cannot be healed or converted. A building cannot train while a unit stands on its tile.
+All units, including heroes retrained at a Church, enter the map on the training building's tile at **50 HP** and cannot move, attack, or use abilities until their owner's next turn. Being attacked does not change this, but it does counterattack: a counter is not an action (the ROM's counter check has no readiness test). At the start of the owner's next turn a newly trained unit that is still alive gains +50 HP (capped at 100). Until then it cannot be healed or converted. A building cannot train while a unit stands on its tile.
 
 ### 7.7 Veteran Status
 - `battles_entered` is tracked per unit; ribbon count is always derived, never stored: `ribbons = min(battles_entered / threshold, 3)`.
@@ -632,7 +632,8 @@ All units, including heroes retrained at a Church, enter the map on the training
 - Each ribbon grants **+15% ATK and +15% DEF**, additive with all other percentage bonuses before final multiplication.
 
 ### 7.8 Unit Passability
-- A unit may not end its move on a tile occupied by another unit or building.
+- A move spends move points equal to the path's cost. A unit may move again in the same turn while it has points left and has not acted (attacked, built, used an ability or a power).
+- A unit may not end its move on a tile occupied by another unit or by an enemy building. It may end on a friendly building (a Villager on its building site, a hero on its Town Center).
 - A unit may pass through tiles occupied by friendly units (allies included) but not enemy-occupied tiles.
 - Movement knows only the enemies its team can see (§4.3): an enemy unit or building on a tile not currently Visible to the mover's team does not block a planned path or the reachable-tile display. Human and AI players path the same way.
 - **Ambush stop:** when a move reaches a tile that holds an enemy unit or building, the unit stops on the last tile before it that it may end on (stepping back past tiles held by friendly units). Its turn is over: its remaining move points are lost and it cannot attack or use an action. As in the original (`ROM Findings/T9.md` #10; the loss of move points and action is from play).
@@ -1198,7 +1199,7 @@ Permanently and dynamically reveals to the researcher's team (§4.3), recomputed
 - All enemy Town Center complexes (TC tile + all cardinally adjacent town buildings).
 - All enemy-owned Towers.
 
-Buildings constructed after SPIES was researched are included from the following turn. Does not reveal enemy units or standalone non-town buildings outside TC complexes. (DIVERGENCE §18 #3)
+Buildings constructed after SPIES was researched are included as soon as they are placed. Does not reveal enemy units or standalone non-town buildings outside TC complexes. (DIVERGENCE §18 #3)
 
 ---
 
@@ -1294,7 +1295,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 |----|------------------------|--------------------------------------------------------|----------------------------------------------------------------------------------|-------|
 | 1  | Unit merging           | Not present                                            | Same-kind, same-player, both below 100 HP, cardinally adjacent units may merge   | §7.9  |
 | 2  | Merge battle history   | N/A                                                    | Surviving unit's `battles_entered` is the health-weighted average of both        | §7.9  |
-| 3  | SPIES visibility       | Live vision of the 3×3 tiles around every enemy TC, kept up to date; TCs placed after the research are included at placement; no other buildings | Dynamic; recomputed each turn; TC complexes and all enemy Towers; buildings built after research are included from the following turn | §15.2 |
+| 3  | SPIES visibility       | Live vision of the 3×3 tiles around every enemy TC, kept up to date; TCs placed after the research are included at placement; no other buildings | Dynamic; recomputed each turn; TC complexes and all enemy Towers; buildings built after research are included as soon as they are placed | §15.2 |
 | 6  | Naval warfare          | Not present                                            | Full naval system as opt-in experiment flag                                      | §17   |
 | 8  | Map size               | ≤50×50                                                 | Up to 200×200                                                                    | §4.1  |
 | 9  | Replay branching       | Not present                                            | Player may branch into a live session from any replay point                      | §16.7 |

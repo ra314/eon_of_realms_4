@@ -1532,7 +1532,8 @@ Uses:
 The hand-written AI ships first; these make tuning possible without rework:
 
 - **Weights as data** (§14.8) and a **swappable `Evaluator`** (`AiPlayer::set_evaluator`): a tuned weight file or a learned evaluator drops in.
-- **The runner** scores any weight file against another over fixed seeds, which is all an evolutionary optimiser (CMA-ES) needs; on the order of 10⁴ games per tuning run, minutes to hours on a desktop at current speeds.
+- **The runner** scores any weight file against another over fixed seeds, which is all an evolutionary optimiser needs.
+- **`aok-sim tune`** (`aok-sim/src/tune.rs`; how to run it: `aok-sim/README.md`) tunes one personality by separable CMA-ES. A candidate is a point in a normalised space, each tuned field moving as `base + x × scale` within bounds (feature weights keep their sign; integer fields round); `fields()` lists what is tuned and how. A candidate's fitness is its points per match (win 1, draw its score share) against the baseline weights: every opponent personality, the same seeds, maps and civilization pairs for all candidates, each seed from both sides. After each generation the distribution's mean is written as a complete `personalities.ron`, with the optimiser state for `--resume on`; every few generations the mean is validated on seeds training never uses. Defaults: 55 parameters, 16 candidates, 36 matches each, about 600 matches a generation.
 - Not built yet: per-decision records of features, candidates and choice, for a learned evaluator.
 
 ### 14.11 AI Cheats

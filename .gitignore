@@ -3,3 +3,6 @@
 
 # Godot
 .godot/
+
+# aok-sim tune output
+/tune-*/

@@ -17,6 +17,8 @@ use aok_engine::state::{
 use serde::Serialize;
 use std::time::Instant;
 
+pub mod tune;
+
 /// Commands in one turn at most; more is a stall (the AI never ends its turn).
 pub const MAX_COMMANDS_PER_TURN: u32 = 600;
 
@@ -163,6 +165,17 @@ pub fn load_map(spec: &MatchSpec, maps_dir: &str, data: &GameData) -> Result<Map
 
 /// Plays one match between AIs and reports how it went.
 pub fn play_match(spec: &MatchSpec, map: &MapFile, data: &GameData, ai: &AiData) -> MatchReport {
+    play_match_with(spec, map, data, &vec![ai; spec.seats.len()])
+}
+
+/// `play_match` with each seat's weights from its own `AiData`: a candidate against the
+/// shipped weights when tuning (§14.10).
+pub fn play_match_with(
+    spec: &MatchSpec,
+    map: &MapFile,
+    data: &GameData,
+    ais: &[&AiData],
+) -> MatchReport {
     let mut report = MatchReport {
         seed: spec.seed,
         map: map.id.to_string(),
@@ -215,7 +228,7 @@ pub fn play_match(spec: &MatchSpec, map: &MapFile, data: &GameData, ai: &AiData)
     };
     let mut session = GameSession::new(state, None);
     let mut players: Vec<AiPlayer> = (0..spec.seats.len())
-        .map(|i| AiPlayer::for_seat(&session.state, PlayerId(i as u8), ai).expect("AI seat"))
+        .map(|i| AiPlayer::for_seat(&session.state, PlayerId(i as u8), ais[i]).expect("AI seat"))
         .collect();
     let mut turn_ms: Vec<Vec<f64>> = vec![Vec::new(); spec.seats.len()];
     while session.state.outcome.is_none() && session.state.round_number <= spec.max_rounds {

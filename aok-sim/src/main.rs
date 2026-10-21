@@ -9,6 +9,17 @@
 //!
 //! Prints a summary (wins per seat, failures, AI time) and exits with status 1 if any match
 //! had a failure: a refused command, a stalled turn or a setup error.
+//!
+//! ```text
+//! aok-sim tune [--personality ave] [--difficulty hard] [--opponents attila,turtle,ave]
+//!              [--maps M1,M2,...] [--seeds 6] [--generations 40] [--lambda N] [--sigma 0.3]
+//!              [--params eval,strategy,abilities] [--max-rounds 80] [--age dark]
+//!              [--victory conquest|wonder] [--threads N] [--out tune-out] [--resume on]
+//!              [--validate-every 5] [--validate-seeds 20] [--rng-seed 1]
+//!              [--personalities FILE] [--difficulties FILE] [--maps-dir Maps]
+//! ```
+//!
+//! Tunes one personality's weights by self-play (`tune.rs`, ARCHITECTURE.md §14.10).
 
 #![allow(clippy::float_arithmetic)] // timing and score statistics only
 
@@ -31,14 +42,17 @@ fn usage() -> ! {
         "usage: aok-sim play --map NAME|random:STYLE[:SIDE] --players P[,P...] \
          [--seeds A..B] [--threads N] [--max-rounds R] [--age AGE] \
          [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out FILE] \
-         [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]"
+         [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]\n\
+         \x20      aok-sim tune [--personality P] [--generations G] [--out DIR] [--resume on] ...\n\
+         \x20      (see aok-sim/README.md)"
     );
     std::process::exit(2)
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) != Some("play") {
+    let command = args.first().map(String::as_str);
+    if command != Some("play") && command != Some("tune") {
         usage();
     }
     let mut opt = std::collections::BTreeMap::new();
@@ -49,6 +63,12 @@ fn main() {
         };
         let Some(v) = it.next() else { usage() };
         opt.insert(name.to_owned(), v.clone());
+    }
+    if command == Some("tune") {
+        if let Err(e) = aok_sim::tune::run(&opt) {
+            fail(&e);
+        }
+        return;
     }
     let get = |k: &str| opt.get(k).map(String::as_str);
     let map = parse_map(get("map").unwrap_or_else(|| usage())).unwrap_or_else(|e| fail(&e));

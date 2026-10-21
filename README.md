@@ -49,6 +49,12 @@ cargo run --release -p aok-sim -- play --map random:continental:40 --players att
 
 See ARCHITECTURE.md §14.9 for the options and the JSON it writes.
 
+To tune the AI's weights by self-play (CMA-ES against the shipped weights), see [aok-sim/README.md](aok-sim/README.md):
+
+```
+cargo run --release -p aok-sim -- tune --personality ave --generations 40 --out tune-ave
+```
+
 ## Running the game
 
 **In a browser:** every push to `main` builds the HTML5 export and publishes it on GitHub Pages (`.github/workflows/web.yml`; it needs Settings → Pages → Source set to "GitHub Actions" once). The web build is single-threaded and keeps saves in the browser's storage.

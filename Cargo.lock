@@ -51,6 +51,7 @@ name = "aok-sim"
 version = "0.1.0"
 dependencies = [
  "aok-engine",
+ "ron",
  "serde",
  "serde_json",
 ]

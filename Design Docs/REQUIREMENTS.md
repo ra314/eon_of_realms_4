@@ -343,11 +343,11 @@ Towers may only be placed on the four diagonal tiles adjacent to the player's To
 | Castle      | Player's number of completed TCs           |
 | Wonder      | 1                                          |
 | Port        | Equal to Castle cap (Experimental, §17)    |
-| Unit        | `clamp(7 + trunc((income − 600) / 125), 7, max_cap)` |
+| Unit        | `clamp(7 + trunc((income − 600) / 125) + cap_bonus, 7, max_cap)` |
 
 Other buildings have no cap. A scenario may override any cap. Unfinished buildings count toward their cap. Losing TCs never removes existing Castles.
 
-`income` = the player's food income + gold income per turn (§6.2). `max_cap` = 40, or 30 when the game has 4 players. So the cap is 7 below 725 income and rises by one per further 125. A scenario may fix a player's cap instead. Every unit counts, including Villagers, Monks and heroes.
+`income` = the player's food income + gold income per turn (§6.2), AI income bonus included; `cap_bonus` = the AI unit cap bonus, 0 unless set (§13.3). `max_cap` = 40, or 30 when the game has 4 players. So the cap is 7 below 725 income and rises by one per further 125. A scenario may fix a player's cap instead. Every unit counts, including Villagers, Monks and heroes.
 
 ### 5.8 Income Scaling with Building HP
 All income-producing buildings (including Fishing Boats) scale income with HP, then round up to a multiple of 5:

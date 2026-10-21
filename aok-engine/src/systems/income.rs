@@ -34,6 +34,11 @@ pub enum IncomeSource {
         count: u32,
         gold: u32,
     },
+    /// The AI income cheat, as applied to each resource (REQUIREMENTS.md §13.3).
+    AiBonus {
+        food: i32,
+        gold: i32,
+    },
 }
 
 /// What `player` earns at the start of its turn now.
@@ -109,6 +114,22 @@ pub fn calculate_turn_income(state: &GameState, data: &GameData, player: PlayerI
             gold,
         });
     }
+    let bonus = i64::from(
+        state.config.player_configs[player.index()]
+            .ai_cheats
+            .income_bonus,
+    );
+    if bonus != 0 {
+        let apply = |v: &mut u32| {
+            let new = (i64::from(*v) + bonus).max(0) as u32;
+            let delta = i64::from(new) - i64::from(*v);
+            *v = new;
+            delta as i32
+        };
+        let food = apply(&mut income.food);
+        let gold = apply(&mut income.gold);
+        income.sources.push(IncomeSource::AiBonus { food, gold });
+    }
     income
 }
 
@@ -127,14 +148,20 @@ fn round_up_to_5(v: u32) -> u32 {
     v.div_ceil(5) * 5
 }
 
-/// `clamp(7 + trunc((income − 600) / 125), 7, 40)`, or 30 in a 4-player game, where income is
-/// food + gold per turn (REQUIREMENTS.md §5.7).
-pub fn unit_cap(state: &GameState, income: &TurnIncome) -> u32 {
+/// `clamp(7 + trunc((income − 600) / 125) + cheat, 7, 40)`, or 30 in a 4-player game, where
+/// income is food + gold per turn (REQUIREMENTS.md §5.7) and cheat the player's AI unit cap
+/// bonus (§13.3).
+pub fn unit_cap(state: &GameState, player: PlayerId, income: &TurnIncome) -> u32 {
     let max = if state.config.player_configs.len() == 4 {
         UNIT_CAP_MAX_FOUR_PLAYERS
     } else {
         UNIT_CAP_MAX
     };
     let total = i64::from(income.food) + i64::from(income.gold);
-    (UNIT_CAP_MIN + (total - 600) / 125).clamp(UNIT_CAP_MIN, max) as u32
+    let cheat = i64::from(
+        state.config.player_configs[player.index()]
+            .ai_cheats
+            .unit_cap_bonus,
+    );
+    (UNIT_CAP_MIN + (total - 600) / 125 + cheat).clamp(UNIT_CAP_MIN, max) as u32
 }

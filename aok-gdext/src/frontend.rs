@@ -792,6 +792,7 @@ mod tests {
                     is_ai: false,
                     personality: None,
                     difficulty: None,
+                    ai_cheats: Default::default(),
                     team: 0,
                 })
                 .collect(),

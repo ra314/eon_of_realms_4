@@ -91,8 +91,21 @@ pub struct PlayerConfig {
     pub is_ai: bool,
     pub personality: Option<AiPersonality>,
     pub difficulty: Option<Difficulty>,
+    /// AI players only; zero by default (REQUIREMENTS.md §13.3).
+    #[serde(default)]
+    pub ai_cheats: AiCheats,
     /// 0 = free-for-all; a shared non-zero value = allied.
     pub team: u8,
+}
+
+/// The original's optional AI bonuses (`SetAICheatsCommand`; REQUIREMENTS.md §13.3,
+/// ARCHITECTURE.md §14.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiCheats {
+    /// Added to both food and gold income each turn; an income never drops below 0.
+    pub income_bonus: i16,
+    /// Added to the unit cap before the 7..max clamp.
+    pub unit_cap_bonus: i16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +151,8 @@ pub enum SetupError {
     PlayerCount(usize),
     #[error("player {0}: unknown civilization {1}")]
     UnknownCiv(u8, CivId),
+    #[error("player {0}: AI cheats are for AI players only")]
+    CheatsOnHuman(u8),
     #[error("the map has {positions} starting positions for {players} players")]
     TooFewPositions { positions: usize, players: usize },
 }
@@ -160,6 +175,9 @@ impl GameState {
         for (i, pc) in config.player_configs.iter().enumerate() {
             if !data.civs.contains_key(&pc.civ) {
                 return Err(SetupError::UnknownCiv(i as u8, pc.civ));
+            }
+            if !pc.is_ai && pc.ai_cheats != AiCheats::default() {
+                return Err(SetupError::CheatsOnHuman(i as u8));
             }
             players.push(PlayerState {
                 id: PlayerId(i as u8),

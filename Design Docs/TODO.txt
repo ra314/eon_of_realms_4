@@ -168,8 +168,8 @@ Design: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3. In order:
       is now ~37 us.
   [x] Undo journal for the AI's search (§6.3b, §14.4), with a random-play test
       that apply-then-undo restores the identical state. A search step is ~31 us.
-  [ ] AI cheats in the engine: PlayerConfig.ai_cheats, income and unit cap
-      (§14.12), the setup menu options, tests.
+  [x] AI cheats in the engine: PlayerConfig.ai_cheats, income and unit cap
+      (§14.12), tests. The setup menu options come with the AI seats.
   [ ] ai/ foundations: belief_state() (§14.3), EnemyMemory, influence grids,
       Features, LinearEvaluator, AiWeights / AiSearch and data/ai/*.ron.
   [ ] aok-sim runner (§14.9), with a trivial AI first, so every later step is

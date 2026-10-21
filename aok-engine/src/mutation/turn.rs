@@ -55,7 +55,7 @@ pub fn start_of_turn(
     let income = calculate_turn_income(state, data, player);
     add_food(state, player, income.food);
     add_gold(state, player, income.gold);
-    let cap = unit_cap(state, &income);
+    let cap = unit_cap(state, player, &income);
     let p = &mut state.players[player.index()];
     p.turn_income = income.food + income.gold;
     p.unit_cap = cap;

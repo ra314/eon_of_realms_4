@@ -1552,7 +1552,7 @@ pub struct AiCheats {
 }
 ```
 
-Set in the match setup for each AI player; default zero; `GameState::new` rejects them on a human player. The income bonus counts toward the income that sets the unit cap and the score, as in the original (REQUIREMENTS.md §5.7, §13.3). The AI does not know it cheats: the bonuses are only state it reads like any other.
+Set in the match setup for each AI player; default zero (`#[serde(default)]`, so older configs load); `GameState::new` rejects them on a human player (`SetupError::CheatsOnHuman`). Implemented in `calculate_turn_income`, which lists the bonus as `IncomeSource::AiBonus`, and `unit_cap`. The income bonus counts toward the income that sets the unit cap and the score, as in the original (REQUIREMENTS.md §5.7, §13.3). The AI does not know it cheats: the bonuses are only state it reads like any other.
 
 ---
 
@@ -1645,7 +1645,7 @@ pub struct PlayerConfig {
     pub is_ai:       bool,
     pub personality: Option<AiPersonality>,
     pub difficulty:  Option<Difficulty>,
-    pub ai_cheats:   AiCheats,  // §14.12; zero unless set for an AI player (planned)
+    pub ai_cheats:   AiCheats,  // §14.12; zero unless set for an AI player
     pub team:        u8,   // 0 = FFA; shared value = allied
 }
 

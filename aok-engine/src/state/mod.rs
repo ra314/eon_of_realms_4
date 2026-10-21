@@ -11,8 +11,8 @@ pub mod unit_state;
 
 pub use building_state::{BuildingInstance, MarketOffer};
 pub use game_state::{
-    AiPersonality, Difficulty, GameState, MatchConfig, MatchMode, MatchOutcome, PlayerConfig,
-    VictoryCondition, WonderTimer,
+    AiCheats, AiPersonality, Difficulty, GameState, MatchConfig, MatchMode, MatchOutcome,
+    PlayerConfig, VictoryCondition, WonderTimer,
 };
 pub use map_state::{
     MapState, SightCache, SightIndex, SightSources, TileGrid, VisibilityMap, VisibilityState,

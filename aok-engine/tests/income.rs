@@ -5,6 +5,8 @@ mod common;
 
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::{CivId, TechId};
+use aok_engine::state::game_state::SetupError;
+use aok_engine::state::{AiCheats, GameState};
 use aok_engine::systems::income::{TurnIncome, calculate_turn_income, unit_cap};
 use common::*;
 
@@ -96,6 +98,7 @@ fn the_unit_cap_grows_by_one_per_125_income_above_600() {
     let cap = |food, gold| {
         unit_cap(
             &f.state,
+            P0,
             &TurnIncome {
                 food,
                 gold,
@@ -122,5 +125,54 @@ fn the_unit_cap_grows_by_one_per_125_income_above_600() {
         gold: 5000,
         sources: Vec::new(),
     };
-    assert_eq!(unit_cap(&state, &max), 30);
+    assert_eq!(unit_cap(&state, P0, &max), 30);
+}
+
+#[test]
+fn ai_cheats_add_to_income_and_the_unit_cap() {
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
+    cfg.player_configs[1].is_ai = true;
+    cfg.player_configs[1].ai_cheats = AiCheats {
+        income_bonus: 100,
+        unit_cap_bonus: 3,
+    };
+    let mut f = Fixture::with_config(MAP, cfg);
+    f.building(BuildingKind::TownCenter, P1, 1, 2);
+    // Britons TC: 25 food, 30 gold; the bonus goes to each resource.
+    assert_eq!(income(&f, P1), (125, 130));
+    assert_eq!(income(&f, P0), (0, 0));
+    let i = calculate_turn_income(&f.state, data(), P1);
+    // The bonus is added before the clamp, as in the ROM: 255 income gives
+    // 7 + trunc(-345 / 125) = 5, plus 3 is 8.
+    assert_eq!(unit_cap(&f.state, P1, &i), 8);
+    let max = TurnIncome {
+        food: 5000,
+        gold: 5000,
+        sources: Vec::new(),
+    };
+    assert_eq!(unit_cap(&f.state, P1, &max), 40);
+
+    // A negative bonus never takes an income below 0, and can lower the cap only to 7.
+    f.state.config.player_configs[1].ai_cheats = AiCheats {
+        income_bonus: -50,
+        unit_cap_bonus: -5,
+    };
+    assert_eq!(income(&f, P1), (0, 0));
+    let rich = TurnIncome {
+        food: 1000,
+        gold: 1000,
+        sources: Vec::new(),
+    };
+    assert_eq!(unit_cap(&f.state, P1, &rich), 7 + 11 - 5);
+    assert_eq!(unit_cap(&f.state, P1, &TurnIncome::default()), 7);
+}
+
+#[test]
+fn humans_cannot_have_ai_cheats() {
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
+    cfg.player_configs[0].ai_cheats.income_bonus = 50;
+    assert_eq!(
+        GameState::new(cfg, &map(MAP), data()).unwrap_err(),
+        SetupError::CheatsOnHuman(0)
+    );
 }

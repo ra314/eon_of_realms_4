@@ -13,7 +13,9 @@ pub use game_state::{
     AiPersonality, Difficulty, GameState, MatchConfig, MatchMode, MatchOutcome, PlayerConfig,
     VictoryCondition, WonderTimer,
 };
-pub use map_state::{MapState, SightCache, SightSources, TileGrid, VisibilityMap, VisibilityState};
+pub use map_state::{
+    MapState, SightCache, SightIndex, SightSources, TileGrid, VisibilityMap, VisibilityState,
+};
 pub use player_state::{CostClass, PendingKind, PendingResearch, PlayerState, Score, TurnCostMod};
 pub use unit_state::{StatMod, UnitInstance};
 

@@ -233,11 +233,20 @@ pub struct SightSources {
     pub spies: Vec<TilePos>,
 }
 
-/// A cache of the sources a `VisibilityMap` came from, so an unchanged team is not recomputed.
-/// Not state: never saved, and equal to any other cache, so states compare and hash as if it
-/// were absent. Empty after a load or a hand-built map, which forces one recompute.
+/// The sources a `VisibilityMap` was computed from, and for each tile how many of them see it.
+/// A refresh applies only the sources that changed (ARCHITECTURE.md §8.2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SightIndex {
+    pub sources: SightSources,
+    /// Row-major, like `MapState::tiles`: the floods that reach the tile, plus 1 if SPIES shows it.
+    pub counts: Vec<u16>,
+}
+
+/// A `VisibilityMap`'s `SightIndex`. Not state: never saved, and equal to any other cache, so
+/// states compare and hash as if it were absent. Shared between copies of the state until one
+/// changes it. Empty after a load or on a hand-built map, which forces one full recompute.
 #[derive(Clone, Debug, Default)]
-pub struct SightCache(pub Option<Arc<SightSources>>);
+pub struct SightCache(pub Option<Arc<SightIndex>>);
 
 impl PartialEq for SightCache {
     fn eq(&self, _: &Self) -> bool {

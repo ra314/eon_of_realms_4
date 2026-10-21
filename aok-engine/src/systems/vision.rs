@@ -10,7 +10,7 @@ use crate::data::map::TilePos;
 use crate::data::tech::{SightTarget, TechEffect};
 use crate::modifier::stack::unit_matches;
 use crate::state::{
-    GameState, PlayerId, SightCache, SightSources, TeamId, UnitInstance, VisibilityMap,
+    GameState, PlayerId, SightCache, SightIndex, SightSources, TeamId, UnitInstance, VisibilityMap,
     VisibilityState,
 };
 use std::collections::{BTreeSet, BinaryHeap};
@@ -139,10 +139,11 @@ pub fn tiles_in_sight(state: &GameState, data: &GameData, team: TeamId) -> BTree
 
 /// Calls `seen` for every tile the team sees, possibly more than once per tile.
 fn for_each_in_sight(state: &GameState, data: &GameData, team: TeamId, seen: impl FnMut(TilePos)) {
-    for_each_from(state, data, &sight_sources(state, data, team), seen);
+    for_each_seen_by(state, data, &sight_sources(state, data, team), seen);
 }
 
-fn for_each_from(
+/// Calls `seen` once per tile each source sees: a tile seen by two sources is reported twice.
+pub fn for_each_seen_by(
     state: &GameState,
     data: &GameData,
     sources: &SightSources,
@@ -152,6 +153,28 @@ fn for_each_from(
         flood(state, data, pos, budget, &mut seen);
     }
     sources.spies.iter().copied().for_each(seen);
+}
+
+/// The sources in `a` and not in `b`, counting repeats (two units may share a tile and sight).
+pub fn sources_minus(a: &SightSources, b: &SightSources) -> SightSources {
+    fn minus<T: Ord + Copy>(a: &[T], b: &[T]) -> Vec<T> {
+        let mut rest = b.to_vec();
+        rest.sort_unstable();
+        let mut out = Vec::new();
+        for x in a {
+            match rest.binary_search(x) {
+                Ok(i) => {
+                    rest.remove(i);
+                }
+                Err(_) => out.push(*x),
+            }
+        }
+        out
+    }
+    SightSources {
+        floods: minus(&a.floods, &b.floods),
+        spies: minus(&a.spies, &b.spies),
+    }
 }
 
 /// What the team sees from: its live units' tiles and sight, each tile of its live buildings,
@@ -249,10 +272,13 @@ pub fn visibility_from(
             _ => remembered,
         };
     }
-    for_each_from(state, data, &sources, |pos| {
-        map.tiles[state.map.index(pos)] = VisibilityState::Visible;
+    let mut counts = vec![0u16; map.tiles.len()];
+    for_each_seen_by(state, data, &sources, |pos| {
+        let i = state.map.index(pos);
+        map.tiles[i] = VisibilityState::Visible;
+        counts[i] += 1;
     });
-    map.sources = SightCache(Some(Arc::new(sources)));
+    map.sources = SightCache(Some(Arc::new(SightIndex { sources, counts })));
     map
 }
 

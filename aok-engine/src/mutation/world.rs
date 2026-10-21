@@ -7,11 +7,15 @@ use crate::data::map::TilePos;
 use crate::data::terrain::TerrainSpecial;
 use crate::events::{GameEvent, MessageKind, MessageLogEntry};
 use crate::state::player_state::TREASURY_CAP;
-use crate::state::{BuildingId, GameState, MatchOutcome, PlayerId, TeamId, UnitId};
+use crate::state::{
+    BuildingId, GameState, MatchOutcome, PlayerId, SightIndex, SightSources, TeamId, UnitId,
+    VisibilityMap, VisibilityState,
+};
 use crate::systems::ruin::ring;
 use crate::systems::score::{compute_score, villagers_and_markets};
-use crate::systems::vision::{sight_sources, visibility_from};
+use crate::systems::vision::{for_each_seen_by, sight_sources, sources_minus, visibility_from};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub fn add_food(state: &mut GameState, player: PlayerId, amount: u32) {
     let p = &mut state.players[player.index()];
@@ -164,23 +168,80 @@ pub fn leave_flag_sets(state: &mut GameState, id: BuildingId) {
     }
 }
 
-/// Recomputes the visibility of every team whose sight sources changed, emitting an update for
-/// each team whose map changed. Recomputing from the same sources gives the same map
-/// (ARCHITECTURE.md §8.2), so the others are skipped.
+/// Brings every team's visibility up to date with its sight sources, emitting an update for each
+/// team whose map changed (ARCHITECTURE.md §8.2). Only the sources that changed are applied: the
+/// tiles of each new source gain a sighting, those of each lost source lose one, and a tile is
+/// `Visible` while any source sees it. A team without a sight index is recomputed in full.
 pub fn refresh_visibility(state: &mut GameState, data: &GameData, events: &mut Vec<GameEvent>) {
     let teams: Vec<TeamId> = state.visibility.keys().copied().collect();
     for team in teams {
         let sources = sight_sources(state, data, team);
-        if state.visibility[&team].sources.0.as_deref() == Some(&sources) {
+        let Some(mut vis) = state.visibility.remove(&team) else {
             continue;
-        }
-        let map = visibility_from(state, data, team, sources);
-        let changed = state.visibility[&team] != map;
-        state.visibility.insert(team, map.clone());
+        };
+        let changed = match vis.sources.0.take() {
+            Some(index) if index.sources == sources => {
+                vis.sources.0 = Some(index);
+                false
+            }
+            Some(mut index) => {
+                let changed = apply_sight_changes(state, data, &mut vis, &mut index, sources);
+                vis.sources.0 = Some(index);
+                changed
+            }
+            None => {
+                // The full recompute reads the previous map for its Fog memory.
+                state.visibility.insert(team, vis);
+                vis = visibility_from(state, data, team, sources);
+                vis.tiles != state.visibility[&team].tiles
+            }
+        };
         if changed {
-            events.push(GameEvent::VisibilityUpdate { team, map });
+            events.push(GameEvent::VisibilityUpdate {
+                team,
+                map: vis.clone(),
+            });
         }
+        state.visibility.insert(team, vis);
     }
+}
+
+/// Moves `index` from its sources to `sources`, updating `vis`; true if a tile changed state.
+fn apply_sight_changes(
+    state: &GameState,
+    data: &GameData,
+    vis: &mut VisibilityMap,
+    index: &mut Arc<SightIndex>,
+    sources: SightSources,
+) -> bool {
+    let remembered = if state.config.fog_of_war {
+        VisibilityState::FogOfWar
+    } else {
+        VisibilityState::Visible
+    };
+    let added = sources_minus(&sources, &index.sources);
+    let lost = sources_minus(&index.sources, &sources);
+    let index = Arc::make_mut(index);
+    let mut changed = false;
+    // Gains first, so a tile both lost and gained never passes through 0.
+    for_each_seen_by(state, data, &added, |pos| {
+        let i = state.map.index(pos);
+        index.counts[i] += 1;
+        if vis.tiles[i] != VisibilityState::Visible {
+            vis.tiles[i] = VisibilityState::Visible;
+            changed = true;
+        }
+    });
+    for_each_seen_by(state, data, &lost, |pos| {
+        let i = state.map.index(pos);
+        index.counts[i] -= 1;
+        if index.counts[i] == 0 && vis.tiles[i] != remembered {
+            vis.tiles[i] = remembered;
+            changed = true;
+        }
+    });
+    index.sources = sources;
+    changed
 }
 
 /// A player still in the game is eliminated with no units, no Town Centers and no Castles,

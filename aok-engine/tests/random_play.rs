@@ -67,11 +67,15 @@ fn check_invariants(s: &GameState) {
     for p in &s.players {
         assert!(p.food <= TREASURY_CAP && p.gold <= TREASURY_CAP);
     }
-    // Refreshes skip teams whose sight sources did not change; a full recompute must agree.
+    // Refreshes apply only the sight sources that changed; a full recompute must agree, tile
+    // states and sighting counts alike.
     for (team, v) in &s.visibility {
+        let full = recompute_visibility(s, data(), *team);
+        assert!(full.tiles == v.tiles, "stale visibility for {team:?}");
         assert!(
-            recompute_visibility(s, data(), *team).tiles == v.tiles,
-            "stale visibility for {team:?}"
+            full.sources.0.as_deref().map(|i| &i.counts)
+                == v.sources.0.as_deref().map(|i| &i.counts),
+            "stale sighting counts for {team:?}"
         );
     }
     let tcs = |o| {
@@ -137,6 +141,12 @@ fn seed_extras(s: &mut GameState) {
         if i % 2 == 0 {
             u.hp = 60;
         }
+    }
+    // The Monks see too; commands keep vision current, but these edits bypass them.
+    let teams: Vec<_> = s.visibility.keys().copied().collect();
+    for team in teams {
+        let v = recompute_visibility(s, data(), team);
+        s.visibility.insert(team, v);
     }
 }
 

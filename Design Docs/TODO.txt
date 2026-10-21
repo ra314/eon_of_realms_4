@@ -200,10 +200,12 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
 
 5. Frontend
 -----------
-  [ ] Library text: extract the in-game library (the encyclopedia entries for units,
+  [x] Library text: extract the in-game library (the encyclopedia entries for units,
       buildings and technologies) from the ROM and add it to the game data. Show the
       entry when a research or a unit to train is selected, to enrich the game and
       give players a way to learn its history.
+      -> aok-engine/data/library.ron (ARCHITECTURE.md §24), shown by
+         frontend/library_view.gd.
   [ ] Improve the battle preview display (frontend/game/hud.gd show_battle_preview):
       it is a plain table of HP, ATK and DEF with a text list of modifiers.
   [ ] Sprites for the units with no art of their own. Each borrows a look-alike

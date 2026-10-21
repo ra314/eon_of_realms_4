@@ -59,6 +59,14 @@ static func icon_label(icon: Texture2D, text: String, size := 16) -> HBoxContain
 	return h
 
 
+## "TOWN_CENTER" -> "Town Center".
+static func pretty(id: String) -> String:
+	var words := PackedStringArray()
+	for w in id.split("_"):
+		words.append(w.capitalize())
+	return " ".join(words)
+
+
 static func cost_text(cost: Dictionary) -> String:
 	var parts := PackedStringArray()
 	if cost.get("food", 0) > 0:

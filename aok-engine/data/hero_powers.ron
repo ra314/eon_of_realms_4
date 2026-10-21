@@ -41,7 +41,7 @@
             scope: SelfOnly,
         ),
         (
-            name: "Guard",
+            name: "Minamoto's Guard",
             condition: HasAdjacentOwn,
             effects: [AtkPct(pct: 33), DefPct(pct: 33)],
             scope: CardinalAdjOwn,

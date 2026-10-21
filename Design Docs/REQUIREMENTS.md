@@ -706,7 +706,7 @@ Source: `heroes.csv`. Powers are the same in all four ROM forms of a hero.
 |-------------------|--------------------------------|------------------------------------------------------|
 | Pillage           | None                           | All own units +50% ATK vs. Mills, Mines, Farms  |
 | Warrior Code      | Minamoto on a Town Center      | This turn: unit, building and repair cost −20 food / −20 gold |
-| Guard             | Own units cardinally adjacent | Adjacent own units +33% ATK and DEF             |
+| Minamoto's Guard  | Own units cardinally adjacent | Adjacent own units +33% ATK and DEF             |
 | Inspiring General | None                           | Minamoto + adjacent units +15 HP                     |
 
 **Genghis Khan (Mongols)**

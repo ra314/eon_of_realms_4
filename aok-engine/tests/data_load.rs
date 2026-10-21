@@ -1,6 +1,7 @@
 //! `GameData::load` on the production data, and its validation on broken data.
 
-use aok_engine::data::{DataSources, ExperimentFlags, GameData, LoadError, UnitKind};
+use aok_engine::data::unit::Ability;
+use aok_engine::data::{DataSources, ExperimentFlags, Flag, GameData, LoadError, UnitKind};
 
 #[test]
 fn production_data_loads() {
@@ -117,4 +118,51 @@ fn drops_experimental_records_unless_enabled() {
     assert!(!off.units.contains_key(&UnitKind::WelshBowmen));
     let on = GameData::from_sources(&src, [aok_engine::data::Experiment::Naval].into()).unwrap();
     assert!(on.units.contains_key(&UnitKind::WelshBowmen));
+}
+
+/// Everything the player can pick or meet has its text from the original.
+#[test]
+fn library_covers_the_game() {
+    let data = GameData::load_test();
+    let lib = &data.library;
+    for kind in data.units.keys() {
+        assert!(lib.units.contains_key(kind), "{kind}: no library article");
+    }
+    for kind in data.buildings.keys() {
+        assert!(
+            lib.buildings.contains_key(kind),
+            "{kind:?}: no library article"
+        );
+    }
+    for tech in data.techs.keys() {
+        let text = lib.techs.get(tech);
+        assert!(
+            text.is_some_and(|t| t.article.is_some()),
+            "{tech}: no library article"
+        );
+    }
+    for civ in data.civs.keys() {
+        assert!(lib.civs.contains_key(civ), "{civ}: no library text");
+    }
+    for power in data.hero_powers.values().flatten() {
+        assert!(
+            lib.hero_powers.contains_key(&power.name),
+            "{}: no description",
+            power.name
+        );
+    }
+    assert_eq!(lib.ages.len(), 4);
+    assert_eq!(lib.abilities.len(), Ability::ALL.len());
+}
+
+#[test]
+fn rejects_a_dangling_library_article() {
+    let problems = problems_after(|s| {
+        s.library = replace_once(
+            s.library,
+            r#""MILITIA": "MILITIA","#,
+            r#""MILITIA": "MILITIAZ","#,
+        )
+    });
+    assert_problem(&problems, "library.ron: MILITIA: missing article MILITIAZ");
 }

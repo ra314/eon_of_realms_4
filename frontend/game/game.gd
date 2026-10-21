@@ -124,7 +124,10 @@ func _after(events: Array) -> void:
 			if e.has("ResearchCompleted"):
 				hud.show_toast("Research complete: " + pretty(e.ResearchCompleted.tech_id))
 			elif e.has("AgeAdvanced"):
-				hud.show_toast("%s reached the %s Age" % [player_name(int(e.AgeAdvanced.player_id)), e.AgeAdvanced.new_age])
+				var age: String = e.AgeAdvanced.new_age
+				var msg := "%s reached the %s Age" % [player_name(int(e.AgeAdvanced.player_id)), age]
+				var quote := LibraryView.age_quote(age)
+				hud.show_toast(msg + ("\n" + quote if quote != "" else ""))
 			elif e.has("UnitConverted"):
 				hud.show_toast("Unit converted")
 			elif e.has("AmbushStop"):
@@ -470,7 +473,4 @@ func player_name(p: int) -> String:
 
 
 func pretty(id: String) -> String:
-	var words := PackedStringArray()
-	for w in id.split("_"):
-		words.append(w.capitalize())
-	return " ".join(words)
+	return Ui.pretty(id)

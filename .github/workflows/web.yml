@@ -8,9 +8,9 @@
 # version Godot's web templates were built with (.cargo/config.toml).
 name: Web
 
+# Builds on every push, so a branch's export is checked before it merges; deploys only from main.
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 

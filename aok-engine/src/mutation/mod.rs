@@ -26,17 +26,15 @@ pub fn validate_command(
     commands::check(state, data, cmd).map(|_| ())
 }
 
-/// Applies a command issued by the active player. The checks run before anything changes; on an
-/// error the state passed in is dropped, so callers that need it keep a copy
-/// (`GameSession::submit` does).
+/// Applies a command issued by the active player. Every check runs before the first write, so on
+/// an error `state` is unchanged.
 pub fn apply_command(
-    state: GameState,
+    state: &mut GameState,
     data: &GameData,
     cmd: &Command,
-) -> Result<(GameState, Vec<GameEvent>), CommandError> {
-    let checked = commands::check(&state, data, cmd)?;
-    let mut state = state;
+) -> Result<Vec<GameEvent>, CommandError> {
+    let checked = commands::check(state, data, cmd)?;
     let mut events = Vec::new();
-    commands::apply(&mut state, data, cmd, checked, &mut events);
-    Ok((state, events))
+    commands::apply(state, data, cmd, checked, &mut events);
+    Ok(events)
 }

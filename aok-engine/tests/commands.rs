@@ -7,7 +7,7 @@ use aok_engine::command::{Command, CommandError, Resource};
 use aok_engine::data::Age;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{PickupKind, TilePos};
-use aok_engine::mutation::{setup_match, validate_command};
+use aok_engine::mutation::{apply_command, setup_match, validate_command};
 use aok_engine::replay::{GameSession, replay_to};
 use aok_engine::serial;
 use aok_engine::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId};
@@ -171,6 +171,24 @@ fn a_unit_moves_once_and_collects_pickups_where_it_stops() {
         s.submit(data(), again),
         Err(CommandError::Move(MoveError::AlreadyMoved))
     );
+}
+
+#[test]
+fn a_rejected_command_leaves_the_state_unchanged() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let enemy = f.unit("MILITIA", P1, 4, 1);
+    f.unit("MILITIA", P0, 0, 0);
+    f.reveal_all();
+    let before = f.state.clone();
+    let cmd = Command::MoveUnit {
+        unit_id: enemy,
+        path: vec![TilePos::new(3, 1)],
+    };
+    assert_eq!(
+        apply_command(&mut f.state, data(), &cmd),
+        Err(CommandError::NotYours)
+    );
+    assert_eq!(f.state, before);
 }
 
 #[test]

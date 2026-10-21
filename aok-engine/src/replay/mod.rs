@@ -72,8 +72,7 @@ impl GameSession {
             command,
             prng_snapshot: self.state.prng,
         };
-        let (state, events) = apply_command(self.state.clone(), data, &entry.command)?;
-        self.state = state;
+        let events = apply_command(&mut self.state, data, &entry.command)?;
         if let Some(f) = &mut self.on_entry {
             f(&entry);
         }
@@ -91,9 +90,7 @@ pub fn replay_to(log: &ActionLog, data: &GameData, entry_count: usize) -> GameSt
             "replay diverged at {}",
             entry.sequence
         );
-        state = apply_command(state, data, &entry.command)
-            .expect("logged commands were accepted")
-            .0;
+        apply_command(&mut state, data, &entry.command).expect("logged commands were accepted");
     }
     state
 }

@@ -8,6 +8,7 @@ use aok_engine::command::Command;
 use aok_engine::data::UnitKind;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{MapObject, MapObjectKind, StartingPosition, TilePos};
+use aok_engine::mutation::apply_command;
 use aok_engine::prng::PrngState;
 use aok_engine::query::legal_commands;
 use aok_engine::replay::{GameSession, replay_to};
@@ -110,6 +111,7 @@ fn benches(c: &mut Criterion) {
     c.bench_function("vision/recompute_one_team", |b| {
         b.iter(|| recompute_visibility(black_box(&state), data(), TeamId::Solo(PlayerId(0))))
     });
+    c.bench_function("state/clone", |b| b.iter(|| black_box(&state).clone()));
     c.bench_function("command/end_turn", |b| {
         b.iter_batched(
             || GameSession::new(state.clone(), None),
@@ -125,6 +127,23 @@ fn benches(c: &mut Criterion) {
                 s.submit(
                     data(),
                     Command::MoveUnit {
+                        unit_id: unit,
+                        path: path.clone(),
+                    },
+                )
+                .unwrap()
+            },
+            criterion::BatchSize::LargeInput,
+        )
+    });
+    c.bench_function("command/long_move_apply_only", |b| {
+        b.iter_batched(
+            || state.clone(),
+            |mut s| {
+                apply_command(
+                    &mut s,
+                    data(),
+                    &Command::MoveUnit {
                         unit_id: unit,
                         path: path.clone(),
                     },

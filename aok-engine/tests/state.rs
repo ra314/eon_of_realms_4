@@ -3,11 +3,11 @@
 mod common;
 
 use aok_engine::data::building::BuildingKind;
-use aok_engine::data::map::MapFile;
+use aok_engine::data::map::{MapFile, TilePos};
 use aok_engine::data::{CivId, MapId};
 use aok_engine::serial::{self, SaveError};
 use aok_engine::state::game_state::SetupError;
-use aok_engine::state::{GameState, StatMod, TeamId, VisibilityState};
+use aok_engine::state::{GameState, StatMod, TeamId, TileGrid, UnitId, VisibilityState};
 use common::*;
 
 fn arabia() -> MapFile {
@@ -68,6 +68,19 @@ fn setup_rejects_bad_configs() {
             players: 3
         }
     );
+}
+
+#[test]
+fn tile_grids_save_only_occupied_tiles() {
+    let mut grid = TileGrid::new(200, 200);
+    grid.insert(TilePos::new(199, 3), UnitId(7));
+    grid.insert(TilePos::new(0, 150), UnitId(9));
+    let bytes = serial::encode(&grid);
+    assert!(bytes.len() < 64, "{} bytes", bytes.len());
+    let back: TileGrid<UnitId> = serial::decode(&bytes).unwrap();
+    assert_eq!(back, grid);
+    assert_eq!(back.get(&TilePos::new(199, 3)), Some(&UnitId(7)));
+    assert_eq!(back.get(&TilePos::new(200, 3)), None);
 }
 
 #[test]

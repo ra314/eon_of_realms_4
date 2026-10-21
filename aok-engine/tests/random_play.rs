@@ -24,10 +24,10 @@ use common::*;
 const MAX_COMMANDS_PER_TURN: usize = 12;
 
 fn check_invariants(s: &GameState) {
-    for (pos, id) in &s.map.units {
+    for (pos, id) in s.map.units.iter() {
         assert_eq!(
             s.units[id].pos,
-            Some(*pos),
+            Some(pos),
             "map.units out of sync for {id:?}"
         );
     }

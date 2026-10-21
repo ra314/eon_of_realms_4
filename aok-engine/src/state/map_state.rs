@@ -3,17 +3,19 @@ use crate::data::TerrainType;
 use crate::data::map::{MapFile, PickupKind, ResourceTileKind, TilePos};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MapState {
     pub width: u16,
     pub height: u16,
-    /// Row-major: index `y * width + x`. The only terrain representation.
-    pub tiles: Vec<TerrainType>,
+    /// Row-major: index `y * width + x`. The only terrain representation. Fixed for the match,
+    /// so copies of the state share it.
+    pub tiles: Arc<[TerrainType]>,
     /// Spatial index: one unit per tile.
-    pub units: BTreeMap<TilePos, UnitId>,
+    pub units: TileGrid<UnitId>,
     /// Every footprint tile of a building maps to it.
-    pub buildings: BTreeMap<TilePos, BuildingId>,
+    pub buildings: TileGrid<BuildingId>,
     /// Relics lying on the map, at most one per tile.
     pub relics: BTreeSet<TilePos>,
     pub ruins: BTreeSet<TilePos>,
@@ -35,9 +37,9 @@ impl MapState {
         Self {
             width: map.width,
             height: map.height,
-            tiles: map.tiles.clone(),
-            units: BTreeMap::new(),
-            buildings: BTreeMap::new(),
+            tiles: map.tiles.as_slice().into(),
+            units: TileGrid::new(map.width, map.height),
+            buildings: TileGrid::new(map.width, map.height),
             relics: map.relics.iter().copied().collect(),
             ruins: map.ruins.iter().copied().collect(),
             pickups: map.pickups.iter().copied().collect(),
@@ -102,6 +104,100 @@ impl MapState {
                 self.in_bounds(p).then_some(p)
             })
             .collect()
+    }
+}
+
+/// At most one value per tile, stored densely in row-major order like `MapState::tiles`, so a
+/// lookup is one index. Serialized sparsely, as the occupied tiles in row-major order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SparseGrid<T>", into = "SparseGrid<T>")]
+pub struct TileGrid<T: Copy> {
+    width: u16,
+    height: u16,
+    cells: Vec<Option<T>>,
+}
+
+impl<T: Copy> TileGrid<T> {
+    pub fn new(width: u16, height: u16) -> Self {
+        Self {
+            width,
+            height,
+            cells: vec![None; usize::from(width) * usize::from(height)],
+        }
+    }
+
+    fn index(&self, pos: TilePos) -> Option<usize> {
+        (pos.x < self.width && pos.y < self.height)
+            .then(|| usize::from(pos.y) * usize::from(self.width) + usize::from(pos.x))
+    }
+
+    /// `None` off the map, like an empty tile.
+    pub fn get(&self, pos: &TilePos) -> Option<&T> {
+        self.index(*pos).and_then(|i| self.cells[i].as_ref())
+    }
+
+    pub fn contains_key(&self, pos: &TilePos) -> bool {
+        self.get(pos).is_some()
+    }
+
+    /// Returns the value the tile held. Panics off the map.
+    pub fn insert(&mut self, pos: TilePos, value: T) -> Option<T> {
+        let i = self.index(pos).expect("tile on the map");
+        self.cells[i].replace(value)
+    }
+
+    pub fn remove(&mut self, pos: &TilePos) -> Option<T> {
+        self.index(*pos).and_then(|i| self.cells[i].take())
+    }
+
+    /// The occupied tiles, row-major.
+    pub fn iter(&self) -> impl Iterator<Item = (TilePos, &T)> {
+        let width = usize::from(self.width);
+        self.cells.iter().enumerate().filter_map(move |(i, c)| {
+            let pos = TilePos::new((i % width) as u16, (i / width) as u16);
+            c.as_ref().map(|v| (pos, v))
+        })
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.cells.iter().flatten()
+    }
+}
+
+impl<T: Copy> std::ops::Index<&TilePos> for TileGrid<T> {
+    type Output = T;
+
+    fn index(&self, pos: &TilePos) -> &T {
+        self.get(pos).expect("occupied tile")
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct SparseGrid<T> {
+    width: u16,
+    height: u16,
+    entries: Vec<(TilePos, T)>,
+}
+
+impl<T: Copy> From<SparseGrid<T>> for TileGrid<T> {
+    fn from(s: SparseGrid<T>) -> Self {
+        let mut grid = TileGrid::new(s.width, s.height);
+        for (pos, v) in s.entries {
+            if let Some(i) = grid.index(pos) {
+                grid.cells[i] = Some(v);
+            }
+        }
+        grid
+    }
+}
+
+impl<T: Copy> From<TileGrid<T>> for SparseGrid<T> {
+    fn from(g: TileGrid<T>) -> Self {
+        Self {
+            width: g.width,
+            height: g.height,
+            entries: g.iter().map(|(p, v)| (p, *v)).collect(),
+        }
     }
 }
 

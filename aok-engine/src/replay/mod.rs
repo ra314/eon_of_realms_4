@@ -3,9 +3,9 @@
 use crate::command::{Command, CommandError};
 use crate::data::GameData;
 use crate::events::GameEvent;
-use crate::mutation::apply_command;
+use crate::mutation::{Undo, apply_command, apply_command_undoable, undo};
 use crate::prng::PrngState;
-use crate::state::{GameState, PlayerId};
+use crate::state::{GameState, PlayerId, UnitId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +35,8 @@ pub struct GameSession {
     pub state: GameState,
     pub log: ActionLog,
     on_entry: Option<OnEntry>,
+    /// A move the player can still take back: applied to `state`, not yet in `log`.
+    pending: Option<(ActionEntry, Undo)>,
 }
 
 impl GameSession {
@@ -46,6 +48,7 @@ impl GameSession {
             },
             state: seed_state,
             on_entry,
+            pending: None,
         }
     }
 
@@ -56,6 +59,7 @@ impl GameSession {
             state,
             log,
             on_entry,
+            pending: None,
         }
     }
 
@@ -65,19 +69,82 @@ impl GameSession {
         data: &GameData,
         command: Command,
     ) -> Result<Vec<GameEvent>, CommandError> {
-        let entry = ActionEntry {
-            sequence: self.log.entries.len() as u32,
+        // The pending move is settled first: the command builds on it.
+        let entry = self.entry(command);
+        let events = apply_command(&mut self.state, data, &entry.command)?;
+        self.commit_pending();
+        self.record(entry);
+        Ok(events)
+    }
+
+    /// Applies a `MoveUnit` that the player can take back with `undo_move` until the next
+    /// command, which keeps it. A move that met an ambush or drew a random roll (a Ruin) is kept
+    /// at once: taking it back would let the player try again knowing the outcome.
+    pub fn submit_move(
+        &mut self,
+        data: &GameData,
+        command: Command,
+    ) -> Result<Vec<GameEvent>, CommandError> {
+        if !matches!(command, Command::MoveUnit { .. }) {
+            return self.submit(data, command);
+        }
+        let entry = self.entry(command);
+        let (events, undo) = apply_command_undoable(&mut self.state, data, &entry.command)?;
+        self.commit_pending();
+        let final_now = self.state.prng != entry.prng_snapshot
+            || events
+                .iter()
+                .any(|e| matches!(e, GameEvent::AmbushStop { .. }));
+        if final_now {
+            self.record(entry);
+        } else {
+            self.pending = Some((entry, undo));
+        }
+        Ok(events)
+    }
+
+    /// The unit whose move `undo_move` would take back.
+    pub fn undoable_move(&self) -> Option<UnitId> {
+        match self.pending.as_ref()?.0.command {
+            Command::MoveUnit { unit_id, .. } => Some(unit_id),
+            _ => None,
+        }
+    }
+
+    /// Takes back the pending move. Returns whether there was one.
+    pub fn undo_move(&mut self) -> bool {
+        match self.pending.take() {
+            Some((_, u)) => {
+                undo(&mut self.state, u);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn entry(&self, command: Command) -> ActionEntry {
+        let pending = usize::from(self.pending.is_some());
+        let prng_snapshot = self.state.prng;
+        ActionEntry {
+            sequence: (self.log.entries.len() + pending) as u32,
             round: self.state.round_number,
             player: self.state.active_player,
             command,
-            prng_snapshot: self.state.prng,
-        };
-        let events = apply_command(&mut self.state, data, &entry.command)?;
+            prng_snapshot,
+        }
+    }
+
+    fn commit_pending(&mut self) {
+        if let Some((entry, _)) = self.pending.take() {
+            self.record(entry);
+        }
+    }
+
+    fn record(&mut self, entry: ActionEntry) {
         if let Some(f) = &mut self.on_entry {
             f(&entry);
         }
         self.log.entries.push(entry);
-        Ok(events)
     }
 }
 

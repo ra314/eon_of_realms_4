@@ -16,6 +16,7 @@ var cancel_button: Button
 var age_button: Button
 var trade_button: MenuButton
 var end_turn_button: Button
+var next_unit_button: Button
 
 var side: PanelContainer
 var side_box: VBoxContainer
@@ -93,6 +94,10 @@ func _build_top_bar() -> void:
 	var menu := Ui.button("Menu")
 	menu.pressed.connect(show_game_menu)
 	h.add_child(menu)
+	next_unit_button = Ui.button("Next Unit")
+	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab)"
+	next_unit_button.pressed.connect(func(): game.select_next_ready_unit())
+	h.add_child(next_unit_button)
 	end_turn_button = Ui.button("  End Turn  ")
 	end_turn_button.pressed.connect(func(): game.end_turn())
 	h.add_child(end_turn_button)
@@ -114,6 +119,8 @@ func update_top(view: Dictionary, actions: Dictionary) -> void:
 	cancel_button.visible = actions.cancel.error == null
 	var my_turn := int(view.active_player) == int(view.viewer) and view.outcome == null
 	end_turn_button.disabled = not my_turn
+	next_unit_button.disabled = not my_turn or not view.units.any(func(u):
+		return int(u.owner) == int(view.viewer) and not u.has_moved and not u.has_acted and not u.newly_trained)
 	var age_up: Dictionary = actions.age_up
 	age_button.disabled = age_up.error != null or not my_turn
 	var req = actions.age_up_techs_required
@@ -294,6 +301,21 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	_library_link(LibraryView.unit_page(u.kind))
 	if not acts.has("moves"):
 		return
+	if acts.confirm != null or acts.can_undo:
+		var row := HBoxContainer.new()
+		if acts.confirm != null:
+			var ok := Ui.button("Confirm")
+			ok.tooltip_text = "Keep this move and end the unit's turn (also happens when you select something else)"
+			ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ok.pressed.connect(func(): game.confirm_unit())
+			row.add_child(ok)
+		if acts.can_undo:
+			var undo := Ui.button("Undo Move")
+			undo.tooltip_text = "Take the move back; the unit can move again"
+			undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			undo.pressed.connect(func(): game.undo_move())
+			row.add_child(undo)
+		side_box.add_child(row)
 	var hints := PackedStringArray()
 	if not acts.moves.is_empty():
 		hints.append("blue: move")

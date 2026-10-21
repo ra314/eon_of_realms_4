@@ -189,6 +189,103 @@ fn a_unit_moves_once_and_collects_pickups_where_it_stops() {
     );
 }
 
+/// A Militia at (0, 0) and an enemy Militia at (3, 0) on open plains, all in sight.
+fn pending_move_fixture() -> (GameSession, UnitId, UnitId) {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    let enemy = f.unit(UnitKind::Militia, P1, 3, 0);
+    f.reveal_all();
+    (session(f), m, enemy)
+}
+
+fn step_to(m: UnitId, x: u16) -> Command {
+    Command::MoveUnit {
+        unit_id: m,
+        path: (1..=x).map(|x| TilePos::new(x, 0)).collect(),
+    }
+}
+
+#[test]
+fn a_players_move_can_be_undone_until_their_next_command() {
+    let (mut s, m, enemy) = pending_move_fixture();
+    let before = s.state.clone();
+    s.submit_move(data(), step_to(m, 2)).unwrap();
+    assert_eq!(s.state.units[&m].pos, Some(TilePos::new(2, 0)));
+    assert_eq!(s.undoable_move(), Some(m));
+    assert!(s.log.entries.is_empty());
+    assert!(s.undo_move());
+    assert_eq!(s.state, before);
+    assert!(!s.undo_move());
+    // Moved again, the move is kept by the next command, here the attack it led to.
+    s.submit_move(data(), step_to(m, 2)).unwrap();
+    s.submit(
+        data(),
+        Command::Attack {
+            attacker_id: m,
+            target: AttackTarget::Unit(enemy),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.undoable_move(), None);
+    assert_eq!(s.log.entries.len(), 2);
+    assert_eq!(
+        s.log.entries.iter().map(|e| e.sequence).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(replay_to(&s.log, data(), 2), s.state);
+}
+
+#[test]
+fn wait_ends_a_moved_units_turn() {
+    let (mut s, m, enemy) = pending_move_fixture();
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    s.submit(data(), Command::Wait { unit_id: m }).unwrap();
+    assert!(s.state.units[&m].has_acted);
+    assert!(!s.undo_move());
+    assert_eq!(s.log.entries.len(), 2);
+    assert_eq!(replay_to(&s.log, data(), 2), s.state);
+    let attack = Command::Attack {
+        attacker_id: m,
+        target: AttackTarget::Unit(enemy),
+    };
+    assert!(validate_command(&s.state, data(), &attack).is_err());
+    assert_eq!(
+        s.submit(data(), Command::Wait { unit_id: m }),
+        Err(CommandError::Move(MoveError::AlreadyActed))
+    );
+    assert_eq!(
+        s.submit(data(), Command::Wait { unit_id: enemy }),
+        Err(CommandError::NotYours)
+    );
+}
+
+#[test]
+fn a_move_that_explores_a_ruin_is_kept_at_once() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 4, 1);
+    f.state.map.ruins.insert(TilePos::new(1, 0));
+    f.reveal_all();
+    let mut s = session(f);
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    assert_eq!(s.undoable_move(), None);
+    assert!(!s.undo_move());
+    assert_eq!(s.log.entries.len(), 1);
+}
+
+#[test]
+fn a_done_unit_still_shows_its_full_move_range() {
+    let (mut s, m, _) = pending_move_fixture();
+    let fresh = aok_engine::systems::movement::move_range(&s.state, data(), m);
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    s.submit(data(), Command::Wait { unit_id: m }).unwrap();
+    let done = aok_engine::systems::movement::move_range(&s.state, data(), m);
+    assert!(!done.is_empty());
+    assert!(done.contains(&TilePos::new(0, 0)));
+    assert!(!done.contains(&TilePos::new(1, 0)));
+    assert_ne!(fresh, done);
+}
+
 #[test]
 fn a_rejected_command_leaves_the_state_unchanged() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);

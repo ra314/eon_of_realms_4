@@ -8,6 +8,9 @@ extends Node
 ##                         [--players=2..4]
 ##       [--select=KIND]   select the viewer's first unit of KIND (e.g. VILLAGER) or building
 ##       [--build]         with --select=VILLAGER: open the first building with several spots
+##       [--move]          with --select: move the unit to its last offered tile; the move stays
+##                         pending (Confirm / Undo Move)
+##       [--undo]          with --move: then take the move back
 ##       [--preview]       open the battle preview for the first unit that can attack
 ##       [--library=PAGE]  open the Great Library at PAGE (e.g. KNIGHTS; "" for its opening)
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
@@ -102,6 +105,19 @@ func _run() -> void:
 				if b.options.size() > 1:
 					game.choose_build(b)
 					break
+		if args.has("move"):
+			var unit: int = game.selection.unit
+			var start = game._view_unit(unit)
+			game._do_move(game.actions.moves[-1])
+			while game.busy:
+				await _frames(1)
+			if not game.actions.can_undo:
+				_fail("the move cannot be undone")
+			if args.has("undo"):
+				game.undo_move()
+				var back = game._view_unit(unit)
+				if back.x != start.x or back.y != start.y or back.has_moved:
+					_fail("undo left the unit at %s,%s" % [back.x, back.y])
 	if args.has("preview"):
 		_preview(game)
 	if args.has("library"):

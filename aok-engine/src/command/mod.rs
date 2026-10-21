@@ -81,6 +81,12 @@ pub enum Command {
         monk_id: UnitId,
         church_id: BuildingId,
     },
+    /// Ends the unit's turn without acting: it can neither move nor act again this turn
+    /// (REQUIREMENTS.md §7.8). The front end sends it when the player confirms a move, or
+    /// deselects a unit that has moved.
+    Wait {
+        unit_id: UnitId,
+    },
     EndTurn,
 }
 

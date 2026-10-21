@@ -32,7 +32,7 @@ use crate::systems::monk::{
     MergeResult, can_capture_from_church, can_capture_from_tile, can_convert, can_donate, can_heal,
     can_merge,
 };
-use crate::systems::movement::{check_path, walk_path};
+use crate::systems::movement::{MoveError, check_path, walk_path};
 use crate::systems::research::{ResearchError, can_advance, can_research};
 use crate::systems::target_owner;
 
@@ -65,6 +65,7 @@ pub(super) enum Checked {
         give: u32,
     },
     EndTurn,
+    Wait,
     Power(Box<(HeroPowerRecord, Vec<UnitId>)>),
     Heal {
         amount: u32,
@@ -133,6 +134,12 @@ pub(super) fn check(
             Ok(Checked::Trade { give })
         }
         Command::EndTurn => Ok(Checked::EndTurn),
+        Command::Wait { unit_id } => {
+            if own_unit(state, *unit_id)?.has_acted {
+                return Err(MoveError::AlreadyActed.into());
+            }
+            Ok(Checked::Wait)
+        }
         Command::BuildBuilding {
             builder_id,
             kind,
@@ -306,6 +313,7 @@ pub(super) fn apply(
             }
         }
         (Command::EndTurn, Checked::EndTurn) => end_turn(state, data, events),
+        (Command::Wait { unit_id }, Checked::Wait) => act(state, *unit_id),
         (
             Command::BuildBuilding {
                 builder_id,

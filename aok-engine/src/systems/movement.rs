@@ -177,6 +177,17 @@ pub fn find_path(
     Some(trace(&parent, u.pos, target))
 }
 
+/// The tiles the unit could end a move on from where it stands with its full speed, whether or
+/// not it has moved or acted: how far it reaches, shown for a unit that is done for the turn.
+pub fn move_range(state: &GameState, data: &GameData, unit: UnitId) -> Vec<TilePos> {
+    let u = &state.units[&unit];
+    let (costs, _) = search_within(state, data, unit, effective_speed(state, data, u));
+    costs
+        .into_keys()
+        .filter(|p| Some(*p) != u.pos && seen(state, u, *p) == Seen::Free)
+        .collect()
+}
+
 /// Every tile `reachable_tiles` gives, with the path `find_path` would choose, from one search.
 pub fn reachable_paths(
     state: &GameState,
@@ -218,6 +229,16 @@ fn search(
     data: &GameData,
     unit: UnitId,
 ) -> (BTreeMap<TilePos, u32>, BTreeMap<TilePos, TilePos>) {
+    search_within(state, data, unit, state.units[&unit].move_points)
+}
+
+/// `search` with `budget` move points instead of the unit's own.
+fn search_within(
+    state: &GameState,
+    data: &GameData,
+    unit: UnitId,
+    budget: u32,
+) -> (BTreeMap<TilePos, u32>, BTreeMap<TilePos, TilePos>) {
     let u = &state.units[&unit];
     let rec = &data.units[&u.kind];
     let mut costs = BTreeMap::new();
@@ -225,7 +246,6 @@ fn search(
     let Some(start) = u.pos else {
         return (costs, parent);
     };
-    let budget = u.move_points;
     let mut heap = BinaryHeap::new();
     costs.insert(start, 0);
     heap.push(Reverse((0u32, start)));

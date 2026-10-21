@@ -64,6 +64,16 @@ func submit(command) -> Dictionary:
 	return JSON.parse_string(engine.submit_command(JSON.stringify(command)))
 
 
+## A player's move, which `undo_move` can take back until their next command.
+func submit_move(command) -> Dictionary:
+	return JSON.parse_string(engine.submit_move(JSON.stringify(command)))
+
+
+## Takes back the pending move; false if there was none.
+func undo_move() -> bool:
+	return engine.undo_move()
+
+
 ## Plays one command of the AI whose turn it is: {ok, error, events, ended}.
 func ai_step() -> Dictionary:
 	return JSON.parse_string(engine.ai_step())

@@ -28,7 +28,7 @@ use aok_engine::systems::building::{TRADE_RECEIVE, trade_price};
 use aok_engine::systems::combat::preview_battle;
 use aok_engine::systems::income::calculate_turn_income;
 use aok_engine::systems::monk::{can_convert, can_heal};
-use aok_engine::systems::movement::{can_move, effective_speed, reachable_paths};
+use aok_engine::systems::movement::{can_move, effective_speed, move_range, reachable_paths};
 use aok_engine::systems::research::{can_advance, techs_of_current_age};
 use aok_engine::systems::vision::unit_sight;
 use aok_engine::systems::{manhattan, target_tiles};
@@ -124,6 +124,16 @@ impl Frontend {
 
     pub fn submit(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
         self.session.submit(&self.data, command)
+    }
+
+    /// A player's move, which they can take back with `undo_move` until their next command
+    /// (`GameSession::submit_move`).
+    pub fn submit_move(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
+        self.session.submit_move(&self.data, command)
+    }
+
+    pub fn undo_move(&mut self) -> bool {
+        self.session.undo_move()
     }
 
     fn state(&self) -> &GameState {
@@ -337,6 +347,17 @@ impl Frontend {
         };
         let ok = |cmd: &Command| validate_command(s, d, cmd).is_ok();
 
+        // Confirm ends a unit's turn once it has moved; until then the move can be undone.
+        let wait = Command::Wait { unit_id: id };
+        let confirm = (u.has_moved && ok(&wait)).then(|| cmd_json(&wait));
+        let can_undo = self.session.undoable_move() == Some(id);
+        // How far a unit that can no longer move would reach with its full speed.
+        let range = if can_move(s, id).is_err() {
+            tiles_json(&move_range(s, d, id))
+        } else {
+            Vec::new()
+        };
+
         let mut moves = Vec::new();
         if can_move(s, id).is_ok() {
             for (dest, path) in reachable_paths(s, d, id) {
@@ -533,6 +554,9 @@ impl Frontend {
             "builds": builds,
             "others": others,
             "powers": powers,
+            "confirm": confirm,
+            "can_undo": can_undo,
+            "range": range,
         })
     }
 

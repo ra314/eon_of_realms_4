@@ -232,11 +232,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_click(_tile_at(event.position))
 	elif event.is_action_pressed("ui_cancel"):
 		if not selection.is_empty() or build_choice != null:
+			_leave_unit()
 			_clear_selection()
 		else:
 			hud.show_game_menu()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_TAB:
-		_select_next_ready_unit()
+		select_next_ready_unit()
 
 
 func _tile_at(screen: Vector2) -> Vector2i:
@@ -276,6 +277,7 @@ func _click(t: Vector2i) -> void:
 	elif b != null:
 		_select({"building": int(b.id)}, t)
 	else:
+		_leave_unit()
 		_clear_selection()
 		board.selected_tile = t
 		var name: String = terrain_layer.terrain_at(t)
@@ -286,10 +288,42 @@ func _click(t: Vector2i) -> void:
 
 
 func _select(sel: Dictionary, t: Vector2i) -> void:
+	if sel != selection:
+		_leave_unit()
 	selection = sel
 	build_choice = null
 	board.selected_tile = t
 	_reselect()
+	# A unit that is done for the turn shows, for a moment, how far it would reach.
+	if not actions.get("range", []).is_empty():
+		board.flash(actions.range, MOVE_COLOR)
+
+
+## Deselecting a unit that has moved ends its turn: moving and acting are one order
+## (REQUIREMENTS.md §7.8), so it cannot come back to act later.
+func _leave_unit() -> void:
+	var confirm = actions.get("confirm")
+	if confirm == null or busy or ai_running:
+		return
+	selection = {}
+	actions = {}
+	var r := Session.submit(confirm)
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+	refresh()
+
+
+## The Confirm button: the selected unit's move stands and its turn is over.
+func confirm_unit() -> void:
+	if submit_action({"command": actions.get("confirm")}):
+		_clear_selection()
+
+
+## The Undo button: takes the selected unit's move back, so it can move again.
+func undo_move() -> void:
+	if busy or ai_running or not Session.undo_move():
+		return
+	refresh()
 
 
 func _reselect() -> void:
@@ -365,7 +399,7 @@ func choose_build(b: Dictionary) -> void:
 
 func _do_move(m: Dictionary) -> void:
 	var node: Node2D = board.unit_nodes.get(int(selection.unit))
-	var r := Session.submit(m.command)
+	var r := Session.submit_move(m.command)
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
 		refresh()
@@ -449,8 +483,11 @@ func _spark(at: Vector2) -> void:
 	tw.tween_callback(s.queue_free)
 
 
-func _select_next_ready_unit() -> void:
-	var own: Array = view.units.filter(func(u): return int(u.owner) == viewer and not u.has_acted and not u.newly_trained)
+## The Next Unit button (and Tab): selects the next own unit that has neither moved nor acted.
+func select_next_ready_unit() -> void:
+	if busy or ai_running or hud.overlay != null:
+		return
+	var own: Array = view.units.filter(func(u): return int(u.owner) == viewer and not u.has_moved and not u.has_acted and not u.newly_trained)
 	if own.is_empty():
 		return
 	var start := -1

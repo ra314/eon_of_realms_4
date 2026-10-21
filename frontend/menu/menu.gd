@@ -33,8 +33,10 @@ var checks := {}
 var error_label: Label
 var load_menu: PopupMenu
 var spawn_count := 4
-var random_row: HBoxContainer
+var random_row: VBoxContainer
 var random_size: OptionButton
+var random_style: OptionButton
+var random_mirrored: CheckBox
 var random_roads: CheckBox
 ## The generated map, when "Random map" is chosen.
 var random_map := {}
@@ -82,23 +84,38 @@ func _ready() -> void:
 		map_option.add_item(m.capitalize())
 	map_option.item_selected.connect(_on_map_selected)
 	left.add_child(map_option)
-	random_row = HBoxContainer.new()
+	random_row = VBoxContainer.new()
+	var shape_row := HBoxContainer.new()
+	random_style = OptionButton.new()
+	for st in Session.catalog.map_styles:
+		random_style.add_item(st.name)
+	random_style.item_selected.connect(func(_i): _generate())
+	shape_row.add_child(random_style)
 	random_size = OptionButton.new()
 	for sz in RANDOM_SIZES:
 		random_size.add_item(sz[0])
 	random_size.select(1)
 	random_size.item_selected.connect(func(_i): _generate())
-	random_row.add_child(random_size)
+	shape_row.add_child(random_size)
+	random_row.add_child(shape_row)
+	var option_row := HBoxContainer.new()
+	random_mirrored = CheckBox.new()
+	random_mirrored.text = "Mirrored"
+	random_mirrored.tooltip_text = "With 2 or 4 players, every player gets the same land"
+	random_mirrored.button_pressed = true
+	random_mirrored.toggled.connect(func(_on): _generate())
+	option_row.add_child(random_mirrored)
 	random_roads = CheckBox.new()
 	random_roads.text = "Roads"
 	random_roads.button_pressed = true
 	random_roads.toggled.connect(func(_on): _generate())
-	random_row.add_child(random_roads)
+	option_row.add_child(random_roads)
 	var regen := Ui.button("New Map")
 	regen.pressed.connect(func():
 		random_seed = randi()
 		_generate())
-	random_row.add_child(regen)
+	option_row.add_child(regen)
+	random_row.add_child(option_row)
 	left.add_child(random_row)
 	map_preview = TextureRect.new()
 	map_preview.custom_minimum_size = Vector2(320, 320)
@@ -121,7 +138,12 @@ func _ready() -> void:
 	player_count.max_value = 4
 	player_count.value = 2
 	player_count.prefix = "Players:"
-	player_count.value_changed.connect(func(_v): _rebuild_players())
+	# A random map is made for its number of players.
+	player_count.value_changed.connect(func(_v):
+		if _is_random():
+			_generate()
+		else:
+			_rebuild_players())
 	right.add_child(player_count)
 	player_rows = VBoxContainer.new()
 	right.add_child(player_rows)
@@ -147,7 +169,7 @@ func _ready() -> void:
 	for o in [
 		["heroes_enabled", "Heroes", true], ["civ_specials", "Civilization bonuses", true],
 		["random_events", "Random events", true], ["fog_of_war", "Fog of war", true],
-		["blackmap", "Unexplored map hidden", true], ["bonus_units", "Bonus units", false],
+		["blackmap", "Blackmap", true], ["bonus_units", "Bonus units", false],
 	]:
 		var c := CheckBox.new()
 		c.text = o[1]
@@ -196,7 +218,9 @@ func _on_map_selected(index: int) -> void:
 
 func _generate() -> void:
 	var side: int = RANDOM_SIZES[random_size.selected][1]
-	random_map = Session.generate_map(random_seed, side, side, random_roads.button_pressed)
+	var style: String = Session.catalog.map_styles[random_style.selected].id
+	random_map = Session.generate_map(random_seed, side, side, int(player_count.value), style,
+		random_mirrored.button_pressed, random_roads.button_pressed)
 	if not random_map.ok:
 		map_info.text = "Cannot make this map: " + str(random_map.error)
 		return
@@ -218,7 +242,7 @@ func _show_map(text: String) -> void:
 	map_preview.texture = ImageTexture.create_from_image(img)
 	spawn_count = data.spawn_positions.size()
 	map_info.text = "%s\n%d × %d, %d starting positions" % [data.description, w, h, spawn_count]
-	player_count.max_value = min(4, spawn_count)
+	player_count.max_value = 4 if _is_random() else min(4, spawn_count)
 	_rebuild_players()
 
 

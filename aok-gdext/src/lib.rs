@@ -7,7 +7,7 @@
 pub mod frontend;
 
 use aok_engine::data::map::MapFile;
-use aok_engine::data::map_gen::{MapGenParams, generate_json, map_id};
+use aok_engine::data::map_gen::{MapGenParams, MapStyle, generate_json, map_id};
 use aok_engine::data::{ExperimentFlags, GameData};
 use aok_engine::events::GameEvent;
 use aok_engine::state::{BuildingId, PlayerId, TeamId, UnitId};
@@ -60,17 +60,36 @@ impl GameEngine {
     }
 
     /// A procedural map (ARCHITECTURE.md §23.3) as map-file JSON, for a preview and `new_match`.
-    /// Returns `{"ok": bool, "error": String, "id": String, "text": String}`.
+    /// `style` is a `MapStyle` id from `catalog().map_styles`. Returns
+    /// `{"ok": bool, "error": String, "id": String, "text": String}`.
     #[func]
-    fn generate_map(&self, seed: i64, width: i64, height: i64, roads: bool) -> GString {
+    #[allow(clippy::too_many_arguments)]
+    fn generate_map(
+        &self,
+        seed: i64,
+        width: i64,
+        height: i64,
+        players: i64,
+        style: GString,
+        mirrored: bool,
+        roads: bool,
+    ) -> GString {
+        let side = |v: i64| v.clamp(0, i64::from(u16::MAX)) as u16;
+        let style = MapStyle::ALL
+            .into_iter()
+            .find(|s| frontend::enum_id(s) == style.to_string())
+            .unwrap_or(MapStyle::Continental);
         let params = MapGenParams {
-            width: width.clamp(0, i64::from(u16::MAX)) as u16,
-            height: height.clamp(0, i64::from(u16::MAX)) as u16,
+            width: side(width),
+            height: side(height),
+            players: players.clamp(0, 255) as u8,
+            style,
+            mirrored,
             roads,
         };
         let seed = seed as u64;
-        // Validated here, so the menu can show why a size is refused.
-        let checked = generate_json(seed, params)
+        // Validated here, so the menu can show why a map is refused.
+        let checked = generate_json(seed, params, &DATA)
             .map_err(|e| e.to_string())
             .and_then(|text| {
                 MapFile::from_json(map_id(seed), &text, &DATA)

@@ -7,6 +7,7 @@
 use aok_engine::command::{Command, CommandError, RelicSource, Resource};
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{MapFile, TilePos};
+use aok_engine::data::map_gen::MapStyle;
 use aok_engine::data::unit::Ability;
 use aok_engine::data::{GameData, MapId};
 use aok_engine::events::{GameEvent, MessageKind, MessageLogEntry, RuinOutcome};
@@ -631,6 +632,7 @@ pub fn catalog(data: &GameData) -> Value {
         "terrain": data.terrain.values().collect::<Vec<_>>(),
         "techs": data.techs.values().collect::<Vec<_>>(),
         "civs": data.civs.keys().map(|c| json!({"id": c.as_str(), "name": pretty(c.as_str())})).collect::<Vec<_>>(),
+        "map_styles": MapStyle::ALL.iter().map(|s| json!({"id": enum_id(s), "name": s.name()})).collect::<Vec<_>>(),
     })
 }
 
@@ -654,6 +656,11 @@ fn target_json(s: &GameState, d: &GameData, t: AttackTarget) -> Value {
             json!({"building": id.0, "name": pretty(&kind_str(b.kind)), "owner": b.owner.0, "hp": b.hp})
         }
     }
+}
+
+/// A unit enum variant's serde name, e.g. `"RiverValleys"`.
+pub fn enum_id<T: Serialize>(v: &T) -> String {
+    enum_str(v)
 }
 
 fn enum_str<T: Serialize>(v: &T) -> String {

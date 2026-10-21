@@ -3,7 +3,9 @@ extends Node
 ##
 ##   godot --path . -- --autoplay [--map=arabia] [--seed=1] [--age=Dark] [--reveal]
 ##       [--menu]          screenshot the setup menu instead of starting a match
-##       [--random=SIDE]   play on a generated SIDE × SIDE map (seed from --seed)
+##       [--random=SIDE]   play on a generated SIDE × SIDE map (seed from --seed), with
+##                         [--style=Continental|RiverValleys|Highlands|Lakelands|Desert]
+##                         [--players=2..4] [--unmirrored]
 ##       [--select=KIND]   select the viewer's first unit of KIND (e.g. VILLAGER) or building
 ##       [--build]         with --select=VILLAGER: open the first building with several spots
 ##       [--preview]       open the battle preview for the first unit that can attack
@@ -57,7 +59,13 @@ func _run() -> void:
 	var err := ""
 	if args.has("random"):
 		var side := int(args.random)
-		var m := Session.generate_map(config.seed, side, side, true)
+		var players := int(args.get("players", "2"))
+		var civs := ["FRANKS", "BRITONS", "MONGOLS", "JAPANESE"]
+		config.player_configs = []
+		for i in players:
+			config.player_configs.append({"civ": civs[i], "is_ai": false, "personality": null, "difficulty": null, "team": 0})
+		var m := Session.generate_map(config.seed, side, side, players, args.get("style", "Continental"),
+			not args.has("unmirrored"), true)
 		if not m.ok:
 			_fail("generate_map: " + str(m.error))
 			_finish()

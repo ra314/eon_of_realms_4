@@ -2,54 +2,102 @@
 
 mod common;
 
-use aok_engine::data::map::MapObjectKind;
-use aok_engine::data::map_gen::{MapGenParams, generate, generate_json};
-use aok_engine::data::{GameData, TerrainType};
+use aok_engine::data::map::{MapFile, MapObjectKind, TilePos};
+use aok_engine::data::map_gen::{MapGenParams, MapStyle, generate, generate_json};
 use aok_engine::mutation::setup_match;
 use common::{config, data};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-const MEDIUM: MapGenParams = MapGenParams {
-    width: 50,
-    height: 50,
-    roads: true,
-};
+fn params(style: MapStyle, players: u8, side: u16, mirrored: bool) -> MapGenParams {
+    MapGenParams {
+        width: side,
+        height: side,
+        players,
+        style,
+        mirrored,
+        roads: true,
+    }
+}
+
+/// Tiles reachable on foot from `from`.
+fn walkable_from(map: &MapFile, from: TilePos) -> BTreeSet<TilePos> {
+    let walk = |p: TilePos| data().terrain[map.terrain_at(p)].speed_cost.is_some();
+    let mut seen = BTreeSet::from([from]);
+    let mut queue = VecDeque::from([from]);
+    while let Some(p) = queue.pop_front() {
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        for (nx, ny) in [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+            if nx < 0 || ny < 0 || nx >= i32::from(map.width) || ny >= i32::from(map.height) {
+                continue;
+            }
+            let n = TilePos::new(nx as u16, ny as u16);
+            if walk(n) && seen.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    seen
+}
+
+fn villager(map: &MapFile, start: usize) -> TilePos {
+    map.starting_positions[start]
+        .objects
+        .iter()
+        .find(|o| matches!(&o.kind, MapObjectKind::Unit(k) if k.as_str() == "VILLAGER"))
+        .unwrap()
+        .pos
+}
 
 #[test]
 fn a_seed_always_gives_the_same_map() {
-    let a = generate_json(42, MEDIUM).unwrap();
-    let b = generate_json(42, MEDIUM).unwrap();
-    assert_eq!(a, b);
-    assert_ne!(a, generate_json(43, MEDIUM).unwrap());
+    let p = params(MapStyle::Continental, 2, 40, true);
+    let a = generate_json(42, p, data()).unwrap();
+    assert_eq!(a, generate_json(42, p, data()).unwrap());
+    assert_ne!(a, generate_json(43, p, data()).unwrap());
 }
 
-/// Every map passes the map loader's checks, has four corner starts on land, and sets up.
+/// Every style, size and player count gives a valid map whose starts can reach each other on
+/// foot, and that a match can be set up on.
 #[test]
-fn generated_maps_are_valid_and_playable() {
-    for (seed, w, h, roads) in [
-        (1, 50, 50, true),
-        (2, 32, 44, false),
-        (3, 16, 16, true),
-        (4, 80, 60, true),
-    ] {
-        let params = MapGenParams {
-            width: w,
-            height: h,
-            roads,
-        };
-        let map = generate(seed, params, data()).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-        assert_eq!((map.width, map.height), (w, h));
-        assert_eq!(map.starting_positions.len(), 4);
-        for start in &map.starting_positions {
-            assert_eq!(start.objects.len(), 3);
-            assert!(start.objects.iter().any(|o| o.kind == MapObjectKind::Hero));
-            for o in &start.objects {
-                let t = &data().terrain[map.terrain_at(o.pos)];
-                assert!(t.speed_cost.is_some(), "seed {seed}: start on {}", t.kind);
+fn every_kind_of_map_is_valid_and_playable() {
+    let mut seed = 0;
+    for style in MapStyle::ALL {
+        for (players, side, mirrored) in [
+            (2, 32, true),
+            (2, 50, false),
+            (3, 50, false),
+            (4, 50, true),
+            (4, 75, false),
+        ] {
+            seed += 1;
+            let p = params(style, players, side, mirrored);
+            let map = generate(seed, p, data())
+                .unwrap_or_else(|e| panic!("{style:?} {players}p {side}: {e}"));
+            assert_eq!(map.starting_positions.len(), usize::from(players));
+            let roads = map
+                .tiles
+                .iter()
+                .filter(|t| t.as_str().ends_with("_ROAD") || t.as_str() == "BRIDGE")
+                .count();
+            assert!(
+                roads >= 10,
+                "{style:?} {players}p {side}: {roads} road tiles"
+            );
+            let reach = walkable_from(&map, villager(&map, 0));
+            for s in 0..usize::from(players) {
+                assert!(
+                    reach.contains(&villager(&map, s)),
+                    "{style:?} {players}p: start {s} cut off"
+                );
+                assert!(
+                    map.starting_positions[s]
+                        .objects
+                        .iter()
+                        .any(|o| o.kind == MapObjectKind::Hero)
+                );
             }
-        }
-        for players in 2..=4 {
-            let mut c = config(&["FRANKS", "BRITONS", "MONGOLS", "JAPANESE"][..players]);
+            let civs = ["FRANKS", "BRITONS", "MONGOLS", "JAPANESE"];
+            let mut c = config(&civs[..usize::from(players)]);
             c.map_id = None;
             c.map_seed = seed;
             setup_match(c, &map, data()).unwrap();
@@ -57,72 +105,181 @@ fn generated_maps_are_valid_and_playable() {
     }
 }
 
-/// Resources follow the original's densities (Asia Major's), and Wheat is on plains.
+/// A mirrored map is the same under its symmetry: terrain, resources and starts.
 #[test]
-fn resources_follow_the_reference_densities() {
-    let map = generate(
-        7,
-        MapGenParams {
-            roads: false,
-            ..MEDIUM
-        },
-        data(),
-    )
-    .unwrap();
-    let wheat = map
-        .resource_tiles
-        .iter()
-        .filter(|(_, k)| format!("{k:?}") == "Wheat")
-        .count();
-    let gold = map.resource_tiles.len() - wheat;
-    // 18 ± 4 per 1408 tiles: about 32 on 2500.
-    for (what, n) in [("wheat", wheat), ("gold", gold), ("ruins", map.ruins.len())] {
-        assert!((12..=60).contains(&n), "{what}: {n}");
-    }
-    for (p, k) in &map.resource_tiles {
-        if format!("{k:?}") == "Wheat" {
-            // Wheat may lose its plains to the Farm rebalancing only as roads are off here.
-            assert_eq!(map.terrain_at(*p), &TerrainType::new("PLAINS"));
-        }
-    }
-}
-
-/// The terrain mix over many maps is close to the original generator's output
-/// (Maps/rand_enchanted_meadows.txt: about 28% plains, 27% desert, 13% ocean).
-#[test]
-fn terrain_mix_is_varied() {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut total = 0;
-    for seed in 0..12 {
-        let map = generate(seed, MEDIUM, data()).unwrap();
-        for t in &map.tiles {
-            *counts.entry(t.to_string()).or_default() += 1;
-            total += 1;
-        }
-    }
-    if let Ok(dir) = std::env::var("MAPGEN_STATS") {
-        let _ = dir;
-        for (k, v) in &counts {
-            println!("{k:16} {:5.1}%", 100.0 * *v as f64 / total as f64);
-        }
-    }
-    for t in [
-        "PLAINS",
-        "DESERT",
-        "OCEAN",
-        "FOREST",
-        "SWAMP",
-        "HILLS",
-        "PLAINS_ROAD",
+fn mirrored_maps_are_exactly_symmetric() {
+    for (players, style) in [
+        (2, MapStyle::RiverValleys),
+        (4, MapStyle::Highlands),
+        (2, MapStyle::Desert),
     ] {
-        let share = counts.get(t).copied().unwrap_or(0) * 100 / total;
-        assert!(share >= 1, "{t}: {share}% of tiles");
+        let map = generate(7, params(style, players, 48, true), data()).unwrap();
+        let (w, h) = (map.width, map.height);
+        // Two players: a half turn. Four on a square map: quarter turns.
+        let images = |p: TilePos| -> Vec<TilePos> {
+            let r = TilePos::new(w - 1 - p.x, h - 1 - p.y);
+            if players == 2 {
+                vec![r]
+            } else {
+                vec![
+                    r,
+                    TilePos::new(w - 1 - p.y, p.x),
+                    TilePos::new(p.y, h - 1 - p.x),
+                ]
+            }
+        };
+        let res: BTreeMap<TilePos, String> = map
+            .resource_tiles
+            .iter()
+            .map(|(p, k)| (*p, format!("{k:?}")))
+            .chain(map.pickups.iter().map(|(p, k)| (*p, format!("{k:?}"))))
+            .chain(map.ruins.iter().map(|p| (*p, "Ruins".into())))
+            .chain(map.relics.iter().map(|p| (*p, "Relic".into())))
+            .collect();
+        for y in 0..h {
+            for x in 0..w {
+                let p = TilePos::new(x, y);
+                for q in images(p) {
+                    assert_eq!(
+                        map.terrain_at(p),
+                        map.terrain_at(q),
+                        "{style:?}: terrain at {p:?} vs {q:?}"
+                    );
+                    assert_eq!(
+                        res.get(&p),
+                        res.get(&q),
+                        "{style:?}: resource at {p:?} vs {q:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Travel cost (move points) from `from` to every tile.
+fn travel(map: &MapFile, from: TilePos) -> BTreeMap<TilePos, u32> {
+    let speed = |p: TilePos| data().terrain[map.terrain_at(p)].speed_cost.map(u32::from);
+    let mut best = BTreeMap::from([(from, 0)]);
+    let mut heap = std::collections::BinaryHeap::from([std::cmp::Reverse((0u32, from))]);
+    while let Some(std::cmp::Reverse((d, p))) = heap.pop() {
+        if best[&p] < d {
+            continue;
+        }
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        for (nx, ny) in [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+            if nx < 0 || ny < 0 || nx >= i32::from(map.width) || ny >= i32::from(map.height) {
+                continue;
+            }
+            let n = TilePos::new(nx as u16, ny as u16);
+            let Some(c) = speed(n) else { continue };
+            if best.get(&n).is_none_or(|b| d + c < *b) {
+                best.insert(n, d + c);
+                heap.push(std::cmp::Reverse((d + c, n)));
+            }
+        }
+    }
+    best
+}
+
+/// Without symmetry, every player gets the same pickups in their own land (the tiles they reach
+/// first). Roads change travel after placement, so this compares on the map without roads.
+#[test]
+fn unmirrored_maps_share_pickups_evenly() {
+    for players in [2u8, 3, 4] {
+        let p = MapGenParams {
+            roads: false,
+            ..params(MapStyle::Continental, players, 56, false)
+        };
+        let map = generate(11, p, data()).unwrap();
+        let from: Vec<BTreeMap<TilePos, u32>> = (0..usize::from(players))
+            .map(|s| travel(&map, villager(&map, s)))
+            .collect();
+        let owner = |t: TilePos| {
+            (0..from.len())
+                .min_by_key(|s| from[*s].get(&t).copied().unwrap_or(u32::MAX))
+                .unwrap()
+        };
+        let mut counts = vec![[0; 3]; from.len()];
+        for (t, k) in &map.pickups {
+            counts[owner(*t)][usize::from(format!("{k:?}") == "Coin")] += 1;
+        }
+        for t in &map.ruins {
+            counts[owner(*t)][2] += 1;
+        }
+        assert!(
+            counts.iter().all(|c| *c == counts[0]),
+            "{players}p goats / coins / ruins per player: {counts:?}"
+        );
+        assert!(counts[0][2] > 0, "{players}p: no ruins");
     }
 }
 
 #[test]
-fn bad_sizes_are_refused() {
-    let small = MapGenParams { width: 8, ..MEDIUM };
-    assert!(generate_json(1, small).is_err());
-    let _: &GameData = data();
+fn rivers_reach_the_sea_or_the_edge() {
+    let map = generate(5, params(MapStyle::RiverValleys, 2, 60, false), data()).unwrap();
+    let wet = |p: TilePos| {
+        matches!(
+            map.terrain_at(p).as_str(),
+            "RIVER" | "FORD" | "BRIDGE" | "OCEAN"
+        )
+    };
+    let rivers: Vec<TilePos> = (0..map.height)
+        .flat_map(|y| (0..map.width).map(move |x| TilePos::new(x, y)))
+        .filter(|p| map.terrain_at(*p).as_str() == "RIVER")
+        .collect();
+    assert!(
+        rivers.len() > 20,
+        "River Valleys has rivers: {}",
+        rivers.len()
+    );
+    // Each river tile is part of a water body that touches the sea or the map edge.
+    let mut outlet = BTreeSet::new();
+    let mut queue: VecDeque<TilePos> = (0..map.height)
+        .flat_map(|y| (0..map.width).map(move |x| TilePos::new(x, y)))
+        .filter(|p| {
+            wet(*p)
+                && (map.terrain_at(*p).as_str() == "OCEAN"
+                    || p.x == 0
+                    || p.y == 0
+                    || p.x + 1 == map.width
+                    || p.y + 1 == map.height)
+        })
+        .collect();
+    outlet.extend(queue.iter().copied());
+    while let Some(p) = queue.pop_front() {
+        let (x, y) = (i32::from(p.x), i32::from(p.y));
+        for (nx, ny) in [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+            if nx < 0 || ny < 0 || nx >= i32::from(map.width) || ny >= i32::from(map.height) {
+                continue;
+            }
+            let n = TilePos::new(nx as u16, ny as u16);
+            if wet(n) && outlet.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    let stranded = rivers.iter().filter(|p| !outlet.contains(p)).count();
+    assert_eq!(stranded, 0);
+}
+
+#[test]
+fn bad_parameters_are_refused() {
+    let p = params(MapStyle::Continental, 2, 10, true);
+    assert!(generate_json(1, p, data()).is_err());
+    let p = params(MapStyle::Continental, 5, 40, true);
+    assert!(generate_json(1, p, data()).is_err());
+}
+
+/// `MAPGEN_DUMP=dir cargo test --test map_gen dump -- --ignored` writes sample maps for a look.
+#[test]
+#[ignore]
+fn dump() {
+    let dir = std::env::var("MAPGEN_DUMP").unwrap_or_else(|_| "/tmp".into());
+    for (k, style) in MapStyle::ALL.into_iter().enumerate() {
+        for (players, mirrored) in [(2, true), (4, true), (3, false)] {
+            let text = generate_json(100 + k as u64, params(style, players, 50, mirrored), data())
+                .unwrap();
+            std::fs::write(format!("{dir}/{style:?}_{players}p_{mirrored}.txt"), text).unwrap();
+        }
+    }
 }

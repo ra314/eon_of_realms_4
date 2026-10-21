@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.14 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.15 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.46, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.47, `BACKGROUND.md`
 
 ---
 
@@ -1226,7 +1226,7 @@ Buildings constructed after SPIES was researched are included as soon as they ar
 - **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. A Hard AI turn takes < 100 ms + 10 ms per own unit or building + 1 ms per visible enemy object, on a native release build; Easy and Medium search less. The AI's work per call is bounded, so the frontend stays responsive while it plays (ARCHITECTURE.md §14.11, §16).
 
 ### 16.3 Data-Driven Design
-Adding new civilizations, units, terrain, techs, or abilities requires only a new data record — no engine code changes. All stat modifications resolve through a single unified modifier stack; no parallel calculation paths.
+The kinds of civilization, unit, terrain, tech and building are fixed by the game and are enums in the engine; their stats, costs and effects are data records, so a balance change is a data edit and a new kind is an enum variant plus its record. All stat modifications resolve through a single unified modifier stack; no parallel calculation paths.
 
 ### 16.4 Serialization & Audio Hooks
 - Game states serialize to byte-stable binary (`bincode`) for network and storage; human-readable debug format (JSON or RON) also supported.

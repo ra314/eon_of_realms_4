@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.46 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.47 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.14, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.15, `BACKGROUND.md`
 
 ---
 
@@ -38,7 +38,7 @@
 
 ## 1. Guiding Principles
 
-**No hardcoded game rules.** Terrain costs, unit stats, abilities, tech effects, hero powers, building rosters, civ bonuses — all are data records loaded at startup. Adding a unit, terrain type, tech, civ, or ability means adding a data record, not editing logic.
+**Stats in data, kinds in code.** Terrain costs, unit stats, abilities, tech effects, hero powers, building rosters, civ bonuses — all are data records loaded at startup, so a balance change is a data edit. The kinds themselves (units, techs, civs, terrain, buildings) are enums (§4.2): the game fixes them, the compiler checks every name, and lookups are cheap. A new kind is an enum variant plus its record. Rules still dispatch on record fields and flags (`TerrainSpecial`, `Ability`, `TechEffect`) wherever they can, not on particular kinds.
 
 **Single modifier stack.** All stat and resource mutations share one `ModifierSource` enum and one set of composition functions. The query surfaces live in `modifier/`: `effective_atk` / `effective_def` / `effective_range` (combat stats, built from `atk_modifiers` / `def_modifiers`) and `effective_cost` (every price). `calculate_turn_income` (§8.5) reads tech and civ income terms the same way. No other code adds a percentage or a cost term.
 
@@ -89,8 +89,8 @@ Folders without Godot content carry a `.gdignore`; `aok-gdext/build.rs` writes o
 ```
 aok-engine/src/
 ├── data/
-│   ├── mod.rs            # Age, AgeSet, ExperimentFlags, ResourceCost; string IDs UnitKind,
-│   │                     # TechId, CivId, TerrainType
+│   ├── mod.rs            # Age, AgeSet, ExperimentFlags, ResourceCost; MapId (a string ID)
+│   ├── ids.rs            # the content enums UnitKind, TechId, CivId, TerrainType
 │   ├── flags.rs          # Flag trait and FlagSet<F>: enum sets written in RON as lists
 │   ├── terrain.rs        # TerrainRecord, TerrainSpecial
 │   ├── unit.rs           # UnitRecord, UnitType, UnitCategory, Ability
@@ -211,7 +211,7 @@ impl GameData {
 }
 ```
 
-**IDs.** Units, techs, civs and terrain are open sets keyed by string newtypes (`UnitKind("KNIGHTS")`, `TechId`, `CivId`, `TerrainType`), so adding a record needs no code change; typos are caught by the cross-reference checks below instead of the compiler. `BuildingKind` is a closed enum because the placement, capture and income rules name buildings (REQUIREMENTS.md §5). Flag sets (`AgeSet`, `AbilitySet`, terrain flags, building categories, `ExperimentFlags`) are `FlagSet<F>`: a `u32` mask over an enum, written in RON as a list.
+**IDs.** Units, techs, civs, terrain and buildings are closed enums (`UnitKind::Knights`, `TechId`, `CivId`, `TerrainType`, `BuildingKind`): the game fixes them, so the compiler checks every name and a lookup is an integer comparison. Their stats stay in the RON records, keyed by the enums. `UnitKind`, `TechId`, `CivId` and `TerrainType` (`data/ids.rs`) are written by their data names (`"KNIGHTS"`) in RON, map files, saves and the frontend's JSON, and their variants are declared in name order, so sorting by enum and by name agree; an unknown name is a parse error. Maps are an open set: `MapId` is a string ID. Flag sets (`AgeSet`, `AbilitySet`, terrain flags, building categories, `ExperimentFlags`) are `FlagSet<F>`: a `u32` mask over an enum, written in RON as a list.
 
 **Validation at load** (`LoadError::Invalid` lists every problem found): duplicate keys; every referenced unit, building, tech and civ exists (promotions, rosters, tech effects, civ heroes and special units, cost modifiers, hero-power targets, Market pools, ruin followers, events); roster and Market-pool units are available in that age; every `locked` unit gets at least 2 unlock points and no unlocked unit gets any; heroes keep stats and costs in `civs.ron`; `convert_rate` / `heal_amount` are set exactly for CONVERT / HEAL units; every civ has 1–4 hero powers and stats for every age; the three age-advance records are Dark, Feudal, Castle in order; ruin outcomes and events are distinct; and no unit or building can cost below 0 after its civ delta and every tech reduction (§7.4).
 
@@ -893,7 +893,14 @@ Algorithm:
 3. For each source, run the sight flood fill (`sight_tiles`, the ROM's `Hero::SightFloodFill`): 4-connected from the source's tile, each tile entered costs its `TerrainRecord.sight_cost`, and a tile is seen while the budget left is ≥ 0 (a tile costing 0 is seen but stops the spread). A unit's budget is its `sight` + researched `SightBonus` + its tile's `sight_boost`; a building's is its `sight` + `SightBonus(Building(kind))` (TOWN_SCOUTS, TOWN_WATCH, TOWN_PATROL), filled from each of its footprint tiles. Tiles in sight → `Visible`. Hero-power "in sight" sets use the same fill without the tile's `sight_boost`, as in the ROM.
 4. Apply SPIES visibility (§18.3): if any player on the team has researched SPIES, mark all enemy TC complex tiles (TC + cardinally adjacent town buildings) and all enemy-owned Tower tiles as `Visible`. Derived fresh from current `MapState` every call, so a TC complex or Tower is revealed as soon as it is placed.
 
-Called by `StartOfTurn` and after every command that moves, adds, or removes one of the team's sight sources (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss). The result replaces `state.visibility[team]` and a `VisibilityUpdate` event is emitted. The Exploration score counts the team's non-Blackmap tiles (§21).
+`recompute_visibility` is the full computation. Matches update visibility incrementally instead (`refresh_visibility`, `mutation/world.rs`):
+
+- A team's sight depends only on its **sight sources** (`SightSources`): a `(tile, sight points)` pair per live unit and per tile of each live building, plus the SPIES tiles. Gathering them is cheap next to the flood fills.
+- Each `VisibilityMap` carries a **sight index** (`SightIndex`): the sources it was computed from and, per tile, how many of them see it. It is derived data: never saved, ignored by equality and hashing, shared by copies of the state until one changes it (`Arc`), and rebuilt in full when missing (after a load).
+- A refresh compares the team's current sources with the index's, as multisets. Every new source's flood adds a sighting to each tile it sees (a tile going from 0 becomes `Visible`); every lost source's flood removes one (a tile reaching 0 falls back to `FogOfWar`, or stays `Visible` with fog of war off). Gains are applied first, so a tile seen from both the old and the new spot never passes through 0. Terrain never changes, so re-flooding a lost source finds exactly the tiles it saw.
+- A move is one source lost and one gained: two small flood fills. A team whose sources did not change costs only the comparison. Deaths, conversions, new buildings, sight techs (same tile, new budget) and SPIES all fall out of the same comparison, so commands need not say whose sight they changed.
+
+`refresh_visibility` runs at `StartOfTurn` and after every command that can change a sight source (`MoveUnit`, `DisembarkUnit`, `TrainUnit`, `BuildBuilding`, conversion, unit or building loss), and emits a `VisibilityUpdate` for each team whose map changed. `random_play` checks after every command that each map and its counts equal a full recompute. The Exploration score counts the team's non-Blackmap tiles (§21).
 
 The replay viewer calls `full_visibility_map(state) -> VisibilityMap` (all tiles `Visible`) for bird's-eye view.
 
@@ -1392,9 +1399,10 @@ The runner checks the discipline (§14.9): with `--fog-check` it re-decides a sa
 
 The tactical search explores branches by copying a belief state and applying commands to the copy. Each branch owns its copy; nothing is undone.
 
-A copy costs about 50 µs on the worst-case map (§25.4), the terrain being shared (§5.4). A simulated command costs much more, mostly the visibility refresh (§8.2), so an undo journal, which would record every write to replace the copy, would save little and touch every mutation function. Revisit it only if profiling shows copies dominate the search. Reducing what a simulated command costs comes first:
+On the worst-case benchmark state (§25.4) a copy costs about 50 µs and a simulated move about 37 µs, now that vision is incremental (§8.2): the copy is more than half of each search step. The copy is mostly the dense tile grids (~16 µs), visibility and the unit table. So branches will be undone instead of copied: an **undo journal** records the previous value of everything a command writes, and undoing replays it backwards (planned; TODO.txt §2). Its test: in random play, applying then undoing every command must give back the identical state.
 
-- the visibility refresh recomputes only teams whose sight sources changed (a move changes only the mover's team);
+Until then, and alongside it:
+
 - candidates are pre-scored with pure functions (battle preview §8.3, reachable tiles §8.1, influence grids §14.6) at microsecond cost, and only the best `AiSearch::simulate_top` per unit are simulated.
 
 ### 14.5 Strategy Layer
@@ -2098,7 +2106,7 @@ From then on the RON files are the source: they are edited by hand and never reg
 
 There is no automated check of the RON against the CSVs yet (TODO.txt §4). The golden tests check the RON against REQUIREMENTS.md instead (§25.2).
 
-**Syntax.** String IDs are quoted (`"KNIGHTS"`); enums, including `BuildingKind`, are bare (`TOWN_CENTER`, `Castle`); flag sets are lists; per-age tables are maps keyed by `Age`.
+**Syntax.** Unit, tech, civ and terrain names are quoted (`"KNIGHTS"`); other enums, including `BuildingKind`, are bare (`TOWN_CENTER`, `Castle`); flag sets are lists; per-age tables are maps keyed by `Age`.
 
 ### 24.1 Terrain Record
 
@@ -2291,13 +2299,13 @@ In `aok-engine/tests/fixtures/`:
 
 | Benchmark | Target (§16) | Measured (release, dev container) |
 |---|---|---|
-| `pathfinding/reachable_tiles`, `pathfinding/find_path` (Scout Cavalry) | < 5 ms | ~25 µs |
-| `vision/recompute_one_team` | < 5 ms | ~0.3 ms |
+| `pathfinding/reachable_tiles`, `pathfinding/find_path` (Scout Cavalry) | < 5 ms | ~20 µs |
+| `vision/recompute_one_team` (full recompute) | < 5 ms | ~0.17 ms |
 | `state/clone` | < 0.2 ms | ~50 µs |
-| `command/end_turn` (EndTurn + the next StartOfTurn, through `GameSession::submit`) | < 16 ms | ~1.3 ms |
-| `command/long_move` (through `GameSession::submit`) | < 16 ms | ~1.3 ms |
-| `command/long_move_apply_only` (`apply_command` on a copy, as the AI simulates) | none | ~1.3 ms |
-| `serialize/round_trip` (bincode encode + decode) | < 5 ms | ~4.5 ms |
+| `command/end_turn` (EndTurn + the next StartOfTurn, through `GameSession::submit`) | < 16 ms | ~50 µs |
+| `command/long_move` (through `GameSession::submit`) | < 16 ms | ~45 µs |
+| `command/long_move_apply_only` (`apply_command` on a copy, as the AI simulates) | none | ~37 µs |
+| `serialize/round_trip` (bincode encode + decode) | < 5 ms | ~2.4 ms |
 | `replay/backward_step_N_entries` (`replay_to` over a 20-round log) | none | ~1.1 ms per entry |
 
-Run with `cargo bench`. CI compiles the benches (clippy `--all-targets`) but does not run them. A command's cost is mostly the visibility refresh of every team (§8.2): about 0.3 ms per team here. String ids are `Arc<str>`; the terrain grid is shared between copies (§5.4), so a copy no longer bumps a reference count per tile.
+Run with `cargo bench`. CI compiles the benches (clippy `--all-targets`) but does not run them. Vision is incremental (§8.2), so a move floods only the mover's old and new sight. A copy is mostly the dense tile grids (§5.4).

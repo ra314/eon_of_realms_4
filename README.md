@@ -57,7 +57,7 @@ For screenshots and smoke tests, `godot --path . -- --autoplay --turns=10 --shot
 
 Key principles:
 
-- **Data-driven.** Terrain, units, abilities, techs, hero powers, buildings and civilizations are data records loaded at startup. Adding one should not mean editing logic.
+- **Stats in data, kinds in code.** Units, techs, civilizations, terrain and buildings are enums, so the compiler checks every name; their stats, costs and effects are data records loaded at startup. Balance changes are data edits; a new kind of unit or tech is an enum variant plus its record.
 - **One modifier stack.** All stat and cost changes go through a single modifier system.
 - **Pure functions over state.** Combat, pathfinding, income and cost calculations take state in and return results without changing anything.
 - **Single mutation path.** Every state change goes through `apply_command`.

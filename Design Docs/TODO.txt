@@ -163,8 +163,11 @@ Confirms each divergence is real.
 Design: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3. In order:
   [x] Engine speed for simulation: apply_command on &mut GameState, dense tile
       grids, terrain shared between copies (state copy 534 -> 48 us, §25.4).
-  [ ] Visibility refresh: recompute only the teams whose sight sources changed
-      (most of a simulated command's cost, §14.4).
+  [x] Incremental vision: per-tile sighting counts updated from the sight
+      sources that changed (§8.2); content kinds as enums (§4.2). A long move
+      is now ~37 us.
+  [ ] Undo journal for the AI's search (§14.4), with a random-play test that
+      apply-then-undo restores the identical state.
   [ ] AI cheats in the engine: PlayerConfig.ai_cheats, income and unit cap
       (§14.12), the setup menu options, tests.
   [ ] ai/ foundations: belief_state() (§14.3), EnemyMemory, influence grids,

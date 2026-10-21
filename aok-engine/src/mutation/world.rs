@@ -217,7 +217,7 @@ pub fn end_match(state: &mut GameState, events: &mut Vec<GameEvent>) {
     ranking.sort_by_key(|id| {
         let p = state.player(*id);
         (
-            std::cmp::Reverse(p.defeated_round.map_or(u32::MAX, |r| r)),
+            std::cmp::Reverse(p.defeated_round.unwrap_or(u32::MAX)),
             std::cmp::Reverse(p.score.total),
             *id,
         )

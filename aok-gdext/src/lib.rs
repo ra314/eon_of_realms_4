@@ -1,6 +1,9 @@
 //! GDExtension bridge (ARCHITECTURE.md §13): one Godot class, `GameEngine`, over a `Frontend`.
 //! Binding glue only: commands come in as JSON, views go out as JSON, game events become signals.
 
+// godot-rust's `GodotClass` derive writes `base: base` in the code it generates.
+#![allow(clippy::redundant_field_names)]
+
 pub mod frontend;
 
 use aok_engine::data::map::MapFile;

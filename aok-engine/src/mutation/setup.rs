@@ -13,7 +13,7 @@ use crate::systems::movement::effective_speed;
 
 /// The unit on a `Hero` start tile when heroes are off, or in a campaign mission (REQUIREMENTS.md
 /// §13.2; `ROM Findings/T9.md` #16): promoted to the starting age like any placed unit.
-pub const BASIC_UNIT: &str = "MILITIA";
+pub const BASIC_UNIT: UnitKind = UnitKind::Militia;
 
 /// Builds the state a match starts from: players on their start positions with their starting
 /// objects, earlier ages' techs granted, and the first player's turn started. Start positions
@@ -32,7 +32,7 @@ pub fn setup_match(
         .techs
         .values()
         .filter(|t| t.min_age < starting_age)
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect();
     let heroes =
         state.config.heroes_enabled && !matches!(state.config.mode, MatchMode::Campaign { .. });
@@ -42,20 +42,18 @@ pub fn setup_match(
         state.players[i]
             .researched_techs
             .extend(earlier.iter().cloned());
-        let civ = state.players[i].civ.clone();
+        let civ = state.players[i].civ;
         for obj in &map.starting_positions[pos_index].objects {
             match &obj.kind {
                 MapObjectKind::Building(kind) => {
                     place_building(&mut state, data, player, *kind, obj.pos)
                 }
-                MapObjectKind::Unit(kind) => {
-                    place_unit(&mut state, data, player, kind.clone(), obj.pos)
-                }
+                MapObjectKind::Unit(kind) => place_unit(&mut state, data, player, *kind, obj.pos),
                 MapObjectKind::Hero => {
                     let kind = if heroes {
-                        data.civs[&civ].hero_unit.clone()
+                        data.civs[&civ].hero_unit
                     } else {
-                        UnitKind::new(BASIC_UNIT)
+                        BASIC_UNIT
                     };
                     place_unit(&mut state, data, player, kind, obj.pos);
                 }
@@ -115,7 +113,7 @@ pub fn place_unit(
             .as_ref()
             .filter(|_| rec.ages.contains(age) && !rec.ages.contains(next))
         {
-            kind = p.clone();
+            kind = *p;
             age_bits = age_bits
                 .iter()
                 .chain(data.units[&kind].ages.iter())

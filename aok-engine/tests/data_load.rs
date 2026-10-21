@@ -1,6 +1,6 @@
 //! `GameData::load` on the production data, and its validation on broken data.
 
-use aok_engine::data::{DataSources, ExperimentFlags, GameData, LoadError};
+use aok_engine::data::{DataSources, ExperimentFlags, GameData, LoadError, UnitKind};
 
 #[test]
 fn production_data_loads() {
@@ -38,17 +38,18 @@ fn assert_problem(problems: &[String], needle: &str) {
 }
 
 #[test]
-fn rejects_a_dangling_promotion() {
-    let problems = problems_after(|s| {
-        s.units = replace_once(
-            s.units,
-            r#"promoted_unit: Some("HEAVY_HORSE_ARCHERS")"#,
-            r#"promoted_unit: Some("HEAVY_HORSE_ARCHERZ")"#,
-        )
-    });
-    assert_problem(
-        &problems,
-        "HORSE_ARCHERS: promoted_unit: missing unit HEAVY_HORSE_ARCHERZ",
+fn rejects_an_unknown_unit_name() {
+    let mut src = DataSources::EMBEDDED;
+    src.units = replace_once(
+        src.units,
+        r#"promoted_unit: Some("HEAVY_HORSE_ARCHERS")"#,
+        r#"promoted_unit: Some("HEAVY_HORSE_ARCHERZ")"#,
+    );
+    let err = GameData::from_sources(&src, ExperimentFlags::EMPTY).unwrap_err();
+    let err = err.to_string();
+    assert!(
+        err.starts_with("units.ron:") && err.contains("unknown UnitKind \"HEAVY_HORSE_ARCHERZ\""),
+        "{err}"
     );
 }
 
@@ -107,25 +108,13 @@ fn reports_parse_errors_with_the_file_name() {
 #[test]
 fn drops_experimental_records_unless_enabled() {
     let mut src = DataSources::EMBEDDED;
-    let boat = r#"
-    (
-        kind: "TEST_BOAT", ages: [Dark], speed: 3, attack_range: 1, attack_stat: 50,
-        defense_stat: 50, cost_food: 100, cost_gold: 125, sight: 6, unit_type: Inf,
-        abilities: [], promoted_unit: None, category: Naval, combat_unit: true, convert_rate: 0, heal_amount: 0,
-        unconvertible: false, locked: false, is_mercenary: false, is_hero: false,
-        bonus_unit: false, civ_exclusive: None, experiment: Some(NAVAL),
-    ),
-]"#;
-    let end = src.units.rfind(']').unwrap();
-    src.units = leak(format!("{}{boat}", &src.units[..end]));
-    src.buildings = replace_once(
-        src.buildings,
-        r#"Dark: ["VILLAGER"]"#,
-        r#"Dark: ["VILLAGER", "TEST_BOAT"]"#,
+    src.units = replace_once(
+        src.units,
+        r#"kind: "WELSH_BOWMEN","#,
+        r#"kind: "WELSH_BOWMEN", experiment: Some(NAVAL),"#,
     );
-
     let off = GameData::from_sources(&src, ExperimentFlags::EMPTY).unwrap();
-    assert!(!off.units.keys().any(|k| k.as_str() == "TEST_BOAT"));
+    assert!(!off.units.contains_key(&UnitKind::WelshBowmen));
     let on = GameData::from_sources(&src, [aok_engine::data::Experiment::Naval].into()).unwrap();
-    assert!(on.units.keys().any(|k| k.as_str() == "TEST_BOAT"));
+    assert!(on.units.contains_key(&UnitKind::WelshBowmen));
 }

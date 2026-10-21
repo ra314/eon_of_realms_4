@@ -4,6 +4,7 @@
 mod common;
 
 use aok_engine::command::{Command, CommandError};
+use aok_engine::data::CivId;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{ResourceTileKind, TilePos};
 use aok_engine::data::{Age, TechId, UnitKind};
@@ -28,7 +29,7 @@ fn t(x: u16, y: u16) -> TilePos {
 
 /// P1 always keeps a unit in the far corner, so the round rollover does not end the match.
 fn session(mut f: Fixture) -> GameSession {
-    f.unit("MILITIA", P1, 9, 4);
+    f.unit(UnitKind::Militia, P1, 9, 4);
     f.reveal_all();
     GameSession::new(f.state, None)
 }
@@ -68,8 +69,8 @@ fn placement(e: PlacementError) -> Result<(), CommandError> {
 #[test]
 fn a_town_center_is_paid_at_placement_and_completes_next_turn_if_the_villager_stays() {
     let mut f = Fixture::new(MAP);
-    let v = f.unit("VILLAGER", P0, 2, 2);
-    f.unit("VILLAGER", P1, 9, 0);
+    let v = f.unit(UnitKind::Villager, P0, 2, 2);
+    f.unit(UnitKind::Villager, P1, 9, 0);
     let mut s = session(f);
     build(&mut s, v, BuildingKind::TownCenter, 2, 2).unwrap();
     let tc = building_at(&s, 2, 2);
@@ -101,7 +102,7 @@ fn a_town_center_is_paid_at_placement_and_completes_next_turn_if_the_villager_st
 #[test]
 fn without_a_villager_on_it_a_building_waits_for_finish_building() {
     let mut f = Fixture::new(MAP);
-    let v = f.unit("VILLAGER", P0, 2, 2);
+    let v = f.unit(UnitKind::Villager, P0, 2, 2);
     let mut s = session(f);
     build(&mut s, v, BuildingKind::TownCenter, 2, 2).unwrap();
     let tc = building_at(&s, 2, 2);
@@ -128,7 +129,7 @@ fn without_a_villager_on_it_a_building_waits_for_finish_building() {
 #[test]
 fn placement_follows_the_section_5_4_rules() {
     let mut f = Fixture::new(MAP);
-    let v = f.unit("VILLAGER", P0, 1, 2);
+    let v = f.unit(UnitKind::Villager, P0, 1, 2);
     let mut s = session(f);
     // Only a TC before any completed TC.
     assert_eq!(
@@ -143,10 +144,10 @@ fn placement_follows_the_section_5_4_rules() {
 
     let mut f = Fixture::new(MAP);
     f.building(BuildingKind::TownCenter, P0, 4, 2);
-    let near = f.unit("VILLAGER", P0, 4, 1);
-    let far = f.unit("VILLAGER", P0, 1, 0);
-    let diag = f.unit("VILLAGER", P0, 5, 1);
-    let mountain = f.unit("VILLAGER", P0, 9, 3);
+    let near = f.unit(UnitKind::Villager, P0, 4, 1);
+    let far = f.unit(UnitKind::Villager, P0, 1, 0);
+    let diag = f.unit(UnitKind::Villager, P0, 5, 1);
+    let mountain = f.unit(UnitKind::Villager, P0, 9, 3);
     let mut s = session(f);
     assert_eq!(
         build(&mut s, far, BuildingKind::Barracks, 1, 0),
@@ -191,8 +192,8 @@ fn placement_follows_the_section_5_4_rules() {
 fn caps_count_unfinished_buildings() {
     let mut f = Fixture::new(MAP);
     f.building(BuildingKind::TownCenter, P0, 0, 0);
-    let a = f.unit("VILLAGER", P0, 6, 4);
-    let b = f.unit("VILLAGER", P0, 8, 1);
+    let a = f.unit(UnitKind::Villager, P0, 6, 4);
+    let b = f.unit(UnitKind::Villager, P0, 8, 1);
     f.set_age(P0, Age::Castle);
     let mut s = session(f);
     // One completed TC: one Castle; a 2×2 needs its four tiles free.
@@ -210,7 +211,7 @@ fn a_town_center_trains_villagers_that_wait_a_turn() {
     let mut s = session(f);
     let train = Command::TrainUnit {
         building_id: tc,
-        kind: UnitKind::new("VILLAGER"),
+        kind: UnitKind::Villager,
     };
     s.submit(data(), train.clone()).unwrap();
     let v = s.state.map.units[&t(2, 2)];
@@ -235,7 +236,7 @@ fn a_town_center_trains_villagers_that_wait_a_turn() {
     s.submit(data(), move_now).unwrap();
     let knights = Command::TrainUnit {
         building_id: tc,
-        kind: UnitKind::new("KNIGHTS"),
+        kind: UnitKind::Knights,
     };
     assert_eq!(s.submit(data(), knights), Err(CommandError::NotOffered));
 }
@@ -245,13 +246,13 @@ fn the_unit_cap_blocks_training() {
     let mut f = Fixture::new(MAP);
     let tc = f.building(BuildingKind::TownCenter, P0, 2, 2);
     for x in 3..10 {
-        f.unit("MILITIA", P0, x, 0);
+        f.unit(UnitKind::Militia, P0, x, 0);
     }
     let mut s = session(f);
     assert_eq!(s.state.players[0].unit_cap, 7);
     let train = Command::TrainUnit {
         building_id: tc,
-        kind: UnitKind::new("VILLAGER"),
+        kind: UnitKind::Villager,
     };
     assert_eq!(s.submit(data(), train), Err(CommandError::UnitCap));
 }
@@ -262,37 +263,40 @@ fn rosters_filter_by_age_option_unlocks_and_civ() {
     let barracks = f.building(BuildingKind::Barracks, P0, 0, 0);
     let castle = f.building(BuildingKind::Castle, P0, 4, 4);
     f.set_age(P0, Age::Imperial);
-    let offer = |f: &Fixture, b: BuildingId| -> Vec<String> {
-        training_offer(&f.state, data(), &f.state.buildings[&b])
-            .iter()
-            .map(|k| k.to_string())
-            .collect()
-    };
+    let offer =
+        |f: &Fixture, b: BuildingId| training_offer(&f.state, data(), &f.state.buildings[&b]);
     assert_eq!(
         offer(&f, barracks),
-        ["DOUBLE_HANDED_SWORDSMEN", "ELITE_PIKEMEN"]
+        [UnitKind::DoubleHandedSwordsmen, UnitKind::ElitePikemen]
     );
-    f.research(P0, "ARENA");
+    f.research(P0, TechId::Arena);
     assert_eq!(
         offer(&f, barracks),
-        ["DOUBLE_HANDED_SWORDSMEN", "CHAMPIONS", "ELITE_PIKEMEN"]
+        [
+            UnitKind::DoubleHandedSwordsmen,
+            UnitKind::Champions,
+            UnitKind::ElitePikemen
+        ]
     );
     f.state.config.bonus_units = true;
-    assert!(offer(&f, barracks).contains(&"DOPPLEHANDERS".to_string()));
+    assert!(offer(&f, barracks).contains(&UnitKind::Dopplehanders));
     f.state.config.bonus_units = false;
     // The Castle: sword unit, own civ's special; Trebuchet after SIEGE_ENG (§5.3a).
     assert_eq!(
         offer(&f, castle),
-        ["ELITE_THROWING_AXEMEN", "DOUBLE_HANDED_SWORDSMEN"]
+        [
+            UnitKind::EliteThrowingAxemen,
+            UnitKind::DoubleHandedSwordsmen
+        ]
     );
-    f.research(P0, "SIEGE_ENG");
-    assert!(offer(&f, castle).contains(&"TREBUCHET".to_string()));
+    f.research(P0, TechId::SiegeEng);
+    assert!(offer(&f, castle).contains(&UnitKind::Trebuchet));
     // Civ specials off: all five civs' specials.
     f.state.config.civ_specials = false;
     assert_eq!(
         offer(&f, castle)
             .iter()
-            .filter(|k| k.starts_with("ELITE_"))
+            .filter(|k| k.as_str().starts_with("ELITE_"))
             .count(),
         5
     );
@@ -303,27 +307,24 @@ fn a_church_offers_the_dead_hero_outside_campaigns() {
     let mut f = Fixture::new(MAP);
     let church = f.building(BuildingKind::Church, P0, 0, 0);
     f.set_age(P0, Age::Castle);
-    let joan = f.unit("JOAN_OF_ARC", P0, 5, 0);
+    let joan = f.unit(UnitKind::JoanOfArc, P0, 5, 0);
     let offers = |f: &Fixture| training_offer(&f.state, data(), &f.state.buildings[&church]);
-    assert_eq!(offers(&f), [UnitKind::new("MONKS")]);
+    assert_eq!(offers(&f), [UnitKind::Monks]);
     f.state.units.remove(&joan);
     f.state.map.units.remove(&t(5, 0));
-    assert_eq!(
-        offers(&f),
-        [UnitKind::new("MONKS"), UnitKind::new("JOAN_OF_ARC")]
-    );
+    assert_eq!(offers(&f), [UnitKind::Monks, UnitKind::JoanOfArc]);
     f.state.config.heroes_enabled = false;
-    assert_eq!(offers(&f), [UnitKind::new("MONKS")]);
+    assert_eq!(offers(&f), [UnitKind::Monks]);
 }
 
 #[test]
 fn research_is_paid_now_and_done_at_the_next_turn_and_can_be_cancelled_once() {
-    let mut f = Fixture::with_config(MAP, config(&["MONGOLS", "FRANKS"]));
+    let mut f = Fixture::with_config(MAP, config(&[CivId::Mongols, CivId::Franks]));
     let tc = f.building(BuildingKind::TownCenter, P0, 2, 2);
     let mut s = session(f);
     let loom = Command::StartResearch {
         building_id: tc,
-        tech_id: TechId::new("LOOM"),
+        tech_id: TechId::Loom,
     };
     s.submit(data(), loom.clone()).unwrap();
     // Mongols: 50 − 15 / 150 − 15.
@@ -333,7 +334,7 @@ fn research_is_paid_now_and_done_at_the_next_turn_and_can_be_cancelled_once() {
     );
     let scouts = Command::StartResearch {
         building_id: tc,
-        tech_id: TechId::new("TOWN_SCOUTS"),
+        tech_id: TechId::TownScouts,
     };
     assert_eq!(
         s.submit(data(), scouts.clone()),
@@ -350,13 +351,13 @@ fn research_is_paid_now_and_done_at_the_next_turn_and_can_be_cancelled_once() {
     assert!(
         s.state.players[0]
             .researched_techs
-            .contains(&TechId::new("TOWN_SCOUTS"))
+            .contains(&TechId::TownScouts)
     );
     assert!(s.state.players[0].pending_research.is_none());
     // Too late to cancel now; and no double research.
     let again = Command::StartResearch {
         building_id: tc,
-        tech_id: TechId::new("TOWN_SCOUTS"),
+        tech_id: TechId::TownScouts,
     };
     assert_eq!(
         s.submit(data(), again),
@@ -368,10 +369,10 @@ fn research_is_paid_now_and_done_at_the_next_turn_and_can_be_cancelled_once() {
 fn age_up_needs_three_dark_age_techs_and_promotes_units_at_the_next_turn() {
     let mut f = Fixture::new(MAP);
     f.building(BuildingKind::TownCenter, P0, 2, 2);
-    let m = f.unit("MILITIA", P0, 0, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
     f.u(m).hp = 60;
-    f.research(P0, "LOOM");
-    f.research(P0, "TOWN_SCOUTS");
+    f.research(P0, TechId::Loom);
+    f.research(P0, TechId::TownScouts);
     let mut s = session(f);
     assert_eq!(
         s.submit(data(), Command::BeginAgeAdvance),
@@ -382,7 +383,7 @@ fn age_up_needs_three_dark_age_techs_and_promotes_units_at_the_next_turn() {
     );
     s.state.players[0]
         .researched_techs
-        .insert(TechId::new("LEATHER_SOLES"));
+        .insert(TechId::LeatherSoles);
     s.submit(data(), Command::BeginAgeAdvance).unwrap();
     assert_eq!(
         s.state.players[0].pending_research.as_ref().unwrap().kind,
@@ -392,7 +393,7 @@ fn age_up_needs_three_dark_age_techs_and_promotes_units_at_the_next_turn() {
     next_round(&mut s);
     assert_eq!(s.state.players[0].age, Age::Feudal);
     let u = &s.state.units[&m];
-    assert_eq!((u.kind.as_str(), u.hp), ("MEN_AT_ARMS", 60));
+    assert_eq!((u.kind, u.hp), (UnitKind::MenAtArms, 60));
     assert!(u.age_bits.contains(Age::Dark) && u.age_bits.contains(Age::Feudal));
 }
 
@@ -401,7 +402,7 @@ fn repairs_cost_the_missing_share() {
     let mut f = Fixture::new(MAP);
     let tc = f.building(BuildingKind::TownCenter, P0, 2, 2);
     f.b(tc).hp = 40;
-    let v = f.unit("VILLAGER", P0, 2, 2);
+    let v = f.unit(UnitKind::Villager, P0, 2, 2);
     let mut s = session(f);
     s.submit(
         data(),
@@ -429,8 +430,8 @@ fn a_town_center_rebuilt_on_a_white_flag_captures_the_complex_after_income() {
         .map
         .white_flag_tiles
         .insert(t(4, 2), [barracks].into_iter().collect());
-    let v = f.unit("VILLAGER", P0, 4, 2);
-    let squatter = f.unit("MILITIA", P1, 4, 1);
+    let v = f.unit(UnitKind::Villager, P0, 4, 2);
+    let squatter = f.unit(UnitKind::Militia, P1, 4, 1);
     let mut s = session(f);
     build(&mut s, v, BuildingKind::TownCenter, 4, 2).unwrap();
     let food_before = s.state.players[0].food;
@@ -448,7 +449,7 @@ fn a_town_center_rebuilt_on_a_white_flag_captures_the_complex_after_income() {
 fn markets_offer_three_hires_and_refresh_each_turn() {
     let mut f = Fixture::new(MAP);
     f.building(BuildingKind::TownCenter, P0, 2, 2);
-    let v = f.unit("VILLAGER", P0, 2, 1);
+    let v = f.unit(UnitKind::Villager, P0, 2, 1);
     f.set_age(P0, Age::Feudal);
     let mut s = session(f);
     build(&mut s, v, BuildingKind::Market, 2, 1).unwrap();
@@ -465,14 +466,14 @@ fn markets_offer_three_hires_and_refresh_each_turn() {
     // Hire one: Franks pay base + 50 gold; move the Villager off the tile first.
     s.state.map.units.remove(&t(2, 1));
     s.state.units.remove(&v);
-    let kind = offer.units[0].clone();
+    let kind = offer.units[0];
     let rec = &data().units[&kind];
     let (food, gold) = (s.state.players[0].food, s.state.players[0].gold);
     s.submit(
         data(),
         Command::TrainUnit {
             building_id: market,
-            kind: kind.clone(),
+            kind,
         },
     )
     .unwrap();

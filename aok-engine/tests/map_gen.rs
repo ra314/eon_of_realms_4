@@ -4,6 +4,7 @@ mod common;
 
 use aok_engine::data::map::{MapFile, MapObjectKind, TilePos};
 use aok_engine::data::map_gen::{MapGenParams, MapStyle, generate, generate_json};
+use aok_engine::data::{CivId, TerrainType, UnitKind};
 use aok_engine::mutation::setup_match;
 use common::{config, data};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -42,7 +43,7 @@ fn villager(map: &MapFile, start: usize) -> TilePos {
     map.starting_positions[start]
         .objects
         .iter()
-        .find(|o| matches!(&o.kind, MapObjectKind::Unit(k) if k.as_str() == "VILLAGER"))
+        .find(|o| matches!(&o.kind, MapObjectKind::Unit(UnitKind::Villager)))
         .unwrap()
         .pos
 }
@@ -70,7 +71,7 @@ fn every_kind_of_map_is_valid_and_playable() {
             let roads = map
                 .tiles
                 .iter()
-                .filter(|t| t.as_str().ends_with("_ROAD") || t.as_str() == "BRIDGE")
+                .filter(|t| t.as_str().ends_with("_ROAD") || matches!(t, TerrainType::Bridge))
                 .count();
             assert!(
                 roads >= 10,
@@ -89,7 +90,12 @@ fn every_kind_of_map_is_valid_and_playable() {
                         .any(|o| o.kind == MapObjectKind::Hero)
                 );
             }
-            let civs = ["FRANKS", "BRITONS", "MONGOLS", "JAPANESE"];
+            let civs = [
+                CivId::Franks,
+                CivId::Britons,
+                CivId::Mongols,
+                CivId::Japanese,
+            ];
             let mut c = config(&civs[..usize::from(players)]);
             c.map_id = None;
             c.map_seed = seed;
@@ -161,13 +167,13 @@ fn rivers_reach_the_sea_or_the_edge() {
     let map = generate(5, params(MapStyle::RiverValleys, 2, 60), data()).unwrap();
     let wet = |p: TilePos| {
         matches!(
-            map.terrain_at(p).as_str(),
-            "RIVER" | "FORD" | "BRIDGE" | "OCEAN"
+            map.terrain_at(p),
+            TerrainType::River | TerrainType::Ford | TerrainType::Bridge | TerrainType::Ocean
         )
     };
     let rivers: Vec<TilePos> = (0..map.height)
         .flat_map(|y| (0..map.width).map(move |x| TilePos::new(x, y)))
-        .filter(|p| map.terrain_at(*p).as_str() == "RIVER")
+        .filter(|p| matches!(map.terrain_at(*p), TerrainType::River))
         .collect();
     assert!(
         rivers.len() > 20,
@@ -180,7 +186,7 @@ fn rivers_reach_the_sea_or_the_edge() {
         .flat_map(|y| (0..map.width).map(move |x| TilePos::new(x, y)))
         .filter(|p| {
             wet(*p)
-                && (map.terrain_at(*p).as_str() == "OCEAN"
+                && (matches!(map.terrain_at(*p), TerrainType::Ocean)
                     || p.x == 0
                     || p.y == 0
                     || p.x + 1 == map.width
@@ -243,22 +249,28 @@ fn every_style_has_its_landmark() {
                 continue;
             }
             found += 1;
-            let count = |t: &str| map.tiles.iter().filter(|x| x.as_str() == t).count();
-            let near = |p: TilePos, t: &str| {
+            let count = |t: TerrainType| map.tiles.iter().filter(|x| **x == t).count();
+            let near = |p: TilePos, t: TerrainType| {
                 let (x, y) = (i32::from(p.x), i32::from(p.y));
                 [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)]
                     .into_iter()
                     .filter(|(a, b)| *a >= 0 && *b >= 0 && *a < 50 && *b < 50)
-                    .any(|(a, b)| map.terrain_at(TilePos::new(a as u16, b as u16)).as_str() == t)
+                    .any(|(a, b)| *map.terrain_at(TilePos::new(a as u16, b as u16)) == t)
             };
             let tiles = (0..50u16).flat_map(|y| (0..50u16).map(move |x| TilePos::new(x, y)));
             match style {
                 MapStyle::Highlands => {
-                    assert!(count("MOUNTAIN_ROAD") >= 3, "seed {seed}: no pass road")
+                    assert!(
+                        count(TerrainType::MountainRoad) >= 3,
+                        "seed {seed}: no pass road"
+                    )
                 }
                 MapStyle::Continental | MapStyle::Lakelands => {
                     let wet_fords = tiles
-                        .filter(|p| map.terrain_at(*p).as_str() == "FORD" && near(*p, "OCEAN"))
+                        .filter(|p| {
+                            matches!(map.terrain_at(*p), TerrainType::Ford)
+                                && near(*p, TerrainType::Ocean)
+                        })
                         .count();
                     assert!(
                         wet_fords >= 2,
@@ -270,14 +282,17 @@ fn every_style_has_its_landmark() {
                         .filter(|p| {
                             p.x.abs_diff(25) <= 4
                                 && p.y.abs_diff(25) <= 4
-                                && map.terrain_at(*p).as_str() == "OCEAN"
+                                && matches!(map.terrain_at(*p), TerrainType::Ocean)
                         })
                         .count();
                     assert!(oasis >= 1, "seed {seed}: no oasis");
                 }
                 MapStyle::RiverValleys => {
                     let mouths = tiles
-                        .filter(|p| map.terrain_at(*p).as_str() == "RIVER" && near(*p, "OCEAN"))
+                        .filter(|p| {
+                            matches!(map.terrain_at(*p), TerrainType::River)
+                                && near(*p, TerrainType::Ocean)
+                        })
                         .count();
                     assert!(mouths >= 2, "seed {seed}: {mouths} river mouths");
                 }

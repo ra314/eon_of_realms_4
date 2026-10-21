@@ -103,7 +103,7 @@ impl GameData {
 
         let terrain = keyed(
             parse::<Vec<TerrainRecord>>("terrain.ron", src.terrain)?,
-            |r| r.kind.clone(),
+            |r| r.kind,
             "terrain.ron",
             &mut problems,
         );
@@ -112,11 +112,11 @@ impl GameData {
         let dropped_units: BTreeSet<UnitKind> = all_units
             .iter()
             .filter(|u| !enabled(u.experiment))
-            .map(|u| u.kind.clone())
+            .map(|u| u.kind)
             .collect();
         let units = keyed(
             all_units.into_iter().filter(|u| enabled(u.experiment)),
-            |r| r.kind.clone(),
+            |r| r.kind,
             "units.ron",
             &mut problems,
         );
@@ -140,14 +140,14 @@ impl GameData {
             parse::<Vec<TechRecord>>("techs.ron", src.techs)?
                 .into_iter()
                 .filter(|t| enabled(t.experiment)),
-            |r| r.id.clone(),
+            |r| r.id,
             "techs.ron",
             &mut problems,
         );
 
         let civs = keyed(
             parse::<Vec<CivRecord>>("civs.ron", src.civs)?,
-            |r| r.id.clone(),
+            |r| r.id,
             "civs.ron",
             &mut problems,
         );
@@ -588,7 +588,7 @@ impl GameData {
         let mut points = BTreeMap::new();
         for effect in self.techs.values().flat_map(|t| &t.effects) {
             if let TechEffect::UnlockUnit { unit, points: n } = effect {
-                *points.entry(unit.clone()).or_default() += u32::from(*n);
+                *points.entry(*unit).or_default() += u32::from(*n);
             }
         }
         points

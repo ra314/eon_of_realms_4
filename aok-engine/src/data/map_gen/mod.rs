@@ -35,6 +35,7 @@ mod noise;
 
 use super::map::{MapError, MapFile};
 use super::{GameData, MapId};
+use crate::data::{TerrainType, UnitKind};
 use crate::prng::PrngState;
 use grid::{Grid, Idx, Rules, UNREACHED, cheapest, percentile, trace};
 use noise::{Fbm, ONE, field};
@@ -185,19 +186,22 @@ pub fn generate_json(
 
 // --- The generator -------------------------------------------------------------------------
 
-const WATER: &str = "OCEAN";
-const RIVER: &str = "RIVER";
-const FORD: &str = "FORD";
-const BRIDGE: &str = "BRIDGE";
+const WATER: TerrainType = TerrainType::Ocean;
+const RIVER: TerrainType = TerrainType::River;
+const FORD: TerrainType = TerrainType::Ford;
+const BRIDGE: TerrainType = TerrainType::Bridge;
 
-fn is_wet(t: &str) -> bool {
+fn is_wet(t: TerrainType) -> bool {
     matches!(t, WATER | RIVER | FORD | BRIDGE)
 }
 
-fn is_desertish(t: &str) -> bool {
+fn is_desertish(t: TerrainType) -> bool {
     matches!(
         t,
-        "DESERT" | "DESERT_HILLS" | "DESERT_MOUNTAIN" | "DESERT_ROAD"
+        TerrainType::Desert
+            | TerrainType::DesertHills
+            | TerrainType::DesertMountain
+            | TerrainType::DesertRoad
     )
 }
 
@@ -263,7 +267,7 @@ impl<'a, 'r> Generator<'a, 'r> {
             p,
             rules,
             rng,
-            grid: Grid::new(w, h, "PLAINS"),
+            grid: Grid::new(w, h, TerrainType::Plains),
             elev: Vec::new(),
             reserved: vec![false; w * h],
             farmland: vec![false; w * h],
@@ -305,7 +309,7 @@ impl<'a, 'r> Generator<'a, 'r> {
         self.rng.pick_one(n.max(1) as u32) as usize
     }
 
-    fn set(&mut self, i: Idx, t: &'static str) {
+    fn set(&mut self, i: Idx, t: TerrainType) {
         self.grid.t[i] = t;
     }
 
@@ -460,17 +464,21 @@ impl<'a, 'r> Generator<'a, 'r> {
             let e = self.elev[i];
             self.grid.t[i] = if e >= mountain_line {
                 if desert {
-                    "DESERT_MOUNTAIN"
+                    TerrainType::DesertMountain
                 } else {
-                    "MOUNTAIN"
+                    TerrainType::Mountain
                 }
             } else if e >= hill_line {
-                if desert { "DESERT_HILLS" } else { "HILLS" }
+                if desert {
+                    TerrainType::DesertHills
+                } else {
+                    TerrainType::Hills
+                }
             } else if desert {
-                "DESERT"
+                TerrainType::Desert
             } else {
                 lowland.push(i);
-                "PLAINS"
+                TerrainType::Plains
             };
         }
         // Swamps: the wettest low ground by water.
@@ -488,14 +496,14 @@ impl<'a, 'r> Generator<'a, 'r> {
             );
             for &i in &by_water {
                 if swampy(i) >= line {
-                    self.grid.t[i] = "SWAMP";
+                    self.grid.t[i] = TerrainType::Swamp;
                 }
             }
         }
         // Forest in patches where it is wet enough.
         let rest: Vec<Idx> = lowland
             .into_iter()
-            .filter(|i| self.grid.t[*i] == "PLAINS")
+            .filter(|i| self.grid.t[*i] == TerrainType::Plains)
             .collect();
         let woody = |i: Idx| patches[i] + wetness(i) / 2;
         let forest_line = percentile(
@@ -504,7 +512,7 @@ impl<'a, 'r> Generator<'a, 'r> {
         );
         for &i in &rest {
             if woody(i) >= forest_line {
-                self.grid.t[i] = "FOREST";
+                self.grid.t[i] = TerrainType::Forest;
             }
         }
     }
@@ -649,16 +657,16 @@ impl<'a, 'r> Generator<'a, 'r> {
             };
             let (_, from) = cheapest(&self.grid, &[(self.starts[0], 0)], &bridging);
             let path = trace(&from, cut_off);
-            let mut last_land = "PLAINS";
+            let mut last_land = TerrainType::Plains;
             for i in path {
                 match self.grid.t[i] {
                     RIVER => self.set(i, FORD),
                     WATER => self.set(
                         i,
                         if is_desertish(last_land) {
-                            "DESERT"
+                            TerrainType::Desert
                         } else {
-                            "PLAINS"
+                            TerrainType::Plains
                         },
                     ),
                     t => last_land = t,
@@ -734,8 +742,15 @@ impl<'a, 'r> Generator<'a, 'r> {
 
     fn equip(&mut self, s: Idx) {
         // Gold, best on hills or mountains.
-        let hilly =
-            |t: &str| matches!(t, "HILLS" | "MOUNTAIN" | "DESERT_HILLS" | "DESERT_MOUNTAIN");
+        let hilly = |t: TerrainType| {
+            matches!(
+                t,
+                TerrainType::Hills
+                    | TerrainType::Mountain
+                    | TerrainType::DesertHills
+                    | TerrainType::DesertMountain
+            )
+        };
         let gold = self
             .ring(s, 2, 4)
             .into_iter()
@@ -750,9 +765,9 @@ impl<'a, 'r> Generator<'a, 'r> {
         if let Some(g) = gold {
             if !hilly(self.grid.t[g]) {
                 let t = if is_desertish(self.grid.t[g]) {
-                    "DESERT_HILLS"
+                    TerrainType::DesertHills
                 } else {
-                    "HILLS"
+                    TerrainType::Hills
                 };
                 self.set(g, t);
             }
@@ -762,7 +777,13 @@ impl<'a, 'r> Generator<'a, 'r> {
         let wheat = self
             .ring(s, 2, 5)
             .into_iter()
-            .filter(|i| self.free(*i) && !matches!(self.grid.t[*i], "MOUNTAIN" | "DESERT_MOUNTAIN"))
+            .filter(|i| {
+                self.free(*i)
+                    && !matches!(
+                        self.grid.t[*i],
+                        TerrainType::Mountain | TerrainType::DesertMountain
+                    )
+            })
             .max_by_key(|i| {
                 let around = self
                     .grid
@@ -781,12 +802,12 @@ impl<'a, 'r> Generator<'a, 'r> {
                 )
             });
         if let Some(w) = wheat {
-            self.set(w, "PLAINS");
+            self.set(w, TerrainType::Plains);
             self.put(w, Res::Wheat);
             for j in self.grid.cardinal(w).collect::<Vec<_>>() {
                 let t = self.grid.t[j];
                 if !is_wet(t) && !self.reserved[j] && self.resources[j].is_none() {
-                    self.set(j, "PLAINS");
+                    self.set(j, TerrainType::Plains);
                     self.reserve(j);
                     self.farmland[j] = true;
                 }
@@ -964,7 +985,7 @@ impl<'a, 'r> Generator<'a, 'r> {
         }
         for (t, on_road) in self.grid.t.iter_mut().zip(road) {
             if on_road {
-                *t = road_tile(t);
+                *t = road_tile(*t);
             }
         }
     }
@@ -1005,13 +1026,16 @@ impl<'a, 'r> Generator<'a, 'r> {
 }
 
 /// The road version of a terrain: water becomes a bridge.
-fn road_tile(t: &'static str) -> &'static str {
+fn road_tile(t: TerrainType) -> TerrainType {
     match t {
         RIVER | FORD | WATER | BRIDGE => BRIDGE,
-        "DESERT" | "DESERT_HILLS" | "DESERT_MOUNTAIN" | "DESERT_ROAD" => "DESERT_ROAD",
-        "HILLS" | "HILLS_ROAD" => "HILLS_ROAD",
-        "MOUNTAIN" | "MOUNTAIN_ROAD" => "MOUNTAIN_ROAD",
-        _ => "PLAINS_ROAD",
+        TerrainType::Desert
+        | TerrainType::DesertHills
+        | TerrainType::DesertMountain
+        | TerrainType::DesertRoad => TerrainType::DesertRoad,
+        TerrainType::Hills | TerrainType::HillsRoad => TerrainType::HillsRoad,
+        TerrainType::Mountain | TerrainType::MountainRoad => TerrainType::MountainRoad,
+        _ => TerrainType::PlainsRoad,
     }
 }
 
@@ -1038,7 +1062,7 @@ impl Generated {
             format!("({x}, {y})")
         };
         let rows: Vec<Vec<&str>> = (0..g.h)
-            .map(|y| (0..g.w).map(|x| g.t[g.idx(x, y)]).collect())
+            .map(|y| (0..g.w).map(|x| g.t[g.idx(x, y)].as_str()).collect())
             .collect();
         let resources: Map<String, Value> = self
             .resources
@@ -1050,12 +1074,12 @@ impl Generated {
             .iter()
             .map(|[v, h, m]| {
                 let mut o = Map::new();
-                o.insert(key(*v), Value::from("VILLAGER"));
+                o.insert(key(*v), Value::from(UnitKind::Villager.as_str()));
                 if h != v {
                     o.insert(key(*h), Value::from("HERO"));
                 }
                 if m != v && m != h {
-                    o.insert(key(*m), Value::from("MILITIA"));
+                    o.insert(key(*m), Value::from(UnitKind::Militia.as_str()));
                 }
                 Value::Object(o)
             })

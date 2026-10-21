@@ -1,13 +1,14 @@
 //! Static game data (ARCHITECTURE.md §4, §24): record types and the `GameData` registry.
 //!
-//! Open sets (units, techs, civs, terrain) are keyed by string IDs so that adding a record needs
-//! no code change. Buildings are a closed enum because the placement and capture rules name them.
+//! Units, techs, civs, terrain and buildings are closed enums (`ids.rs`, `building.rs`); their
+//! stats are records in `data/*.ron`. Maps are an open set, keyed by a string ID.
 
 pub mod age;
 pub mod building;
 pub mod civ;
 mod flags;
 pub mod hero_power;
+mod ids;
 pub mod map;
 pub mod map_gen;
 pub mod random;
@@ -18,6 +19,7 @@ pub mod terrain;
 pub mod unit;
 
 pub use flags::{Flag, FlagSet};
+pub use ids::{CivId, TechId, TerrainType, UnitKind};
 pub use registry::{DataSources, GameData, LoadError};
 
 use serde::{Deserialize, Serialize};
@@ -108,22 +110,6 @@ macro_rules! string_id {
     };
 }
 
-string_id!(
-    /// A unit type, e.g. `"KNIGHTS"`. Keys `units.ron`.
-    UnitKind
-);
-string_id!(
-    /// A technology, e.g. `"IRON_CASTING"`. Keys `techs.ron`. System code never matches on it.
-    TechId
-);
-string_id!(
-    /// A civilization, e.g. `"FRANKS"`. Keys `civs.ron`.
-    CivId
-);
-string_id!(
-    /// A terrain type, e.g. `"PLAINS"`. Keys `terrain.ron`.
-    TerrainType
-);
 string_id!(
     /// A map, named after its file in `Maps/` without the extension, e.g. `"arabia"`.
     MapId

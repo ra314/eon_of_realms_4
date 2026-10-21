@@ -13,6 +13,7 @@
 
 use super::grid::{Idx, UNREACHED, cheapest, trace};
 use super::{FORD, Generator, MapStyle, RIVER, Res, WATER, is_desertish, is_wet};
+use crate::data::TerrainType;
 
 impl Generator<'_, '_> {
     /// Carves the style's landmark; its name, or `None` if the map has no room for it.
@@ -73,13 +74,13 @@ impl Generator<'_, '_> {
                 let core = d.abs() <= 1;
                 let t_new = match (in_pass, core, desert) {
                     // The pass: a road through the core, open hills beside it.
-                    (true, true, _) if passes.contains(&t) => "MOUNTAIN_ROAD",
-                    (true, _, true) => "DESERT_HILLS",
-                    (true, _, false) => "HILLS",
-                    (false, true, true) => "DESERT_MOUNTAIN",
-                    (false, true, false) => "MOUNTAIN",
-                    (false, false, true) => "DESERT_HILLS",
-                    (false, false, false) => "HILLS",
+                    (true, true, _) if passes.contains(&t) => TerrainType::MountainRoad,
+                    (true, _, true) => TerrainType::DesertHills,
+                    (true, _, false) => TerrainType::Hills,
+                    (false, true, true) => TerrainType::DesertMountain,
+                    (false, true, false) => TerrainType::Mountain,
+                    (false, false, true) => TerrainType::DesertHills,
+                    (false, false, false) => TerrainType::Hills,
                 };
                 self.set(i, t_new);
             }
@@ -90,9 +91,9 @@ impl Generator<'_, '_> {
                         && !is_wet(self.grid.t[i])
                     {
                         let road = if is_desertish(self.grid.t[i]) {
-                            "DESERT_ROAD"
+                            TerrainType::DesertRoad
                         } else {
-                            "HILLS_ROAD"
+                            TerrainType::HillsRoad
                         };
                         self.set(i, road);
                     }
@@ -197,7 +198,7 @@ impl Generator<'_, '_> {
                     >= 2
                 && self.jitter(i).is_multiple_of(3)
             {
-                self.set(i, "SWAMP");
+                self.set(i, TerrainType::Swamp);
             }
         }
         carved > 0
@@ -293,9 +294,9 @@ impl Generator<'_, '_> {
         let (shore, d, run) = options[self.pick(options.len())];
         let (sx, sy) = self.grid.xy(shore);
         let land = if is_desertish(self.grid.t[shore]) {
-            "DESERT"
+            TerrainType::Desert
         } else {
-            "PLAINS"
+            TerrainType::Plains
         };
         // Out to sea, the chain stops short of the edge; across a lake it reaches the far shore.
         let length = if lake { run } else { run.min(13) - 1 };
@@ -332,7 +333,7 @@ impl Generator<'_, '_> {
             self.put(i, Res::Relic);
             self.reserve(i);
             if let Some(g) = self.grid.cardinal(i).find(|j| self.grid.t[*j] == land) {
-                self.set(g, "HILLS");
+                self.set(g, TerrainType::Hills);
                 self.put(g, Res::Gold);
                 self.reserve(g);
             }
@@ -361,9 +362,9 @@ impl Generator<'_, '_> {
                     self.set(i, WATER);
                 } else if d2 <= r * r {
                     let t = if self.jitter(i).is_multiple_of(5) {
-                        "FOREST"
+                        TerrainType::Forest
                     } else {
-                        "PLAINS"
+                        TerrainType::Plains
                     };
                     self.set(i, t);
                 } else if d2 <= (r + 2) * (r + 2) {
@@ -373,7 +374,7 @@ impl Generator<'_, '_> {
                         dx.abs() * 2 > dy.abs()
                     };
                     if wall {
-                        self.set(i, "DESERT_MOUNTAIN");
+                        self.set(i, TerrainType::DesertMountain);
                     }
                 }
             }

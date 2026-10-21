@@ -512,7 +512,7 @@ impl Frontend {
             .map(|(kind, cost, check)| {
                 let cmd = Command::TrainUnit {
                     building_id: id,
-                    kind: kind.clone(),
+                    kind: kind,
                 };
                 json!({
                     "kind": kind.as_str(),
@@ -525,20 +525,21 @@ impl Frontend {
             .collect();
         let p = s.player(b.owner);
         let mut techs: Vec<_> = d.techs.values().filter(|t| t.building == b.kind).collect();
-        techs.sort_by_key(|t| (t.min_age, t.id.clone()));
+        techs.sort_by_key(|t| (t.min_age, t.id));
         let research: Vec<Value> = techs
             .into_iter()
             .map(|t| {
                 let cmd = Command::StartResearch {
                     building_id: id,
-                    tech_id: t.id.clone(),
+                    tech_id: t.id,
                 };
-                let pending = matches!(&p.pending_research, Some(r) if r.kind == PendingKind::Tech(t.id.clone()));
+                let pending =
+                    matches!(&p.pending_research, Some(r) if r.kind == PendingKind::Tech(t.id));
                 json!({
                     "tech": t.id.as_str(),
                     "name": pretty(t.id.as_str()),
                     "age": t.min_age,
-                    "cost": effective_cost(s, d, b.owner, &CostKind::Research(t.id.clone())),
+                    "cost": effective_cost(s, d, b.owner, &CostKind::Research(t.id)),
                     "researched": p.researched_techs.contains(&t.id),
                     "pending": pending,
                     "error": validate_command(s, d, &cmd).err().map(|e| e.to_string()),
@@ -784,10 +785,10 @@ mod tests {
             mode: MatchMode::Hotseat,
             map_id: Some(MapId::new("arabia")),
             map_seed: 0,
-            player_configs: ["FRANKS", "BRITONS"]
+            player_configs: [CivId::Franks, CivId::Britons]
                 .iter()
-                .map(|c| PlayerConfig {
-                    civ: CivId::new(c),
+                .map(|&civ| PlayerConfig {
+                    civ,
                     is_ai: false,
                     personality: None,
                     difficulty: None,

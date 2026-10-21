@@ -289,7 +289,7 @@ pub fn training_offer(
             .values()
             .any(|u| u.owner == player.id && data.units[&u.kind].is_hero);
         if !alive {
-            offer.push(hero.clone());
+            offer.push(*hero);
         }
     }
     offer
@@ -318,11 +318,11 @@ pub fn refresh_market_offer(
             &pool.regular
         };
         let left: Vec<&UnitKind> = list.iter().filter(|k| !picked.contains(k)).collect();
-        let unit = left[prng.pick_one(left.len() as u32) as usize].clone();
+        let unit = *left[prng.pick_one(left.len() as u32) as usize];
         picked.push(unit);
     }
     Some(MarketOffer {
-        units: [picked[0].clone(), picked[1].clone(), picked[2].clone()],
+        units: [picked[0], picked[1], picked[2]],
     })
 }
 
@@ -339,7 +339,7 @@ pub fn train_cost(
         building.owner,
         &CostKind::Train {
             building: building.kind,
-            unit: unit.clone(),
+            unit: *unit,
         },
     )
 }

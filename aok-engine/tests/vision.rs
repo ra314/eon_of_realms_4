@@ -4,6 +4,7 @@ mod common;
 
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
+use aok_engine::data::{CivId, TechId, UnitKind};
 use aok_engine::state::{VisibilityState as V, VisibilityState};
 use aok_engine::systems::vision::{recompute_visibility, sight_tiles, tiles_in_sight, unit_sight};
 use common::*;
@@ -53,13 +54,13 @@ fn sight_spends_terrain_sight_cost_per_tile() {
 #[test]
 fn units_see_further_from_hills_and_with_sight_techs() {
     let mut f = fixture();
-    let m = f.unit("MILITIA", P0, 7, 7); // on hills: +2
+    let m = f.unit(UnitKind::Militia, P0, 7, 7); // on hills: +2
     let u = &f.state.units[&m];
     assert_eq!(unit_sight(&f.state, data(), u, true), 9);
     assert_eq!(unit_sight(&f.state, data(), u, false), 7);
-    f.research(P0, "TRACKING"); // Infantry +2
+    f.research(P0, TechId::Tracking); // Infantry +2
     assert_eq!(unit_sight(&f.state, data(), &f.state.units[&m], true), 11);
-    let s = f.unit("SCOUT_CAVALRY", P0, 0, 0);
+    let s = f.unit(UnitKind::ScoutCavalry, P0, 0, 0);
     assert_eq!(unit_sight(&f.state, data(), &f.state.units[&s], true), 10);
 }
 
@@ -70,14 +71,14 @@ fn buildings_see_and_town_scouts_extends_town_centers() {
     let team = f.state.team_of(P0);
     assert!(tiles_in_sight(&f.state, data(), team).contains(&t(3, 0)));
     assert!(!tiles_in_sight(&f.state, data(), team).contains(&t(5, 0)));
-    f.research(P0, "TOWN_SCOUTS"); // +4: 11 points, 5 tiles
+    f.research(P0, TechId::TownScouts); // +4: 11 points, 5 tiles
     assert!(tiles_in_sight(&f.state, data(), team).contains(&t(5, 0)));
 }
 
 #[test]
 fn seen_tiles_turn_to_fog_and_unseen_ones_stay_black() {
     let mut f = fixture();
-    let m = f.unit("MILITIA", P0, 0, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
     let team = f.state.team_of(P0);
     let v = recompute_visibility(&f.state, data(), team);
     let get = |v: &aok_engine::state::VisibilityMap, x, y| v.get(&f.state.map, t(x, y));
@@ -95,12 +96,12 @@ fn seen_tiles_turn_to_fog_and_unseen_ones_stay_black() {
 
 #[test]
 fn blackmap_and_fog_are_independent_options() {
-    let mut cfg = config(&["FRANKS", "BRITONS"]);
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
     cfg.blackmap = false;
     let rows = open_map();
     let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
     let mut f = Fixture::with_config(&rows, cfg.clone());
-    f.unit("MILITIA", P0, 0, 0);
+    f.unit(UnitKind::Militia, P0, 0, 0);
     let team = f.state.team_of(P0);
     let v = recompute_visibility(&f.state, data(), team);
     assert_eq!(v.get(&f.state.map, t(14, 14)), V::FogOfWar); // explored from the start
@@ -108,14 +109,14 @@ fn blackmap_and_fog_are_independent_options() {
     // Neither: everything visible.
     cfg.fog_of_war = false;
     let mut g = Fixture::with_config(&rows, cfg);
-    g.unit("MILITIA", P0, 0, 0);
+    g.unit(UnitKind::Militia, P0, 0, 0);
     let v = recompute_visibility(&g.state, data(), team);
     assert!(v.tiles.iter().all(|t| *t == VisibilityState::Visible));
 }
 
 #[test]
 fn allies_share_vision_and_enemies_do_not() {
-    let mut cfg = config(&["FRANKS", "BRITONS", "MONGOLS"]);
+    let mut cfg = config(&[CivId::Franks, CivId::Britons, CivId::Mongols]);
     cfg.player_configs[0].team = 1;
     cfg.player_configs[2].team = 1;
     let rows = open_map();
@@ -125,8 +126,8 @@ fn allies_share_vision_and_enemies_do_not() {
         .push(map.starting_positions[0].clone());
     let state = aok_engine::state::GameState::new(cfg, &map, data()).unwrap();
     let mut f = Fixture { state };
-    f.unit("MILITIA", aok_engine::state::PlayerId(2), 14, 14);
-    f.unit("MILITIA", P1, 0, 14);
+    f.unit(UnitKind::Militia, aok_engine::state::PlayerId(2), 14, 14);
+    f.unit(UnitKind::Militia, P1, 0, 14);
     let seen = tiles_in_sight(&f.state, data(), f.state.team_of(P0));
     assert!(seen.contains(&t(14, 13)) && !seen.contains(&t(0, 13)));
 }
@@ -140,7 +141,7 @@ fn spies_reveal_enemy_town_center_complexes_and_towers() {
     f.building(BuildingKind::Tower, P1, 2, 13);
     let team = f.state.team_of(P0);
     assert!(tiles_in_sight(&f.state, data(), team).is_empty());
-    f.research(P0, "SPIES");
+    f.research(P0, TechId::Spies);
     let seen = tiles_in_sight(&f.state, data(), team);
     assert_eq!(seen, [t(12, 11), t(12, 12), t(2, 13)].into_iter().collect());
 }

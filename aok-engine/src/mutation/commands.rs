@@ -201,7 +201,7 @@ pub(super) fn check(
         } => {
             let b = own_building(state, *building_id)?;
             can_research(state, data, b, tech_id)?;
-            let cost = effective_cost(state, data, b.owner, &CostKind::Research(tech_id.clone()));
+            let cost = effective_cost(state, data, b.owner, &CostKind::Research(*tech_id));
             afford(state, cost)?;
             Ok(Checked::Research { cost })
         }
@@ -326,14 +326,14 @@ pub(super) fn apply(
         }
         (Command::TrainUnit { kind, .. }, Checked::Train { building, cost }) => {
             pay(state, cost);
-            train(state, data, building, kind.clone());
+            train(state, data, building, *kind);
             refresh_visibility(state, data, events);
         }
         (Command::StartResearch { tech_id, .. }, Checked::Research { cost }) => {
             pay(state, cost);
             let round = state.round_number;
             state.players[state.active_player.index()].pending_research = Some(PendingResearch {
-                kind: PendingKind::Tech(tech_id.clone()),
+                kind: PendingKind::Tech(*tech_id),
                 ready_after: round,
                 paid: cost,
             });

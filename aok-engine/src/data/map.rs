@@ -182,10 +182,11 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
         .game_map
         .into_iter()
         .flatten()
-        // Share the terrain table's ids, so tiles of one terrain point at one string.
         .map(|name| {
-            let t = TerrainType::new(&name);
-            data.terrain.get_key_value(&t).map_or(t, |(k, _)| k.clone())
+            TerrainType::from_name(&name).unwrap_or_else(|| {
+                p.push(format!("unknown terrain {name}"));
+                TerrainType::Plains
+            })
         })
         .collect();
     for t in tiles.iter().collect::<BTreeSet<_>>() {
@@ -268,8 +269,11 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
                 MapObjectKind::Hero
             } else if let Ok(b) = ron::from_str::<BuildingKind>(name) {
                 MapObjectKind::Building(b)
+            } else if let Some(u) = UnitKind::from_name(name) {
+                MapObjectKind::Unit(u)
             } else {
-                MapObjectKind::Unit(UnitKind::new(name))
+                p.push(format!("{ctx}: unknown unit {name}"));
+                continue;
             };
             match &kind {
                 MapObjectKind::Building(b) => match data.buildings.get(b) {

@@ -4,7 +4,7 @@ use super::{manhattan, visible_to};
 use crate::data::building::BuildingKind;
 use crate::data::tech::{StatKind, TechEffect};
 use crate::data::unit::{Ability, UnitRecord};
-use crate::data::{Age, GameData};
+use crate::data::{Age, GameData, UnitKind};
 use crate::modifier::stack::unit_matches;
 use crate::state::{BuildingId, GameState, UnitId, UnitInstance};
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,12 @@ const CONVERT_IMPERIAL_PENALTY: i32 = 20;
 const CONVERT_HARD_TARGET_PENALTY: i32 = 10;
 const CONVERT_RELIC_BONUS: i32 = 15;
 /// Units 10 points harder to convert (ROM `Monk::TryConvert`).
-const HARD_TO_CONVERT: &[&str] = &[
-    "CHAMPIONS",
-    "PALADINS",
-    "TREBUCHET",
-    "WAR_WOLF",
-    "HAND_CANNONEERS",
+const HARD_TO_CONVERT: &[UnitKind] = &[
+    UnitKind::Champions,
+    UnitKind::Paladins,
+    UnitKind::Trebuchet,
+    UnitKind::WarWolf,
+    UnitKind::HandCannoneers,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -147,7 +147,7 @@ pub fn convert_chance(
     if target.age_bits.contains(Age::Imperial) {
         chance -= CONVERT_IMPERIAL_PENALTY;
     }
-    if HARD_TO_CONVERT.contains(&target.kind.as_str()) {
+    if HARD_TO_CONVERT.contains(&target.kind) {
         chance -= CONVERT_HARD_TARGET_PENALTY;
     }
     if monk.carried_relic {

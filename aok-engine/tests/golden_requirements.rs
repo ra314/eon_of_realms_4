@@ -13,6 +13,7 @@ use aok_engine::data::tech::{
 use aok_engine::data::terrain::TerrainSpecial;
 use aok_engine::data::unit::{Ability, UnitType};
 use aok_engine::data::{Age, GameData, TechId, UnitKind};
+use aok_engine::data::{CivId, TerrainType};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -80,7 +81,7 @@ fn ident(s: &str) -> String {
 }
 
 fn unit(s: &str) -> UnitKind {
-    UnitKind::new(&ident(s))
+    UnitKind::from_name(&ident(s)).unwrap_or_else(|| panic!("not a unit: {s:?}"))
 }
 
 fn building(s: &str) -> BuildingKind {
@@ -128,7 +129,7 @@ fn terrain_matches_section_4_2() {
     let rows = table("### 4.2 Terrain Types", 1);
     assert_eq!(rows.len(), DATA.terrain.len());
     for r in rows {
-        let t = &DATA.terrain[&aok_engine::data::TerrainType::new(&r[0])];
+        let t = &DATA.terrain[&TerrainType::from_name(&r[0]).unwrap()];
         let speed = (r[1] != "—").then(|| num(&r[1]) as u8);
         assert_eq!(t.speed_cost, speed, "{} speed", r[0]);
         assert_eq!(i32::from(t.sight_cost), num(&r[2]), "{} sight", r[0]);
@@ -205,17 +206,23 @@ fn units_match_section_7_5() {
 #[test]
 fn locked_units_match_the_unlock_paragraph() {
     // REQUIREMENTS.md §7.5, the paragraph after the table.
-    let expected: BTreeMap<&str, Vec<(&str, u8)>> = BTreeMap::from([
-        ("CHAMPIONS", vec![("ARENA", 2)]),
-        ("PALADINS", vec![("SQUIRES", 2)]),
-        ("HAND_CANNONEERS", vec![("CHEMISTRY", 2)]),
-        ("BOMBARD_CANNONS", vec![("CHEMISTRY", 1), ("SIEGE_ENG", 1)]),
-        ("SIEGE_RAMS", vec![("SIEGE_ENG", 2)]),
-        ("HEAVY_SCORPIONS", vec![("SIEGE_ENG", 2)]),
-        ("TREBUCHET", vec![("SIEGE_ENG", 2)]),
-        ("WAR_WOLF", vec![("SIEGE_ENG", 2)]),
-        ("DARK_RAM", vec![("SIEGE_ENG", 2)]),
-        ("MONS_MEG", vec![("CHEMISTRY", 1), ("SIEGE_ENG", 1)]),
+    let expected: BTreeMap<UnitKind, Vec<(TechId, u8)>> = BTreeMap::from([
+        (UnitKind::Champions, vec![(TechId::Arena, 2)]),
+        (UnitKind::Paladins, vec![(TechId::Squires, 2)]),
+        (UnitKind::HandCannoneers, vec![(TechId::Chemistry, 2)]),
+        (
+            UnitKind::BombardCannons,
+            vec![(TechId::Chemistry, 1), (TechId::SiegeEng, 1)],
+        ),
+        (UnitKind::SiegeRams, vec![(TechId::SiegeEng, 2)]),
+        (UnitKind::HeavyScorpions, vec![(TechId::SiegeEng, 2)]),
+        (UnitKind::Trebuchet, vec![(TechId::SiegeEng, 2)]),
+        (UnitKind::WarWolf, vec![(TechId::SiegeEng, 2)]),
+        (UnitKind::DarkRam, vec![(TechId::SiegeEng, 2)]),
+        (
+            UnitKind::MonsMeg,
+            vec![(TechId::Chemistry, 1), (TechId::SiegeEng, 1)],
+        ),
     ]);
     let para = line_after("### 7.5 Unit Data Table", "Tech-gated units");
     assert!(
@@ -240,8 +247,8 @@ fn locked_units_match_the_unlock_paragraph() {
         .into_iter()
         .map(|(u, v)| {
             (
-                u.to_owned(),
-                v.into_iter().map(|(t, p)| (t.to_owned(), p)).collect(),
+                u.to_string(),
+                v.into_iter().map(|(t, p)| (t.to_string(), p)).collect(),
             )
         })
         .collect();
@@ -328,7 +335,7 @@ fn rosters_match_section_5_2a() {
             }
             for (cell, age) in r[1..].iter().zip(ages) {
                 for (u, techs) in roster_cell(cell) {
-                    expected.entry((kind, *age)).or_default().insert(u.clone());
+                    expected.entry((kind, *age)).or_default().insert(u);
                     if !techs.is_empty() {
                         gates.insert(u, techs);
                     }
@@ -379,7 +386,7 @@ fn castle_roster_matches_section_5_3a() {
     let specials: Vec<&UnitKind> = DATA.civs.values().map(|c| &c.special_unit).collect();
     let elites: Vec<&UnitKind> = DATA.civs.values().map(|c| &c.special_unit_elite).collect();
     let mut want_castle: BTreeSet<&UnitKind> = specials.into_iter().collect();
-    let longswords = UnitKind::new("LONGSWORDSMEN");
+    let longswords = UnitKind::Longswordsmen;
     want_castle.insert(&longswords);
     assert_eq!(
         castle[&Age::Castle].iter().collect::<BTreeSet<_>>(),
@@ -388,12 +395,11 @@ fn castle_roster_matches_section_5_3a() {
 
     let mut want_imperial: BTreeSet<&UnitKind> = elites.into_iter().collect();
     let extra = [
-        "DOUBLE_HANDED_SWORDSMEN",
-        "TREBUCHET",
-        "DOPPLEHANDERS",
-        "WAR_WOLF",
-    ]
-    .map(UnitKind::new);
+        UnitKind::DoubleHandedSwordsmen,
+        UnitKind::Trebuchet,
+        UnitKind::Dopplehanders,
+        UnitKind::WarWolf,
+    ];
     want_imperial.extend(extra.iter());
     assert_eq!(
         castle[&Age::Imperial].iter().collect::<BTreeSet<_>>(),
@@ -425,7 +431,7 @@ fn market_pools_match_section_5_9() {
             .units
             .values()
             .filter(|u| u.is_mercenary && u.ages.contains(a))
-            .map(|u| u.kind.clone())
+            .map(|u| u.kind)
             .collect();
         let want = if r[2].starts_with("none") {
             Vec::new()
@@ -457,7 +463,7 @@ fn ages_match_section_3_2() {
 #[test]
 fn civ_cost_deltas_match_section_2_2() {
     for r in table("#### Cost Deltas", 1) {
-        let civ = &DATA.civs[&aok_engine::data::CivId::new(&ident(&r[0]))];
+        let civ = &DATA.civs[&CivId::from_name(&ident(&r[0])).unwrap()];
         let mut expected = BTreeSet::new();
         for (cell, unit_delta) in [(&r[1], -10), (&r[2], 20)] {
             for item in list(cell) {
@@ -491,7 +497,7 @@ fn civ_cost_deltas_match_section_2_2() {
 #[test]
 fn civ_resource_bonuses_match_section_2_1() {
     for r in table("### 2.1 Playable Civilizations", 0) {
-        let civ = &DATA.civs[&aok_engine::data::CivId::new(&ident(&r[0]))];
+        let civ = &DATA.civs[&CivId::from_name(&ident(&r[0])).unwrap()];
         let expected = match r[3].as_str() {
             "Gold income +5%" => ResourceBonus::GoldIncomePct { pct: 5 },
             "Food income +5%" => ResourceBonus::FoodIncomePct { pct: 5 },
@@ -547,7 +553,7 @@ fn normalize(effects: &[TechEffect]) -> Vec<String> {
                     out.push(format!(
                         "{:?}",
                         TechEffect::UnitStatPct {
-                            target: UnitTargetPredicate::Kinds(vec![k.clone()]),
+                            target: UnitTargetPredicate::Kinds(vec![*k]),
                             stat: *stat,
                             pct: *pct,
                         }
@@ -579,12 +585,12 @@ fn normalize(effects: &[TechEffect]) -> Vec<String> {
 
 /// Expected effects from the §11.2 effect text. Regular phrasings are parsed; the rest are
 /// transcribed from the text (and §6.4, §7.5, §9.5 where it points there).
-fn expected_tech_effects(id: &str, text: &str) -> Vec<TechEffect> {
+fn expected_tech_effects(id: TechId, text: &str) -> Vec<TechEffect> {
     use TechEffect::*;
     use UnitTargetPredicate::*;
     let ty = |s: &str| unit_type(&s.to_uppercase());
-    let kinds = |names: &[&str]| Kinds(names.iter().map(|n| UnitKind::new(n)).collect());
-    let monks = || kinds(&["MONKS", "ELITE_MONKS"]);
+    let kinds = |names: &[UnitKind]| Kinds(names.to_vec());
+    let monks = || kinds(&[UnitKind::Monks, UnitKind::EliteMonks]);
 
     let words: Vec<&str> = text.split_whitespace().collect();
     match words.as_slice() {
@@ -662,34 +668,31 @@ fn expected_tech_effects(id: &str, text: &str) -> Vec<TechEffect> {
     }
     let tc = BuildingKind::TownCenter;
     let sight = aok_engine::data::tech::SightTarget::Building(tc);
-    let unlock = |u: &str, points| UnlockUnit {
-        unit: UnitKind::new(u),
-        points,
-    };
+    let unlock = |unit, points| UnlockUnit { unit, points };
     let (expected_text, effects): (&str, Vec<TechEffect>) = match id {
-        "LOOM" => (
+        TechId::Loom => (
             "All Villagers +50% DEF",
             vec![UnitStatPct {
-                target: kinds(&["VILLAGER"]),
+                target: kinds(&[UnitKind::Villager]),
                 stat: StatKind::Def,
                 pct: 50,
             }],
         ),
-        "TOWN_SCOUTS" => (
+        TechId::TownScouts => (
             "Town Centers +4 sight",
             vec![SightBonus {
                 target: sight,
                 delta: 4,
             }],
         ),
-        "LEATHER_SOLES" => (
+        TechId::LeatherSoles => (
             "All Villagers +1 move",
             vec![MoveBonus {
-                target: kinds(&["VILLAGER"]),
+                target: kinds(&[UnitKind::Villager]),
                 delta: 1,
             }],
         ),
-        "TOWN_WATCH" | "TOWN_PATROL" => (
+        TechId::TownWatch | TechId::TownPatrol => (
             "TC +20% DEF, +2 sight",
             vec![
                 BuildingDefPct {
@@ -702,14 +705,14 @@ fn expected_tech_effects(id: &str, text: &str) -> Vec<TechEffect> {
                 },
             ],
         ),
-        "TRACKING" => (
+        TechId::Tracking => (
             "All Infantry +2 sight",
             vec![SightBonus {
                 target: aok_engine::data::tech::SightTarget::Units(Type(UnitType::Inf)),
                 delta: 2,
             }],
         ),
-        "CARTOGRAPHY" => (
+        TechId::Cartography => (
             "INF, RGD, CAV, SIEGE units +1 sight",
             [UnitType::Inf, UnitType::Rgd, UnitType::Cav, UnitType::Siege]
                 .map(|t| SightBonus {
@@ -718,36 +721,36 @@ fn expected_tech_effects(id: &str, text: &str) -> Vec<TechEffect> {
                 })
                 .into(),
         ),
-        "MERCHANTS" => (
+        TechId::Merchants => (
             "Market hire surcharge -25 gold (§5.9)",
             vec![MarketSurchargeDelta { gold: -25 }],
         ),
-        "MURDER_HOLES" => (
+        TechId::MurderHoles => (
             "Tower +25% DEF",
             vec![BuildingDefPct {
                 target: aok_engine::data::tech::BuildingTargetPredicate::Kind(BuildingKind::Tower),
                 pct: 25,
             }],
         ),
-        "MASONRY" | "ARCHITECTURE" => (
+        TechId::Masonry | TechId::Architecture => (
             "All buildings +5% DEF",
             vec![BuildingDefPct {
                 target: aok_engine::data::tech::BuildingTargetPredicate::All,
                 pct: 5,
             }],
         ),
-        "HOARDINGS" => (
+        TechId::Hoardings => (
             "Castle +35% DEF",
             vec![BuildingDefPct {
                 target: aok_engine::data::tech::BuildingTargetPredicate::Kind(BuildingKind::Castle),
                 pct: 35,
             }],
         ),
-        "SPIES" => (
+        TechId::Spies => (
             "Enemy Town Centers permanently sighted (§15.2)",
             vec![Spies],
         ),
-        "ILLUMINATION" => (
+        TechId::Illumination => (
             "Relic gold income +50%",
             vec![IncomePct {
                 target: aok_engine::data::tech::IncomeTarget::Relics,
@@ -755,57 +758,57 @@ fn expected_tech_effects(id: &str, text: &str) -> Vec<TechEffect> {
             }],
         ),
         // §9.5 and ARCHITECTURE.md §7.3.
-        "FLAMING_ARROWS" => (
+        TechId::FlamingArrows => (
             "",
             vec![AtkVsBuildingsPct {
                 target: Type(UnitType::Rgd),
                 pct: 50,
             }],
         ),
-        "SAPPERS" => (
+        TechId::Sappers => (
             "",
             vec![AtkVsBuildingsPct {
                 target: Type(UnitType::Inf),
                 pct: 17,
             }],
         ),
-        "BALLISTICS" => (
+        TechId::Ballistics => (
             "",
             vec![UnitStatPct {
                 target: kinds(&[
-                    "ONAGERS",
-                    "SCORPIONS",
-                    "HEAVY_SCORPIONS",
-                    "BOMBARD_CANNONS",
-                    "TREBUCHET",
-                    "WAR_WOLF",
-                    "MONS_MEG",
+                    UnitKind::Onagers,
+                    UnitKind::Scorpions,
+                    UnitKind::HeavyScorpions,
+                    UnitKind::BombardCannons,
+                    UnitKind::Trebuchet,
+                    UnitKind::WarWolf,
+                    UnitKind::MonsMeg,
                 ]),
                 stat: StatKind::Atk,
                 pct: 25,
             }],
         ),
         // §7.5, the unlock paragraph.
-        "ARENA" => ("Unlocks Champions", vec![unlock("CHAMPIONS", 2)]),
-        "SQUIRES" => ("Unlocks Paladins", vec![unlock("PALADINS", 2)]),
-        "CHEMISTRY" => (
+        TechId::Arena => ("Unlocks Champions", vec![unlock(UnitKind::Champions, 2)]),
+        TechId::Squires => ("Unlocks Paladins", vec![unlock(UnitKind::Paladins, 2)]),
+        TechId::Chemistry => (
             "",
             vec![
-                unlock("HAND_CANNONEERS", 2),
-                unlock("BOMBARD_CANNONS", 1),
-                unlock("MONS_MEG", 1),
+                unlock(UnitKind::HandCannoneers, 2),
+                unlock(UnitKind::BombardCannons, 1),
+                unlock(UnitKind::MonsMeg, 1),
             ],
         ),
-        "SIEGE_ENG" => (
+        TechId::SiegeEng => (
             "",
             vec![
-                unlock("HEAVY_SCORPIONS", 2),
-                unlock("SIEGE_RAMS", 2),
-                unlock("TREBUCHET", 2),
-                unlock("WAR_WOLF", 2),
-                unlock("DARK_RAM", 2),
-                unlock("BOMBARD_CANNONS", 1),
-                unlock("MONS_MEG", 1),
+                unlock(UnitKind::HeavyScorpions, 2),
+                unlock(UnitKind::SiegeRams, 2),
+                unlock(UnitKind::Trebuchet, 2),
+                unlock(UnitKind::WarWolf, 2),
+                unlock(UnitKind::DarkRam, 2),
+                unlock(UnitKind::BombardCannons, 1),
+                unlock(UnitKind::MonsMeg, 1),
             ],
         ),
         _ => panic!("{id}: no expected effects for {text:?}"),
@@ -844,7 +847,7 @@ fn techs_match_section_11_2() {
         ("#### Imperial Age", Age::Imperial),
     ] {
         for r in table(heading, 0) {
-            let id = TechId::new(&r[0]);
+            let id = TechId::from_name(&r[0]).unwrap_or_else(|| panic!("not a tech: {}", r[0]));
             let t = DATA
                 .techs
                 .get(&id)
@@ -854,7 +857,10 @@ fn techs_match_section_11_2() {
             assert_eq!((t.cost_food, t.cost_gold), pair(&r[2]), "{id} cost");
             assert_eq!(
                 normalize(&t.effects),
-                normalize(&expected_tech_effects(&r[0], &r[3])),
+                normalize(&expected_tech_effects(
+                    TechId::from_name(&r[0]).unwrap(),
+                    &r[3]
+                )),
                 "{id} effects"
             );
             seen.insert(id);
@@ -871,12 +877,15 @@ fn economy_techs_match_section_13_4() {
         .unwrap();
     let listed = row[1].split_once(':').unwrap().1;
     let listed = &listed[..listed.find('(').unwrap()];
-    let expected: BTreeSet<TechId> = list(listed).iter().map(|t| TechId::new(t)).collect();
+    let expected: BTreeSet<TechId> = list(listed)
+        .iter()
+        .map(|t| TechId::from_name(t).unwrap())
+        .collect();
     let actual: BTreeSet<TechId> = DATA
         .techs
         .values()
         .filter(|t| t.economy)
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect();
     assert_eq!(actual, expected);
 }
@@ -989,7 +998,7 @@ fn events_match_section_12_1() {
             "Birth Boom" => (
                 RandomEventKind::BirthBoom,
                 SpawnOnTownCenters {
-                    unit: UnitKind::new("VILLAGER"),
+                    unit: UnitKind::Villager,
                 },
                 "One Villager on every own completed Town Center",
             ),
@@ -1023,14 +1032,14 @@ fn events_match_section_12_1() {
 #[test]
 fn hero_powers_match_section_8_3() {
     for (heading, civ) in [
-        ("**Joan of Arc (Franks)**", "FRANKS"),
-        ("**Minamoto no Yoshitsune (Japanese)**", "JAPANESE"),
-        ("**Genghis Khan (Mongols)**", "MONGOLS"),
-        ("**Saladin (Saracens)**", "SARACENS"),
-        ("**Richard the Lionheart (Britons)**", "BRITONS"),
+        ("**Joan of Arc (Franks)**", CivId::Franks),
+        ("**Minamoto no Yoshitsune (Japanese)**", CivId::Japanese),
+        ("**Genghis Khan (Mongols)**", CivId::Mongols),
+        ("**Saladin (Saracens)**", CivId::Saracens),
+        ("**Richard the Lionheart (Britons)**", CivId::Britons),
     ] {
         let rows = table(heading, 0);
-        let powers = &DATA.hero_powers[&aok_engine::data::CivId::new(civ)];
+        let powers = &DATA.hero_powers[&civ];
         assert_eq!(rows.len(), powers.len(), "{civ}");
         for (r, p) in rows.iter().zip(powers) {
             let ctx = format!("{civ} {}", r[0]);
@@ -1146,7 +1155,7 @@ fn hero_powers_match_section_8_3() {
         }
     }
     // The Pillage target named in the text.
-    let pillage = &DATA.hero_powers[&aok_engine::data::CivId::new("JAPANESE")][0];
+    let pillage = &DATA.hero_powers[&aok_engine::data::CivId::Japanese][0];
     let target = MatchupTarget::Buildings(vec![
         BuildingKind::Mill,
         BuildingKind::Mine,

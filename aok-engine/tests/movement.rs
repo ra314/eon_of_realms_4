@@ -3,6 +3,7 @@
 
 mod common;
 
+use aok_engine::data::TechId;
 use aok_engine::data::UnitKind;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
@@ -24,13 +25,8 @@ fn t(x: u16, y: u16) -> TilePos {
     TilePos::new(x, y)
 }
 
-fn cost(f: &Fixture, unit: &str, x: u16, y: u16) -> Option<u32> {
-    tile_move_cost(
-        &f.state,
-        data(),
-        &data().units[&UnitKind::new(unit)],
-        t(x, y),
-    )
+fn cost(f: &Fixture, unit: UnitKind, x: u16, y: u16) -> Option<u32> {
+    tile_move_cost(&f.state, data(), &data().units[&unit], t(x, y))
 }
 
 /// Everything but `(x, y)` visible to every team.
@@ -45,27 +41,27 @@ fn hide(f: &mut Fixture, x: u16, y: u16) {
 #[test]
 fn tile_costs_follow_terrain_type_and_buildings() {
     let mut f = Fixture::new(MAP);
-    assert_eq!(cost(&f, "MILITIA", 0, 0), Some(2));
-    assert_eq!(cost(&f, "MILITIA", 1, 1), Some(3));
-    assert_eq!(cost(&f, "MILITIA", 3, 1), Some(4));
-    assert_eq!(cost(&f, "MILITIA", 5, 1), Some(1));
-    assert_eq!(cost(&f, "MILITIA", 6, 1), None); // ocean
+    assert_eq!(cost(&f, UnitKind::Militia, 0, 0), Some(2));
+    assert_eq!(cost(&f, UnitKind::Militia, 1, 1), Some(3));
+    assert_eq!(cost(&f, UnitKind::Militia, 3, 1), Some(4));
+    assert_eq!(cost(&f, UnitKind::Militia, 5, 1), Some(1));
+    assert_eq!(cost(&f, UnitKind::Militia, 6, 1), None); // ocean
     // SCOUT pays 2 on rough terrain, but cavalry still cannot enter swamp.
-    assert_eq!(cost(&f, "SCOUT_CAVALRY", 3, 1), Some(2));
-    assert_eq!(cost(&f, "SCOUT_CAVALRY", 4, 1), None);
-    assert_eq!(cost(&f, "KNIGHTS", 3, 1), Some(4));
+    assert_eq!(cost(&f, UnitKind::ScoutCavalry, 3, 1), Some(2));
+    assert_eq!(cost(&f, UnitKind::ScoutCavalry, 4, 1), None);
+    assert_eq!(cost(&f, UnitKind::Knights, 3, 1), Some(4));
     // Siege is blocked by mountain and swamp, unless a building is on the tile, which costs 1.
-    assert_eq!(cost(&f, "ONAGERS", 3, 1), None);
+    assert_eq!(cost(&f, UnitKind::Onagers, 3, 1), None);
     f.building(BuildingKind::Mine, P0, 3, 1);
-    assert_eq!(cost(&f, "ONAGERS", 3, 1), Some(1));
-    assert_eq!(cost(&f, "MILITIA", 3, 1), Some(1));
+    assert_eq!(cost(&f, UnitKind::Onagers, 3, 1), Some(1));
+    assert_eq!(cost(&f, UnitKind::Militia, 3, 1), Some(1));
 }
 
 #[test]
 fn reachable_tiles_stay_within_move_points() {
     let mut f = Fixture::new(MAP);
     f.reveal_all();
-    let m = f.unit("MILITIA", P0, 0, 0); // 7 move points
+    let m = f.unit(UnitKind::Militia, P0, 0, 0); // 7 move points
     let r = reachable_tiles(&f.state, data(), m);
     assert_eq!(r.get(&t(3, 0)), Some(&6));
     assert_eq!(r.get(&t(4, 0)), None);
@@ -87,8 +83,8 @@ fn reachable_tiles_stay_within_move_points() {
 fn units_pass_through_friends_but_cannot_stop_on_them() {
     let mut f = Fixture::new(MAP);
     f.reveal_all();
-    let m = f.unit("MILITIA", P0, 0, 0);
-    f.unit("VILLAGER", P0, 1, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Villager, P0, 1, 0);
     let r = reachable_tiles(&f.state, data(), m);
     assert!(!r.contains_key(&t(1, 0)));
     assert_eq!(r.get(&t(2, 0)), Some(&4));
@@ -103,8 +99,8 @@ fn units_pass_through_friends_but_cannot_stop_on_them() {
 fn seen_enemies_block_and_hidden_ones_do_not() {
     let mut f = Fixture::new(MAP);
     f.reveal_all();
-    let m = f.unit("MILITIA", P0, 0, 0);
-    f.unit("MILITIA", P1, 1, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 1, 0);
     let path = [t(1, 0), t(2, 0)];
     assert_eq!(
         check_path(&f.state, data(), m, &path),
@@ -120,8 +116,8 @@ fn seen_enemies_block_and_hidden_ones_do_not() {
 #[test]
 fn an_unseen_enemy_stops_the_move_on_the_tile_before_it() {
     let mut f = Fixture::new(MAP);
-    let m = f.unit("MILITIA", P0, 0, 0);
-    f.unit("MILITIA", P1, 2, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 2, 0);
     hide(&mut f, 2, 0);
     let path = [t(1, 0), t(2, 0), t(3, 0)];
     assert_eq!(check_path(&f.state, data(), m, &path), Ok(6));
@@ -138,9 +134,9 @@ fn an_unseen_enemy_stops_the_move_on_the_tile_before_it() {
 #[test]
 fn an_ambush_backs_up_past_friendly_units() {
     let mut f = Fixture::new(MAP);
-    let m = f.unit("MILITIA", P0, 0, 0);
-    f.unit("VILLAGER", P0, 1, 0);
-    f.unit("MILITIA", P1, 2, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Villager, P0, 1, 0);
+    f.unit(UnitKind::Militia, P1, 2, 0);
     hide(&mut f, 2, 0);
     let path = [t(1, 0), t(2, 0), t(3, 0)];
     assert_eq!(
@@ -154,7 +150,7 @@ fn an_ambush_backs_up_past_friendly_units() {
     // Without an enemy the walk ends where the path does.
     let mut g = Fixture::new(MAP);
     g.reveal_all();
-    let m = g.unit("MILITIA", P0, 0, 0);
+    let m = g.unit(UnitKind::Militia, P0, 0, 0);
     assert_eq!(
         walk_path(&g.state, data(), m, &[t(1, 0), t(2, 0)]),
         WalkResult {
@@ -169,7 +165,7 @@ fn an_ambush_backs_up_past_friendly_units() {
 fn enemy_buildings_block_and_friendly_ones_cost_one() {
     let mut f = Fixture::new(MAP);
     f.reveal_all();
-    let m = f.unit("MILITIA", P0, 0, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
     f.building(BuildingKind::Barracks, P1, 1, 0);
     assert_eq!(
         check_path(&f.state, data(), m, &[t(1, 0)]),
@@ -177,7 +173,7 @@ fn enemy_buildings_block_and_friendly_ones_cost_one() {
     );
     let mut g = Fixture::new(MAP);
     g.reveal_all();
-    let m = g.unit("MILITIA", P0, 0, 0);
+    let m = g.unit(UnitKind::Militia, P0, 0, 0);
     g.building(BuildingKind::Barracks, P0, 1, 0);
     assert_eq!(check_path(&g.state, data(), m, &[t(1, 0), t(2, 0)]), Ok(3));
 }
@@ -186,7 +182,7 @@ fn enemy_buildings_block_and_friendly_ones_cost_one() {
 fn paths_must_be_connected_passable_and_affordable() {
     let mut f = Fixture::new(MAP);
     f.reveal_all();
-    let m = f.unit("MILITIA", P0, 0, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
     assert_eq!(
         check_path(&f.state, data(), m, &[]),
         Err(MoveError::EmptyPath)
@@ -195,7 +191,7 @@ fn paths_must_be_connected_passable_and_affordable() {
         check_path(&f.state, data(), m, &[t(2, 0)]),
         Err(MoveError::NotAdjacent(t(2, 0)))
     );
-    let o = f.unit("ONAGERS", P0, 3, 0);
+    let o = f.unit(UnitKind::Onagers, P0, 3, 0);
     assert_eq!(
         check_path(&f.state, data(), o, &[t(3, 1)]),
         Err(MoveError::Impassable(t(3, 1)))
@@ -216,9 +212,9 @@ fn paths_must_be_connected_passable_and_affordable() {
 #[test]
 fn speed_adds_move_techs_and_hero_powers() {
     let mut f = Fixture::new(MAP);
-    let v = f.unit("VILLAGER", P0, 0, 0);
+    let v = f.unit(UnitKind::Villager, P0, 0, 0);
     assert_eq!(effective_speed(&f.state, data(), &f.state.units[&v]), 7);
-    f.research(P0, "LEATHER_SOLES");
+    f.research(P0, TechId::LeatherSoles);
     assert_eq!(effective_speed(&f.state, data(), &f.state.units[&v]), 8);
     f.u(v).stat_mod = Some(StatMod {
         atk_pct: 0,
@@ -236,7 +232,7 @@ fn speed_adds_move_techs_and_hero_powers() {
 fn a_unit_moves_once_and_acting_ends_its_move() {
     let mut f = Fixture::new(MAP);
     f.reveal_all();
-    let m = f.unit("MILITIA", P0, 0, 0);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
     assert_eq!(can_move(&f.state, m), Ok(()));
     // Acting on its own tile forgoes the move.
     f.u(m).has_acted = true;
@@ -255,7 +251,7 @@ fn a_unit_moves_once_and_acting_ends_its_move() {
     f.u(m).move_points = 5;
     assert_eq!(check_path(&f.state, data(), m, &[t(1, 0), t(2, 0)]), Ok(4));
     // Newly trained units wait for their owner's next turn.
-    let v = f.unit("VILLAGER", P0, 0, 2);
+    let v = f.unit(UnitKind::Villager, P0, 0, 2);
     f.u(v).is_newly_trained = true;
     assert_eq!(can_move(&f.state, v), Err(MoveError::NewlyTrained));
 }

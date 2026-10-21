@@ -37,17 +37,15 @@ pub fn explore_ruin(
             RuinOutcome::HiddenGold
         }
         RuinDraw::LoyalFollower => {
-            let kind = data.ruins.follower(state.player(owner).age).clone();
-            let spawned = spawn_ready_unit(state, data, kind.clone(), owner, pos).map(|_| kind);
+            let kind = *data.ruins.follower(state.player(owner).age);
+            let spawned = spawn_ready_unit(state, data, kind, owner, pos).map(|_| kind);
             RuinOutcome::LoyalFollower { spawned }
         }
         RuinDraw::Wisdom(tech) => {
-            state.players[owner.index()]
-                .researched_techs
-                .insert(tech.clone());
+            state.players[owner.index()].researched_techs.insert(tech);
             events.push(GameEvent::ResearchCompleted {
                 player_id: owner,
-                tech_id: tech.clone(),
+                tech_id: tech,
             });
             RuinOutcome::Wisdom { granted: tech }
         }
@@ -138,7 +136,7 @@ pub fn roll_random_event(
                 .map(|b| b.pos)
                 .collect();
             for pos in tcs {
-                spawn_ready_unit(state, data, unit.clone(), player, pos);
+                spawn_ready_unit(state, data, *unit, player, pos);
             }
         }
         RandomEventEffect::HpDeltaAllOwn { amount } => {

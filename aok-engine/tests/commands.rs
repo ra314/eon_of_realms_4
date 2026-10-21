@@ -7,6 +7,7 @@ use aok_engine::command::{Command, CommandError, Resource};
 use aok_engine::data::Age;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{PickupKind, TilePos};
+use aok_engine::data::{CivId, TechId, UnitKind};
 use aok_engine::mutation::{apply_command, setup_match, validate_command};
 use aok_engine::replay::{GameSession, replay_to};
 use aok_engine::serial;
@@ -14,12 +15,12 @@ use aok_engine::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId};
 use aok_engine::systems::movement::MoveError;
 use common::*;
 
-fn units_of(state: &GameState, p: PlayerId) -> Vec<String> {
-    let mut v: Vec<String> = state
+fn units_of(state: &GameState, p: PlayerId) -> Vec<UnitKind> {
+    let mut v: Vec<UnitKind> = state
         .units
         .values()
         .filter(|u| u.owner == p)
-        .map(|u| u.kind.to_string())
+        .map(|u| u.kind)
         .collect();
     v.sort();
     v
@@ -31,12 +32,23 @@ fn session(f: Fixture) -> GameSession {
 
 #[test]
 fn setup_places_each_start_and_starts_the_first_turn() {
-    let (state, events) =
-        setup_match(config(&["FRANKS", "BRITONS"]), &load_map("arabia"), data()).unwrap();
-    assert_eq!(units_of(&state, P0), ["JOAN_OF_ARC", "MILITIA", "VILLAGER"]);
+    let (state, events) = setup_match(
+        config(&[CivId::Franks, CivId::Britons]),
+        &load_map("arabia"),
+        data(),
+    )
+    .unwrap();
+    assert_eq!(
+        units_of(&state, P0),
+        [UnitKind::JoanOfArc, UnitKind::Militia, UnitKind::Villager]
+    );
     assert_eq!(
         units_of(&state, P1),
-        ["MILITIA", "RICHARD_THE_LIONHEART", "VILLAGER"]
+        [
+            UnitKind::Militia,
+            UnitKind::RichardTheLionheart,
+            UnitKind::Villager
+        ]
     );
     assert_eq!((state.active_player, state.round_number), (P0, 1));
     assert_eq!((state.players[0].food, state.players[0].gold), (1500, 1500));
@@ -52,7 +64,7 @@ fn setup_places_each_start_and_starts_the_first_turn() {
             state
                 .units
                 .values()
-                .find(|u| u.owner == *p && u.kind.as_str() == "VILLAGER")
+                .find(|u| u.owner == *p && matches!(u.kind, UnitKind::Villager))
                 .unwrap()
                 .pos
                 .unwrap()
@@ -79,7 +91,7 @@ fn setup_places_each_start_and_starts_the_first_turn() {
 #[test]
 fn setup_is_deterministic_per_seed() {
     let run = |seed| {
-        let mut cfg = config(&["FRANKS", "BRITONS", "MONGOLS"]);
+        let mut cfg = config(&[CivId::Franks, CivId::Britons, CivId::Mongols]);
         cfg.seed = seed;
         serial::encode(&setup_match(cfg, &load_map("arabia"), data()).unwrap().0)
     };
@@ -89,28 +101,32 @@ fn setup_is_deterministic_per_seed() {
 
 #[test]
 fn a_later_starting_age_promotes_units_and_grants_earlier_techs() {
-    let mut cfg = config(&["FRANKS", "BRITONS"]);
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
     cfg.starting_age = Age::Castle;
     cfg.heroes_enabled = false;
     let (state, _) = setup_match(cfg, &load_map("arabia"), data()).unwrap();
     // Militia → Men at Arms → Longswordsmen; the hero tile gets a basic unit.
     assert_eq!(
         units_of(&state, P0),
-        ["LONGSWORDSMEN", "LONGSWORDSMEN", "VILLAGER"]
+        [
+            UnitKind::Longswordsmen,
+            UnitKind::Longswordsmen,
+            UnitKind::Villager
+        ]
     );
     let p = state.player(P0);
     assert_eq!(p.age, Age::Castle);
-    assert!(p.researched_techs.iter().any(|t| t.as_str() == "LOOM"));
-    assert!(p.researched_techs.iter().any(|t| t.as_str() == "FLETCHING"));
+    assert!(p.researched_techs.contains(&TechId::Loom));
+    assert!(p.researched_techs.contains(&TechId::Fletching));
     assert!(
         !p.researched_techs
             .iter()
-            .any(|t| t.as_str() == "CHAIN_MAIL")
+            .any(|t| matches!(t, TechId::ChainMail))
     );
     let ls = state
         .units
         .values()
-        .find(|u| u.kind.as_str() == "LONGSWORDSMEN")
+        .find(|u| matches!(u.kind, UnitKind::Longswordsmen))
         .unwrap();
     assert!(ls.age_bits.contains(Age::Dark) && ls.age_bits.contains(Age::Castle));
 }
@@ -118,7 +134,7 @@ fn a_later_starting_age_promotes_units_and_grants_earlier_techs() {
 #[test]
 fn historical_maps_place_their_armies() {
     let (state, _) = setup_match(
-        config(&["BRITONS", "FRANKS"]),
+        config(&[CivId::Britons, CivId::Franks]),
         &load_map("agincourt"),
         data(),
     )
@@ -136,8 +152,8 @@ fn historical_maps_place_their_armies() {
 #[test]
 fn a_unit_moves_once_and_collects_pickups_where_it_stops() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
-    let m = f.unit("MILITIA", P0, 0, 0);
-    f.unit("MILITIA", P1, 4, 1);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 4, 1);
     f.state
         .map
         .pickups
@@ -176,8 +192,8 @@ fn a_unit_moves_once_and_collects_pickups_where_it_stops() {
 #[test]
 fn a_rejected_command_leaves_the_state_unchanged() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
-    let enemy = f.unit("MILITIA", P1, 4, 1);
-    f.unit("MILITIA", P0, 0, 0);
+    let enemy = f.unit(UnitKind::Militia, P1, 4, 1);
+    f.unit(UnitKind::Militia, P0, 0, 0);
     f.reveal_all();
     let before = f.state.clone();
     let cmd = Command::MoveUnit {
@@ -194,7 +210,7 @@ fn a_rejected_command_leaves_the_state_unchanged() {
 #[test]
 fn commands_only_move_the_active_players_units() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
-    let enemy = f.unit("MILITIA", P1, 4, 1);
+    let enemy = f.unit(UnitKind::Militia, P1, 4, 1);
     f.reveal_all();
     let cmd = Command::MoveUnit {
         unit_id: enemy,
@@ -217,10 +233,10 @@ fn commands_only_move_the_active_players_units() {
 #[test]
 fn an_attack_writes_the_battle_back_and_can_end_the_match() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
-    let k = f.unit("KNIGHTS", P0, 0, 0);
-    let a = f.unit("MILITIA", P0, 0, 1);
-    let m = f.unit("MILITIA", P1, 1, 0);
-    let v = f.unit("VILLAGER", P1, 1, 1);
+    let k = f.unit(UnitKind::Knights, P0, 0, 0);
+    let a = f.unit(UnitKind::Militia, P0, 0, 1);
+    let m = f.unit(UnitKind::Militia, P1, 1, 0);
+    let v = f.unit(UnitKind::Villager, P1, 1, 1);
     f.u(m).hp = 40;
     f.reveal_all();
     let mut s = session(f);
@@ -266,8 +282,8 @@ fn an_attack_writes_the_battle_back_and_can_end_the_match() {
 #[test]
 fn destroying_a_town_center_deactivates_its_complex_under_a_white_flag() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP", "PPPPP"]);
-    let ram = f.unit("BATTERING_RAMS", P0, 4, 1);
-    f.unit("MILITIA", P1, 0, 0);
+    let ram = f.unit(UnitKind::BatteringRams, P0, 4, 1);
+    f.unit(UnitKind::Militia, P1, 0, 0);
     let tc = f.building(BuildingKind::TownCenter, P1, 3, 1);
     let barracks = f.building(BuildingKind::Barracks, P1, 3, 0);
     f.b(tc).hp = 1;
@@ -309,7 +325,7 @@ fn trading_needs_a_town_center_or_market_and_improves_with_both() {
     // A working Market and TRADING: 250 − 25 − 25.
     let mut f = Fixture::new(&["PPPPP"]);
     f.building(BuildingKind::Market, P0, 1, 0);
-    f.research(P0, "TRADING");
+    f.research(P0, TechId::Trading);
     let mut s = session(f);
     s.submit(
         data(),
@@ -337,8 +353,8 @@ fn trading_needs_a_town_center_or_market_and_improves_with_both() {
 #[test]
 fn end_turn_passes_play_on_and_starts_the_next_turn() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
-    let m = f.unit("MILITIA", P0, 0, 0);
-    let trainee = f.unit("ARCHERS", P1, 4, 1);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    let trainee = f.unit(UnitKind::Archers, P1, 4, 1);
     f.u(trainee).is_newly_trained = true;
     f.u(trainee).hp = 50;
     f.building(BuildingKind::TownCenter, P1, 4, 0);
@@ -372,8 +388,12 @@ fn end_turn_passes_play_on_and_starts_the_next_turn() {
 
 #[test]
 fn replays_rebuild_the_same_state_byte_for_byte() {
-    let (seed, _) =
-        setup_match(config(&["FRANKS", "MONGOLS"]), &load_map("arabia"), data()).unwrap();
+    let (seed, _) = setup_match(
+        config(&[CivId::Franks, CivId::Mongols]),
+        &load_map("arabia"),
+        data(),
+    )
+    .unwrap();
     let mut s = GameSession::new(seed, None);
     let mut written = Vec::new();
     // A few turns of moves where possible, then end turn.

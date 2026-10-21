@@ -5,6 +5,7 @@ mod common;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{MapFile, TilePos};
 use aok_engine::data::{CivId, MapId};
+use aok_engine::data::{TechId, UnitKind};
 use aok_engine::serial::{self, SaveError};
 use aok_engine::state::game_state::SetupError;
 use aok_engine::state::{GameState, StatMod, TeamId, TileGrid, UnitId, VisibilityState};
@@ -19,7 +20,7 @@ fn arabia() -> MapFile {
 #[test]
 fn a_new_state_has_players_map_and_blank_visibility() {
     let state = GameState::new(
-        config(&["FRANKS", "MONGOLS", "JAPANESE"]),
+        config(&[CivId::Franks, CivId::Mongols, CivId::Japanese]),
         &arabia(),
         data(),
     )
@@ -36,7 +37,7 @@ fn a_new_state_has_players_map_and_blank_visibility() {
 
 #[test]
 fn teams_share_visibility() {
-    let mut cfg = config(&["FRANKS", "MONGOLS", "JAPANESE"]);
+    let mut cfg = config(&[CivId::Franks, CivId::Mongols, CivId::Japanese]);
     cfg.player_configs[0].team = 1;
     cfg.player_configs[2].team = 1;
     let state = GameState::new(cfg, &arabia(), data()).unwrap();
@@ -48,15 +49,13 @@ fn teams_share_visibility() {
 
 #[test]
 fn setup_rejects_bad_configs() {
-    let err = |civs: &[&str]| GameState::new(config(civs), &arabia(), data()).unwrap_err();
+    let err = |civs: &[CivId]| GameState::new(config(civs), &arabia(), data()).unwrap_err();
     assert_eq!(err(&[]), SetupError::PlayerCount(0));
-    assert_eq!(
-        err(&["FRANKS", "ATLANTEANS"]),
-        SetupError::UnknownCiv(1, CivId::new("ATLANTEANS"))
-    );
+    // A civilization the game does not have is rejected where its name is read.
+    assert!(serde_json::from_str::<CivId>("\"ATLANTEANS\"").is_err());
     let two_starts = map(&["PPPP"]);
     let err = GameState::new(
-        config(&["FRANKS", "BRITONS", "MONGOLS"]),
+        config(&[CivId::Franks, CivId::Britons, CivId::Mongols]),
         &two_starts,
         data(),
     )
@@ -86,10 +85,10 @@ fn tile_grids_save_only_occupied_tiles() {
 #[test]
 fn saves_round_trip_byte_for_byte() {
     let mut f = Fixture::new(&["PPPP", "PFHP", "PPPP"]);
-    let knight = f.unit("KNIGHTS", P0, 1, 1);
-    f.unit("ARCHERS", P1, 2, 1);
+    let knight = f.unit(UnitKind::Knights, P0, 1, 1);
+    f.unit(UnitKind::Archers, P1, 2, 1);
     f.building(BuildingKind::TownCenter, P0, 0, 2);
-    f.research(P0, "LOOM");
+    f.research(P0, TechId::Loom);
     f.u(knight).stat_mod = Some(StatMod {
         atk_pct: 25,
         def_pct: 0,

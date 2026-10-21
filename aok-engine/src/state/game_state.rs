@@ -155,11 +155,11 @@ impl GameState {
         let mut players = Vec::with_capacity(n);
         for (i, pc) in config.player_configs.iter().enumerate() {
             if !data.civs.contains_key(&pc.civ) {
-                return Err(SetupError::UnknownCiv(i as u8, pc.civ.clone()));
+                return Err(SetupError::UnknownCiv(i as u8, pc.civ));
             }
             players.push(PlayerState {
                 id: PlayerId(i as u8),
-                civ: pc.civ.clone(),
+                civ: pc.civ,
                 age: config.starting_age,
                 food: STARTING_RESOURCES,
                 gold: STARTING_RESOURCES,

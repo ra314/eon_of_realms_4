@@ -113,7 +113,7 @@ pub fn effective_cost(
                     (food, gold) = (food + delta, gold + delta);
                 }
                 for m in &c.cost_modifiers {
-                    if m.target == CostModifierTarget::Tech(tech.clone()) {
+                    if m.target == CostModifierTarget::Tech(*tech) {
                         (food, gold) = (food + m.food_delta, gold + m.gold_delta);
                     }
                 }

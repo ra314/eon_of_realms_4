@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn fields_are_normalised() {
-        let grid = Grid::new(30, 20, "PLAINS");
+        let grid = Grid::new(30, 20, crate::data::TerrainType::Plains);
         let mut rng = PrngState::from_seed(5);
         let f = field(&grid, &Fbm::new(&mut rng, 3, 8), None);
         let mean: i64 = f.iter().sum::<i64>() / f.len() as i64;

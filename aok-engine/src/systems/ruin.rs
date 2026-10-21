@@ -25,7 +25,7 @@ pub fn wisdom_candidates(state: &GameState, data: &GameData, player: PlayerId) -
     data.techs
         .values()
         .filter(|t| t.min_age <= p.age && !p.researched_techs.contains(&t.id))
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect()
 }
 
@@ -56,7 +56,7 @@ pub fn draw_ruin(
         RuinOutcomeKind::LoyalFollower => RuinDraw::LoyalFollower,
         RuinOutcomeKind::UnitLost => RuinDraw::UnitLost,
         RuinOutcomeKind::Wisdom => {
-            RuinDraw::Wisdom(candidates[prng.pick_one(candidates.len() as u32) as usize].clone())
+            RuinDraw::Wisdom(candidates[prng.pick_one(candidates.len() as u32) as usize])
         }
     }
 }

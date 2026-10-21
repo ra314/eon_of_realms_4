@@ -25,9 +25,7 @@ pub fn activate_power(
     let h = state.units.get_mut(&hero).expect("checked");
     h.has_acted = true;
     h.move_points = 0;
-    let civ = hero_civ(data, &state.units[&hero].kind)
-        .expect("checked")
-        .clone();
+    let civ = *hero_civ(data, &state.units[&hero].kind).expect("checked");
     events.push(GameEvent::Audio(AudioEvent::HeroPowerActivate {
         civ,
         power_index: index,

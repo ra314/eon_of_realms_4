@@ -4,6 +4,7 @@
 mod common;
 
 use aok_engine::command::{Command, CommandError};
+use aok_engine::data::CivId;
 use aok_engine::mutation::setup_match;
 use aok_engine::net::{
     ClientAction, ClientId, ClientMessage, JoinRefusal, MatchClient, MatchServer, Outgoing,
@@ -27,7 +28,7 @@ struct Net {
 impl Net {
     fn new() -> Self {
         let map = load_map("arabia");
-        let civs = ["FRANKS", "BRITONS", "MONGOLS"];
+        let civs = [CivId::Franks, CivId::Britons, CivId::Mongols];
         let civs = &civs[..map.starting_positions.len().min(3)];
         let (state, _) = setup_match(config(civs), &map, data()).unwrap();
         let session = GameSession::new(state, None);

@@ -5,6 +5,7 @@
 mod common;
 
 use aok_engine::command::Command;
+use aok_engine::data::CivId;
 use aok_engine::data::UnitKind;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{MapObject, MapObjectKind, StartingPosition, TilePos};
@@ -43,21 +44,26 @@ fn big_state() -> GameState {
         .map(|&(x, y)| StartingPosition {
             objects: vec![MapObject {
                 pos: TilePos::new(x, y),
-                kind: MapObjectKind::Unit(UnitKind::new("VILLAGER")),
+                kind: MapObjectKind::Unit(UnitKind::Villager),
             }],
         })
         .collect();
     // Team 0 is "no team": four solo players.
-    let cfg = config(&["FRANKS", "BRITONS", "MONGOLS", "SARACENS"]);
+    let cfg = config(&[
+        CivId::Franks,
+        CivId::Britons,
+        CivId::Mongols,
+        CivId::Saracens,
+    ]);
     let mut f = Fixture {
         state: GameState::new(cfg, &m, data()).unwrap(),
     };
     let kinds = [
-        "MILITIA",
-        "SPEARMEN",
-        "ARCHERS",
-        "SCOUT_CAVALRY",
-        "VILLAGER",
+        UnitKind::Militia,
+        UnitKind::Spearmen,
+        UnitKind::Archers,
+        UnitKind::ScoutCavalry,
+        UnitKind::Villager,
     ];
     for (p, &(cx, cy)) in corners.iter().enumerate() {
         let owner = PlayerId(p as u8);
@@ -88,7 +94,7 @@ fn scout(state: &GameState) -> aok_engine::state::UnitId {
     state
         .units
         .values()
-        .find(|u| u.owner == PlayerId(0) && u.kind.as_str() == "SCOUT_CAVALRY")
+        .find(|u| u.owner == PlayerId(0) && matches!(u.kind, UnitKind::ScoutCavalry))
         .unwrap()
         .id
 }

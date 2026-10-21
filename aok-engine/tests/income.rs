@@ -4,6 +4,7 @@
 mod common;
 
 use aok_engine::data::building::BuildingKind;
+use aok_engine::data::{CivId, TechId};
 use aok_engine::systems::income::{TurnIncome, calculate_turn_income, unit_cap};
 use common::*;
 
@@ -36,7 +37,7 @@ fn the_mine_example_from_section_5_8() {
     // "A full-HP Mine with ADV_MINING and +5% gold: 150 → 172 → 180."
     let mut f = Fixture::new(MAP);
     f.building(BuildingKind::Mine, P1, 0, 0);
-    f.research(P1, "ADV_MINING");
+    f.research(P1, TechId::AdvMining);
     assert_eq!(income(&f, P1), (0, 180));
 }
 
@@ -68,8 +69,8 @@ fn unfinished_and_inactive_buildings_earn_nothing() {
 fn food_techs_stack_as_points_with_the_civ_bonus() {
     let mut f = Fixture::new(MAP);
     f.building(BuildingKind::Farm, P0, 0, 0);
-    f.research(P0, "HORSE_COLLAR");
-    f.research(P0, "HEAVY_PLOW");
+    f.research(P0, TechId::HorseCollar);
+    f.research(P0, TechId::HeavyPlow);
     // 50 + 50 × (10 + 10 + 5) / 100 = 62 → 65.
     assert_eq!(income(&f, P0), (65, 0));
 }
@@ -83,7 +84,7 @@ fn relics_pay_200_each_in_a_working_church_rounded_once() {
     f.b(c2).has_relic = true;
     f.b(c2).hp = 10; // not scaled by HP, and Briton gold +5% does not apply
     assert_eq!(income(&f, P1), (0, 400));
-    f.research(P1, "ILLUMINATION");
+    f.research(P1, TechId::Illumination);
     assert_eq!(income(&f, P1), (0, 600));
     f.b(c2).is_active = false; // an inactive Church's relic earns nothing (DIVERGENCE §18 #20)
     assert_eq!(income(&f, P1), (0, 300));
@@ -109,7 +110,12 @@ fn the_unit_cap_grows_by_one_per_125_income_above_600() {
     // 30 in a 4-player game.
     let mut m = map(MAP);
     m.starting_positions.extend(m.starting_positions.clone());
-    let cfg = config(&["FRANKS", "BRITONS", "MONGOLS", "SARACENS"]);
+    let cfg = config(&[
+        CivId::Franks,
+        CivId::Britons,
+        CivId::Mongols,
+        CivId::Saracens,
+    ]);
     let state = aok_engine::state::GameState::new(cfg, &m, data()).unwrap();
     let max = TurnIncome {
         food: 5000,

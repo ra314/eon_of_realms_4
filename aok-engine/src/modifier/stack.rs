@@ -164,13 +164,7 @@ pub fn atk_modifiers(
             }
             _ => continue,
         };
-        push(
-            &mut out,
-            ModifierSource::Tech {
-                tech: tech.clone(),
-                pct,
-            },
-        );
+        push(&mut out, ModifierSource::Tech { tech: *tech, pct });
     }
 
     // 4. Veteran.
@@ -310,7 +304,7 @@ pub fn def_modifiers(
                     push(
                         &mut out,
                         ModifierSource::Tech {
-                            tech: tech.clone(),
+                            tech: *tech,
                             pct: *pct,
                         },
                     );
@@ -367,7 +361,7 @@ pub fn def_modifiers(
                         push(
                             &mut out,
                             ModifierSource::Tech {
-                                tech: tech.clone(),
+                                tech: *tech,
                                 pct: *pct,
                             },
                         );

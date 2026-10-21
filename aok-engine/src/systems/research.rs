@@ -117,7 +117,7 @@ pub fn promotions(
             (rec.ages.contains(prev)
                 && !rec.ages.contains(new_age)
                 && data.units.contains_key(next))
-            .then(|| (u.id, next.clone()))
+            .then_some((u.id, *next))
         })
         .collect()
 }

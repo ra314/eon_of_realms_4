@@ -10,16 +10,16 @@ use std::collections::BinaryHeap;
 pub type Idx = usize;
 pub const UNREACHED: u32 = u32::MAX;
 
-/// Terrain by name while generating; the names are `terrain.ron`'s.
+/// Terrain while generating.
 #[derive(Clone)]
 pub struct Grid {
     pub w: usize,
     pub h: usize,
-    pub t: Vec<&'static str>,
+    pub t: Vec<TerrainType>,
 }
 
 impl Grid {
-    pub fn new(w: usize, h: usize, fill: &'static str) -> Self {
+    pub fn new(w: usize, h: usize, fill: TerrainType) -> Self {
         Self {
             w,
             h,
@@ -73,32 +73,32 @@ impl<'a> Rules<'a> {
         Self { data }
     }
 
-    fn allows(&self, t: &str, c: BuildingCategory) -> bool {
+    fn allows(&self, t: TerrainType, c: BuildingCategory) -> bool {
         self.data
             .terrain
-            .get(&TerrainType::new(t))
+            .get(&t)
             .is_some_and(|r| r.buildings_allowed.contains(c))
     }
 
     /// Move points to enter, `None` for water.
-    pub fn speed(&self, t: &str) -> Option<u32> {
+    pub fn speed(&self, t: TerrainType) -> Option<u32> {
         self.data
             .terrain
-            .get(&TerrainType::new(t))
+            .get(&t)
             .and_then(|r| r.speed_cost)
             .map(u32::from)
     }
 
     /// A Town Center (and every town building) may stand here.
-    pub fn town_ok(&self, t: &str) -> bool {
+    pub fn town_ok(&self, t: TerrainType) -> bool {
         self.allows(t, BuildingCategory::Other)
     }
 
-    pub fn mine_ok(&self, t: &str) -> bool {
+    pub fn mine_ok(&self, t: TerrainType) -> bool {
         self.allows(t, BuildingCategory::Mine)
     }
 
-    pub fn farm_ok(&self, t: &str) -> bool {
+    pub fn farm_ok(&self, t: TerrainType) -> bool {
         self.allows(t, BuildingCategory::Farm)
     }
 }

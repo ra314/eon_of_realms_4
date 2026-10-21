@@ -3,6 +3,7 @@
 mod common;
 
 use aok_engine::command::Command;
+use aok_engine::data::CivId;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
 use aok_engine::data::random::RandomEventKind;
@@ -33,7 +34,7 @@ fn t(x: u16, y: u16) -> TilePos {
 fn the_requirements_score_example() {
     let mut f = Fixture::new(MAP);
     for i in 0..10 {
-        f.unit("MILITIA", P0, i, 3);
+        f.unit(UnitKind::Militia, P0, i, 3);
     }
     for (kind, x) in [
         (BuildingKind::Barracks, 0),
@@ -45,7 +46,7 @@ fn the_requirements_score_example() {
     // 4 researched military techs + the civ tech = 5; 3 economic techs; 8 in all.
     let (eco, mil): (Vec<_>, Vec<_>) = data().techs.values().partition(|t| t.economy);
     for t in eco.iter().take(3).chain(mil.iter().take(4)) {
-        f.research(P0, t.id.as_str());
+        f.research(P0, t.id);
     }
     let p = &mut f.state.players[0];
     p.damage_to_units = 300;
@@ -78,9 +79,9 @@ fn the_requirements_score_example() {
 #[test]
 fn end_turn_records_the_score_and_samples_the_maxima() {
     let mut f = Fixture::new(MAP);
-    f.unit("VILLAGER", P0, 0, 0);
-    f.unit("VILLAGER", P0, 1, 0);
-    f.unit("MILITIA", P1, 9, 3);
+    f.unit(UnitKind::Villager, P0, 0, 0);
+    f.unit(UnitKind::Villager, P0, 1, 0);
+    f.unit(UnitKind::Militia, P1, 9, 3);
     let mut s = GameSession::new(f.state, None);
     s.submit(data(), Command::EndTurn).unwrap();
     let p = &s.state.players[0];
@@ -92,8 +93,8 @@ fn end_turn_records_the_score_and_samples_the_maxima() {
 /// Moves a Militia onto a Ruin with the given seed; returns the session and the outcome.
 fn explore(seed: u64, setup: impl Fn(&mut Fixture)) -> (GameSession, RuinOutcome) {
     let mut f = Fixture::new(MAP);
-    let m = f.unit("MILITIA", P0, 4, 1);
-    f.unit("MILITIA", P1, 9, 3);
+    let m = f.unit(UnitKind::Militia, P0, 4, 1);
+    f.unit(UnitKind::Militia, P1, 9, 3);
     f.state.map.ruins.insert(t(4, 2));
     f.reveal_all();
     setup(&mut f);
@@ -134,7 +135,7 @@ fn ruins_give_each_outcome_once_and_are_used_up() {
             RuinOutcome::StoredFood => assert_eq!(p.food, 1700),
             RuinOutcome::HiddenGold => assert_eq!(p.gold, 1700),
             RuinOutcome::LoyalFollower { spawned } => {
-                assert_eq!(spawned.as_ref(), Some(&UnitKind::new("MILITIA")));
+                assert_eq!(spawned.as_ref(), Some(&UnitKind::Militia));
                 assert_eq!(militia_left, 2);
                 let new = s
                     .state
@@ -160,7 +161,7 @@ fn a_pending_research_rules_out_wisdom() {
     for seed in 0..200 {
         let (_, outcome) = explore(seed, |f| {
             f.state.players[0].pending_research = Some(aok_engine::state::PendingResearch {
-                kind: aok_engine::state::PendingKind::Tech(TechId::new("LOOM")),
+                kind: aok_engine::state::PendingKind::Tech(TechId::Loom),
                 ready_after: 1,
                 paid: Default::default(),
             });
@@ -172,7 +173,7 @@ fn a_pending_research_rules_out_wisdom() {
 /// The first seed for which `kind` fires at P0's turn start, and the state before and after.
 fn with_event(kind: RandomEventKind, setup: impl Fn(&mut Fixture)) -> (GameState, GameState) {
     for seed in 0..2000 {
-        let mut cfg = config(&["FRANKS", "BRITONS"]);
+        let mut cfg = config(&[CivId::Franks, CivId::Britons]);
         cfg.random_events = true;
         let mut f = Fixture::with_config(MAP, cfg);
         f.state.round_number = 3;
@@ -211,21 +212,21 @@ fn resource_events_scale_this_turns_income() {
 fn birth_boom_plague_and_omens() {
     let (_, a) = with_event(RandomEventKind::BirthBoom, |f| {
         f.building(BuildingKind::TownCenter, P0, 2, 2);
-        f.unit("MILITIA", P0, 2, 2);
+        f.unit(UnitKind::Militia, P0, 2, 2);
     });
     let v: Vec<_> = a
         .units
         .values()
-        .filter(|u| u.kind == UnitKind::new("VILLAGER"))
+        .filter(|u| u.kind == UnitKind::Villager)
         .collect();
     assert_eq!(v.len(), 1);
     assert!(v[0].hp == 100 && v[0].move_points > 0 && v[0].pos == Some(t(2, 1)));
 
     let (_, a) = with_event(RandomEventKind::Plague, |f| {
-        let weak = f.unit("MILITIA", P0, 0, 0);
+        let weak = f.unit(UnitKind::Militia, P0, 0, 0);
         f.u(weak).hp = 5;
-        f.unit("MILITIA", P0, 1, 0);
-        f.unit("MILITIA", P1, 2, 0);
+        f.unit(UnitKind::Militia, P0, 1, 0);
+        f.unit(UnitKind::Militia, P1, 2, 0);
     });
     let hp: Vec<_> = a.units.values().map(|u| (u.owner, u.hp)).collect();
     assert_eq!(hp, [(P0, 95), (P1, 100)]);
@@ -237,7 +238,7 @@ fn birth_boom_plague_and_omens() {
 #[test]
 fn no_events_before_round_3_or_in_campaigns() {
     for seed in 0..200 {
-        let mut cfg = config(&["FRANKS", "BRITONS"]);
+        let mut cfg = config(&[CivId::Franks, CivId::Britons]);
         cfg.random_events = true;
         let mut f = Fixture::with_config(MAP, cfg.clone());
         f.state.round_number = 2;
@@ -247,7 +248,7 @@ fn no_events_before_round_3_or_in_campaigns() {
         assert!(events.is_empty());
         f.state.round_number = 3;
         f.state.config.mode = MatchMode::Campaign {
-            civ: aok_engine::data::CivId::new("FRANKS"),
+            civ: aok_engine::data::CivId::Franks,
             mission_index: 0,
         };
         roll_random_event(&mut f.state, data(), P0, 200, 100, &mut events);
@@ -257,7 +258,7 @@ fn no_events_before_round_3_or_in_campaigns() {
 
 #[test]
 fn a_wonder_standing_more_than_15_rounds_wins() {
-    let mut cfg = config(&["FRANKS", "BRITONS"]);
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
     cfg.victory_condition = VictoryCondition::Wonder {
         rounds_required: 15,
     };
@@ -272,8 +273,8 @@ fn a_wonder_standing_more_than_15_rounds_wins() {
             rounds_elapsed: 0,
         },
     );
-    f.unit("MILITIA", P0, 0, 0);
-    f.unit("MILITIA", P1, 9, 3);
+    f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 9, 3);
     let mut s = GameSession::new(f.state, None);
     for _ in 0..15 {
         s.submit(data(), Command::EndTurn).unwrap();
@@ -292,12 +293,12 @@ fn a_wonder_standing_more_than_15_rounds_wins() {
 
 #[test]
 fn the_time_limit_ends_the_match_and_ranks_by_score() {
-    let mut cfg = config(&["FRANKS", "BRITONS"]);
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
     cfg.victory_condition = VictoryCondition::TimeLimit { rounds: 25 };
     let mut f = Fixture::with_config(MAP, cfg);
-    f.unit("MILITIA", P0, 0, 0);
+    f.unit(UnitKind::Militia, P0, 0, 0);
     for x in 5..9 {
-        f.unit("MILITIA", P1, x, 3);
+        f.unit(UnitKind::Militia, P1, x, 3);
     }
     f.state.round_number = 25;
     let mut s = GameSession::new(f.state, None);

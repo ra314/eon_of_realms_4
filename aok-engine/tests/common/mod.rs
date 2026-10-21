@@ -25,26 +25,24 @@ pub fn map(rows: &[&str]) -> MapFile {
     let tiles = rows
         .iter()
         .flat_map(|r| r.chars())
-        .map(|c| {
-            TerrainType::new(match c {
-                'P' => "PLAINS",
-                'D' => "DESERT",
-                'F' => "FOREST",
-                'H' => "HILLS",
-                'M' => "MOUNTAIN",
-                'S' => "SWAMP",
-                'O' => "OCEAN",
-                'R' => "PLAINS_ROAD",
-                'W' => "DESERT_ROAD",
-                _ => panic!("unknown terrain letter {c:?}"),
-            })
+        .map(|c| match c {
+            'P' => TerrainType::Plains,
+            'D' => TerrainType::Desert,
+            'F' => TerrainType::Forest,
+            'H' => TerrainType::Hills,
+            'M' => TerrainType::Mountain,
+            'S' => TerrainType::Swamp,
+            'O' => TerrainType::Ocean,
+            'R' => TerrainType::PlainsRoad,
+            'W' => TerrainType::DesertRoad,
+            _ => panic!("unknown terrain letter {c:?}"),
         })
         .collect();
     let width = rows[0].len() as u16;
     let start = |x| StartingPosition {
         objects: vec![MapObject {
             pos: TilePos::new(x, 0),
-            kind: MapObjectKind::Unit(UnitKind::new("VILLAGER")),
+            kind: MapObjectKind::Unit(UnitKind::Villager),
         }],
     };
     MapFile {
@@ -63,7 +61,7 @@ pub fn map(rows: &[&str]) -> MapFile {
     }
 }
 
-pub fn config(civs: &[&str]) -> MatchConfig {
+pub fn config(civs: &[CivId]) -> MatchConfig {
     MatchConfig {
         match_id: 1,
         seed: 1,
@@ -73,7 +71,7 @@ pub fn config(civs: &[&str]) -> MatchConfig {
         player_configs: civs
             .iter()
             .map(|c| PlayerConfig {
-                civ: CivId::new(c),
+                civ: *c,
                 is_ai: false,
                 personality: None,
                 difficulty: None,
@@ -103,7 +101,7 @@ pub const P1: PlayerId = PlayerId(1);
 impl Fixture {
     /// Two players (Franks vs Britons by default) on a hand-drawn map.
     pub fn new(rows: &[&str]) -> Self {
-        Self::with_config(rows, config(&["FRANKS", "BRITONS"]))
+        Self::with_config(rows, config(&[CivId::Franks, CivId::Britons]))
     }
 
     pub fn with_config(rows: &[&str], config: MatchConfig) -> Self {
@@ -111,8 +109,7 @@ impl Fixture {
         Self { state }
     }
 
-    pub fn unit(&mut self, kind: &str, owner: PlayerId, x: u16, y: u16) -> UnitId {
-        let kind = UnitKind::new(kind);
+    pub fn unit(&mut self, kind: UnitKind, owner: PlayerId, x: u16, y: u16) -> UnitId {
         let rec = &data().units[&kind];
         let id = self.state.alloc_unit_id();
         let pos = TilePos::new(x, y);
@@ -180,8 +177,7 @@ impl Fixture {
         }
     }
 
-    pub fn research(&mut self, player: PlayerId, tech: &str) {
-        let tech = TechId::new(tech);
+    pub fn research(&mut self, player: PlayerId, tech: TechId) {
         assert!(data().techs.contains_key(&tech), "unknown tech {tech}");
         self.state.players[player.index()]
             .researched_techs

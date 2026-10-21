@@ -189,10 +189,10 @@ pub fn resolve_research(
     };
     match pending.kind {
         PendingKind::Tech(tech) => {
-            p.researched_techs.insert(tech.clone());
+            p.researched_techs.insert(tech);
             events.push(GameEvent::ResearchCompleted {
                 player_id: player,
-                tech_id: tech.clone(),
+                tech_id: tech,
             });
             events.push(GameEvent::Audio(AudioEvent::ResearchComplete));
             message(

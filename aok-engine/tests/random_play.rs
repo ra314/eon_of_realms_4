@@ -6,6 +6,7 @@ mod common;
 
 use aok_engine::command::Command;
 use aok_engine::data::Age;
+use aok_engine::data::CivId;
 use aok_engine::data::UnitKind;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
@@ -87,7 +88,7 @@ fn check_invariants(s: &GameState) {
 /// Gives each player two Monks and two relics near its first unit, and damages every other
 /// unit, so Monk actions and merges come up in random play. The result is the log's seed state.
 fn seed_extras(s: &mut GameState) {
-    let monk = UnitKind::new("MONKS");
+    let monk = UnitKind::Monks;
     for p in 0..s.players.len() {
         let owner = PlayerId(p as u8);
         let Some(home) = s
@@ -107,7 +108,7 @@ fn seed_extras(s: &mut GameState) {
                 id,
                 UnitInstance {
                     id,
-                    kind: monk.clone(),
+                    kind: monk,
                     owner,
                     hp: 100,
                     pos: Some(pos),
@@ -139,7 +140,7 @@ fn seed_extras(s: &mut GameState) {
     }
 }
 
-fn play(map_name: &str, civs: &[&str], seed: u64, rounds: u32) {
+fn play(map_name: &str, civs: &[CivId], seed: u64, rounds: u32) {
     let map = load_map(map_name);
     let civs = &civs[..civs.len().min(map.starting_positions.len())];
     let mut cfg = config(civs);
@@ -205,11 +206,11 @@ fn play(map_name: &str, civs: &[&str], seed: u64, rounds: u32) {
     assert_eq!(loaded, s.state);
 }
 
-const MATCHES: [(&str, [&str; 2]); 4] = [
-    ("arabia", ["FRANKS", "BRITONS"]),
-    ("bastion", ["MONGOLS", "SARACENS"]),
-    ("rand_enchanted_meadows", ["JAPANESE", "FRANKS"]),
-    ("black_forest", ["BRITONS", "MONGOLS"]),
+const MATCHES: [(&str, [CivId; 2]); 4] = [
+    ("arabia", [CivId::Franks, CivId::Britons]),
+    ("bastion", [CivId::Mongols, CivId::Saracens]),
+    ("rand_enchanted_meadows", [CivId::Japanese, CivId::Franks]),
+    ("black_forest", [CivId::Britons, CivId::Mongols]),
 ];
 
 /// One match per starting age, short enough for every `cargo test`.
@@ -238,7 +239,12 @@ fn long_random_matches() {
         })
         .collect();
     maps.sort();
-    let civs = ["FRANKS", "BRITONS", "MONGOLS", "SARACENS"];
+    let civs = [
+        CivId::Franks,
+        CivId::Britons,
+        CivId::Mongols,
+        CivId::Saracens,
+    ];
     for map in &maps {
         for seed in 1..=4 {
             play(map, &civs, seed, 40);

@@ -349,17 +349,15 @@ pub fn resolve_battle(
     }
 
     let mut audio = vec![AudioEvent::UnitAttack {
-        attacker_kind: a.kind.clone(),
+        attacker_kind: a.kind,
     }];
     if a_new == 0 {
-        audio.push(AudioEvent::UnitDeath {
-            unit_kind: a.kind.clone(),
-        });
+        audio.push(AudioEvent::UnitDeath { unit_kind: a.kind });
     }
     if d_new == 0 {
         audio.push(match defender {
             AttackTarget::Unit(id) => AudioEvent::UnitDeath {
-                unit_kind: state.units[&id].kind.clone(),
+                unit_kind: state.units[&id].kind,
             },
             AttackTarget::Building(id) => AudioEvent::BuildingDestroy {
                 building_kind: state.buildings[&id].kind,

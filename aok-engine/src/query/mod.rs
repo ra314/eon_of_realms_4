@@ -117,7 +117,7 @@ pub fn train_options(
                 data,
                 &Command::TrainUnit {
                     building_id: building,
-                    kind: kind.clone(),
+                    kind,
                 },
             );
             (kind, cost, check)
@@ -245,7 +245,7 @@ pub fn legal_commands(state: &GameState, data: &GameData) -> Vec<Command> {
         for tech in data.techs.values().filter(|t| t.building == kind) {
             push(Command::StartResearch {
                 building_id: id,
-                tech_id: tech.id.clone(),
+                tech_id: tech.id,
             });
         }
     }

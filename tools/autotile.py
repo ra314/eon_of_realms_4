@@ -60,6 +60,16 @@ SINGLE = {
 }
 
 N, NE, E, SE, S, SW, W, NW = 1, 2, 4, 8, 16, 32, 64, 128
+
+# Soft edges for Blackmap and Fog of War: the 13 cells of the earlier version's TileSet terrain
+# set 1 ("Fog Of War"). They form a dual grid: each is drawn centred on a corner where four map
+# tiles meet, and its shape depends on which of the four are unseen. The script reads that from
+# the art (a quarter that is mostly opaque is an unseen tile). The two diagonal cases are drawn as
+# two single-corner pieces by the frontend.
+FOG_CELLS = [(7, 30), (2, 29), (3, 29), (2, 30), (3, 30), (8, 28), (9, 28), (8, 29), (9, 29),
+             (4, 27), (6, 27), (4, 29), (6, 29)]
+# Corner-mask bits: the unseen tiles around the corner.
+TL, TR, BL, BR = 1, 2, 4, 8
 INSET = 2
 POINTS = {
     N: (CELL // 2, INSET),
@@ -110,6 +120,24 @@ def cells(im, c0, c1, r0, r1, is_self, bits):
     return out
 
 
+def fog_masks(im):
+    """{mask: [column, row]} for the fog pieces, from which quarters of each are opaque."""
+    out = {}
+    half = CELL // 2
+    for cx, cy in FOG_CELLS:
+        mask = 0
+        for bit, (qx, qy) in ((TL, (0, 0)), (TR, (1, 0)), (BL, (0, 1)), (BR, (1, 1))):
+            opaque = sum(
+                im.getpixel((cx * CELL + qx * half + x, cy * CELL + qy * half + y))[3] > 128
+                for x in range(0, half, 2)
+                for y in range(0, half, 2)
+            )
+            if opaque * 4 > (half // 2) ** 2 * 3:  # mostly opaque
+                mask |= bit
+        out[str(mask)] = [cx, cy]
+    return out
+
+
 def main():
     im = Image.open(ATLAS).convert("RGBA")
     blobs = {name: cells(im, *rest, POINTS) for name, *rest in BLOBS}
@@ -124,7 +152,10 @@ def main():
         missing = sorted({m for m in range(256) if m & 0xAA == 0} - {int(k) for k in table})
         print(f"{name}: {len(table)} of 16 masks; missing {missing}")
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps({"cell": CELL, "blob": blobs, "road": roads, "single": SINGLE}, indent=1) + "\n")
+    fog = fog_masks(im)
+    missing = sorted(set(range(1, 16)) - {int(k) for k in fog} - {TL | BR, TR | BL})
+    print(f"fog: {len(fog)} pieces; missing {missing}")
+    OUT.write_text(json.dumps({"cell": CELL, "blob": blobs, "road": roads, "single": SINGLE, "fog": fog}, indent=1) + "\n")
     print(f"wrote {OUT}")
 
 

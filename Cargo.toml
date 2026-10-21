@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["aok-engine", "aok-gdext", "aok-sim"]
+members = ["aok-engine", "aok-gdext", "aok-sim", "aok-rl"]
 
 [workspace.package]
 edition = "2024"

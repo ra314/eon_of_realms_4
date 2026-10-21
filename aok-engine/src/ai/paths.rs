@@ -8,7 +8,7 @@ use crate::state::GameState;
 use crate::systems::movement::tile_move_cost;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub const UNREACHABLE: u32 = u32::MAX;
 
@@ -83,7 +83,7 @@ impl DistanceField {
 /// Fields computed this turn, by unit kind, speed and goal.
 #[derive(Default)]
 pub struct FieldCache {
-    fields: BTreeMap<(UnitKind, u32, TilePos), Rc<DistanceField>>,
+    fields: BTreeMap<(UnitKind, u32, TilePos), Arc<DistanceField>>,
 }
 
 impl FieldCache {
@@ -94,10 +94,10 @@ impl FieldCache {
         kind: UnitKind,
         speed: u32,
         goal: TilePos,
-    ) -> Rc<DistanceField> {
+    ) -> Arc<DistanceField> {
         self.fields
             .entry((kind, speed, goal))
-            .or_insert_with(|| Rc::new(DistanceField::for_unit(state, data, kind, speed, &[goal])))
+            .or_insert_with(|| Arc::new(DistanceField::for_unit(state, data, kind, speed, &[goal])))
             .clone()
     }
 }

@@ -6,3 +6,10 @@
 
 # aok-sim tune output
 /tune-*/
+
+# aok-rl: the built Python extension, Python caches, training data and runs
+/aok-rl/python/aokrl/*.so
+/aok-rl/python/aokrl/*.pyd
+__pycache__/
+/demos/
+/runs/

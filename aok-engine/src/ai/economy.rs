@@ -19,7 +19,7 @@ use crate::systems::building::{
 use crate::systems::movement::{effective_speed, reachable_paths};
 use crate::systems::research::{can_advance, can_research, techs_of_current_age};
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Kept after a research, on top of the Age Up reserve, so building and training go on.
 const RESEARCH_BUFFER: u32 = 300;
@@ -567,7 +567,7 @@ pub fn unit_field(
     unit: UnitId,
     goal: TilePos,
     fields: &mut FieldCache,
-) -> Option<Rc<DistanceField>> {
+) -> Option<Arc<DistanceField>> {
     let u = belief.units.get(&unit)?;
     let speed = effective_speed(belief, data, u);
     Some(fields.get(belief, data, u.kind, speed, goal))

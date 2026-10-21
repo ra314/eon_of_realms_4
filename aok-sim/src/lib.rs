@@ -191,31 +191,10 @@ pub fn load_map(spec: &MatchSpec, maps_dir: &str, data: &GameData) -> Result<Map
     }
 }
 
-/// Plays one match between AIs and reports how it went.
-pub fn play_match(spec: &MatchSpec, map: &MapFile, data: &GameData, ai: &AiData) -> MatchReport {
-    play_match_with(spec, map, data, &vec![ai; spec.seats.len()])
-}
-
-/// `play_match` with each seat's weights from its own `AiData`: a candidate against the
-/// shipped weights when tuning (§14.10).
-pub fn play_match_with(
-    spec: &MatchSpec,
-    map: &MapFile,
-    data: &GameData,
-    ais: &[&AiData],
-) -> MatchReport {
-    let mut report = MatchReport {
-        seed: spec.seed,
-        map: map.id.to_string(),
-        seats: spec.seats.clone(),
-        winner: None,
-        ranking: Vec::new(),
-        rounds: 0,
-        per_seat: vec![SeatReport::default(); spec.seats.len()],
-        failures: Vec::new(),
-        hidden_refusals: 0,
-    };
-    let config = MatchConfig {
+/// The match configuration of a spec: every seat an AI, fog and blackmap on, the spec's
+/// optional rules.
+pub fn match_config(spec: &MatchSpec, map: &MapFile) -> MatchConfig {
+    MatchConfig {
         match_id: spec.seed,
         seed: spec.seed,
         mode: MatchMode::SinglePlayerScenario,
@@ -249,7 +228,34 @@ pub fn play_match_with(
         tc_walls: spec.options.tc_walls,
         wrap_map: spec.options.wrap_map,
         experiments: ExperimentFlags::EMPTY,
+    }
+}
+
+/// Plays one match between AIs and reports how it went.
+pub fn play_match(spec: &MatchSpec, map: &MapFile, data: &GameData, ai: &AiData) -> MatchReport {
+    play_match_with(spec, map, data, &vec![ai; spec.seats.len()])
+}
+
+/// `play_match` with each seat's weights from its own `AiData`: a candidate against the
+/// shipped weights when tuning (§14.10).
+pub fn play_match_with(
+    spec: &MatchSpec,
+    map: &MapFile,
+    data: &GameData,
+    ais: &[&AiData],
+) -> MatchReport {
+    let mut report = MatchReport {
+        seed: spec.seed,
+        map: map.id.to_string(),
+        seats: spec.seats.clone(),
+        winner: None,
+        ranking: Vec::new(),
+        rounds: 0,
+        per_seat: vec![SeatReport::default(); spec.seats.len()],
+        failures: Vec::new(),
+        hidden_refusals: 0,
     };
+    let config = match_config(spec, map);
     let state = match setup_match(config, map, data) {
         Ok((s, _)) => s,
         Err(e) => {

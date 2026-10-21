@@ -37,6 +37,7 @@ workspace/
 │   └── data/       # game data, one RON file per table
 ├── aok-gdext/      # GDExtension bridge: the GameEngine class Godot scripts call
 ├── aok-sim/        # headless AI-vs-AI matches: regression checks, map fairness, tuning
+├── aok-rl/         # the game as an RL environment, with Python/PyTorch policy training
 └── tools/          # csv_to_ron.py (data bootstrap), autotile.py (terrain tile table)
 ```
 
@@ -55,6 +56,8 @@ To tune the AI's weights by self-play (CMA-ES against the shipped weights), see 
 ```
 cargo run --release -p aok-sim -- tune --personality ave --generations 40 --out tune-ave
 ```
+
+To train a neural-network policy that plays the whole game (imitation of the scripted AI, then PPO and self-play), see [aok-rl/README.md](aok-rl/README.md).
 
 ## Running the game
 

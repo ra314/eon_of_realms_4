@@ -1548,7 +1548,7 @@ The hand-written AI ships first; these make tuning possible without rework:
 - **Weights as data** (§14.8) and a **swappable `Evaluator`** (`AiPlayer::set_evaluator`): a tuned weight file or a learned evaluator drops in.
 - **The runner** scores any weight file against another over fixed seeds, which is all an evolutionary optimiser needs.
 - **`aok-sim tune`** (`aok-sim/src/tune.rs`; how to run it: `aok-sim/README.md`) tunes one personality by separable CMA-ES. A candidate is a point in a normalised space, each tuned field moving as `base + x × scale` within bounds (feature weights keep their sign; integer fields round); `fields()` lists what is tuned and how. A candidate's fitness is its points per match (win 1, draw its score share) against the baseline weights: every opponent personality, the same seeds, maps and civilization pairs for all candidates, each seed from both sides. After each generation the distribution's mean is written as a complete `personalities.ron`, with the optimiser state for `--resume on`; every few generations the mean is validated on seeds training never uses. Defaults: 55 parameters, 16 candidates, 36 matches each, about 600 matches a generation.
-- Not built yet: per-decision records of features, candidates and choice, for a learned evaluator.
+- **`aok-rl`** (§14.12): the whole game as an RL environment, for learned policies.
 
 ### 14.11 AI Cheats
 
@@ -1563,6 +1563,18 @@ pub struct AiCheats {
 ```
 
 Set in the match setup for each AI player; default zero (`#[serde(default)]`, so older configs load); `GameState::new` rejects them on a human player (`SetupError::CheatsOnHuman`). Implemented in `calculate_turn_income`, which lists the bonus as `IncomeSource::AiBonus`, and `unit_cap`. The income bonus counts toward the income that sets the unit cap and the score, as in the original (REQUIREMENTS.md §5.7, §13.3). The AI does not know it cheats: the bonuses are only state it reads like any other.
+
+### 14.12 Policy Learning (`aok-rl`)
+
+A learned policy plays every command itself; `aok-rl/README.md` has how to train one.
+
+- **Environment** (`aok-rl/src/env.rs`): one match; seats are `agent` (an outside policy) or a scripted `AiPlayer`, which plays its whole turn inside. The environment runs to the next agent decision and returns it (AEC style: in self-play the agent seats take turns). An agent's turn is a sequence of single commands ending with `EndTurn`; `max_commands_per_turn` ends a turn that does not.
+- **Honesty:** observations and actions come from the seat's belief state (§14.3) with the seat's own `EnemyMemory`. The actions are `legal_commands` of the belief state; one the real state refuses (something unseen in the way) is counted as a hidden refusal and left out of that turn's later decisions.
+- **Observations** (`encode.rs`): categorical and numeric planes on a fixed `obs_size` grid, plus globals including the 25 features of §14.7. **Actions** (`action.rs`): each legal command as `[type, item, actor x, y, target x, y]` plus path length, costs and target HP.
+- **Rewards:** ±1 for the match, optional draw reward by score share, optional potential-based shaping by the hand-written evaluation.
+- **Expert:** an `AiPlayer` shadows each agent seat; its choice is found among the actions (the same command, or a move of the same unit to the same tile) for imitation, and `step(-1)` plays it.
+- **Python** (`python` feature, maturin): `VecEnv` steps environments in parallel threads with the GIL released. PyTorch scripts: demonstration collection, behaviour cloning, PPO against a scripted AI or a pool of past snapshots, evaluation. The network scores each legal action from CNN features at its actor's and target's tiles (a pointer over the legal commands).
+- Not built yet: running a trained policy in the game (ONNX export and a Rust `PolicyPlayer`).
 
 ---
 

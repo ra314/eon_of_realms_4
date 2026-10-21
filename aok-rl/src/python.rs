@@ -1,0 +1,142 @@
+//! The Python module `aokrl._env` (built by maturin; see aok-rl/README.md). Python wraps it in
+//! `aokrl.env`.
+
+use crate::action::{ACTION_FLOATS, ACTION_INTS};
+use crate::encode::{CAT_PLANES, NUM_PLANES, Spec};
+use crate::env::{EnvConfig, Outcome};
+use crate::vec_env::{Step, VecEnv as Inner};
+use numpy::{IntoPyArray, PyArrayMethods};
+use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+/// Environments stepped in parallel; see `aokrl.env.VecEnv` for the Python-side documentation.
+#[pyclass(module = "aokrl._env")]
+struct VecEnv {
+    inner: Inner,
+    size: usize,
+}
+
+fn err(e: String) -> PyErr {
+    PyRuntimeError::new_err(e)
+}
+
+fn outcome_dict<'py>(py: Python<'py>, o: &Outcome) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("winner", o.winner)?;
+    d.set_item("rewards", o.rewards.clone())?;
+    d.set_item("rounds", o.rounds)?;
+    d.set_item("scores", o.scores.clone())?;
+    let s = PyDict::new(py);
+    s.set_item("agent_commands", o.stats.agent_commands)?;
+    s.set_item("hidden_refusals", o.stats.hidden_refusals)?;
+    s.set_item("forced_end_turns", o.stats.forced_end_turns)?;
+    s.set_item("ai_failures", o.stats.ai_failures)?;
+    d.set_item("stats", s)?;
+    Ok(d)
+}
+
+fn step_dict(py: Python<'_>, step: Step, size: usize) -> PyResult<PyObject> {
+    let o = step.obs;
+    let d = PyDict::new(py);
+    d.set_item("seat", o.seat)?;
+    let planes = o.planes.ok_or_else(|| {
+        PyRuntimeError::new_err("a vector environment never returns a done observation")
+    })?;
+    d.set_item(
+        "cat",
+        planes
+            .cat
+            .into_pyarray(py)
+            .reshape([CAT_PLANES.len(), size, size])?,
+    )?;
+    d.set_item(
+        "num",
+        planes
+            .num
+            .into_pyarray(py)
+            .reshape([NUM_PLANES.len(), size, size])?,
+    )?;
+    d.set_item("globals", planes.globals.into_pyarray(py))?;
+    d.set_item(
+        "action_ints",
+        o.action_ints
+            .into_pyarray(py)
+            .reshape([o.num_actions, ACTION_INTS])?,
+    )?;
+    d.set_item(
+        "action_floats",
+        o.action_floats
+            .into_pyarray(py)
+            .reshape([o.num_actions, ACTION_FLOATS])?,
+    )?;
+    d.set_item("reward", o.reward)?;
+    d.set_item("expert", o.expert)?;
+    match &step.ended {
+        Some(out) => d.set_item("ended", outcome_dict(py, out)?)?,
+        None => d.set_item("ended", py.None())?,
+    }
+    Ok(d.into_any().unbind())
+}
+
+#[pymethods]
+impl VecEnv {
+    #[new]
+    #[pyo3(signature = (config = "{}", num_envs = 1, seed = 0, threads = None))]
+    fn new(config: &str, num_envs: usize, seed: u64, threads: Option<usize>) -> PyResult<Self> {
+        let cfg: EnvConfig =
+            serde_json::from_str(config).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let threads =
+            threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        let inner = Inner::new(&cfg, num_envs, seed, threads).map_err(err)?;
+        Ok(Self {
+            inner,
+            size: cfg.obs_size,
+        })
+    }
+
+    #[getter]
+    fn num_envs(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// The array layout, as JSON.
+    fn spec(&self) -> String {
+        serde_json::to_string(&Spec::new(self.size)).expect("spec serialises")
+    }
+
+    /// Starts a new episode everywhere; one observation dict per environment.
+    fn reset(&mut self, py: Python<'_>) -> PyResult<Vec<PyObject>> {
+        let steps = py.allow_threads(|| self.inner.reset()).map_err(err)?;
+        steps
+            .into_iter()
+            .map(|s| step_dict(py, s, self.size))
+            .collect()
+    }
+
+    /// One action index per environment (−1: the expert's choice).
+    fn step(&mut self, py: Python<'_>, actions: Vec<i64>) -> PyResult<Vec<PyObject>> {
+        let steps = py
+            .allow_threads(|| self.inner.step(&actions))
+            .map_err(err)?;
+        steps
+            .into_iter()
+            .map(|s| step_dict(py, s, self.size))
+            .collect()
+    }
+
+    /// The command behind an action of an environment's current decision, for debugging.
+    fn describe(&self, env: usize, action: usize) -> PyResult<String> {
+        self.inner
+            .env(env)
+            .and_then(|e| e.command(action))
+            .map(|c| format!("{c:?}"))
+            .ok_or_else(|| PyIndexError::new_err("no such environment or action"))
+    }
+}
+
+#[pymodule]
+fn _env(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<VecEnv>()?;
+    Ok(())
+}

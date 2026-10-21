@@ -1,0 +1,25 @@
+[package]
+name = "aok-rl"
+version = "0.1.0"
+description = "The game as a reinforcement-learning environment, with Python bindings for policy training."
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+# rlib for Rust users and tests; cdylib for the Python extension (built by maturin).
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# The Python module `aokrl._env`. maturin turns it on (pyproject.toml); `cargo test` does not.
+python = ["dep:pyo3", "dep:numpy"]
+
+[dependencies]
+aok-engine = { path = "../aok-engine" }
+aok-sim = { path = "../aok-sim" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+pyo3 = { version = "0.25", features = ["extension-module", "abi3-py39"], optional = true }
+numpy = { version = "0.25", optional = true }
+
+[lints]
+workspace = true

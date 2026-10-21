@@ -1,0 +1,19 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "aokrl"
+version = "0.1.0"
+description = "Policy training for eon_of_realms_4: the game as an RL environment, plus PyTorch scripts."
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+# PyTorch is listed separately: install the build for your machine (CPU or CUDA) from pytorch.org.
+train = ["torch>=2.1"]
+
+[tool.maturin]
+features = ["python"]
+python-source = "python"
+module-name = "aokrl._env"

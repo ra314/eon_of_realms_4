@@ -10,7 +10,7 @@ This is an unofficial fan project, not affiliated with or endorsed by Microsoft,
 
 - **Civilizations:** Britons, Franks, Mongols, Saracens and Japanese, each with a hero, a special unit, cost discounts or upcharges, and a resource bonus.
 - **Ages:** Dark, Feudal, Castle and Imperial, with tech thresholds and food and gold costs to advance.
-- **Map:** a tile grid of up to 200×200, with terrain that changes movement, sight and combat. The original's maps, plus generated ones in five styles: real river networks with fords, a town site for every expansion, and fair starts by travel time.
+- **Map:** a tile grid of up to 200×200, with terrain that changes movement, sight and combat. The original's maps, plus generated ones in five styles, each with its own landmark (mountain pass, river delta, ford chain, lake causeway, central valley): real river networks with fords, a town site for every expansion, and fair starts by travel time.
 - **Combat:** unit and building combat, siege units, and unit merging.
 - **Heroes:** conditional powers based on the spatial layout around the hero.
 - **Economy:** food and gold income from farms, mills, mines and other buildings. Income scales with building health.

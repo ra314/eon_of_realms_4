@@ -12,6 +12,7 @@ extends Node
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
 ##       [--overview]      zoom out to the whole map before the screenshot
+##       [--focus=X,Y]     centre the camera on tile (X, Y) before the screenshot
 ##       [--shot=out.png]  screenshot at the end
 ##
 ## Exits with code 1 if any engine call failed.
@@ -96,6 +97,10 @@ func _run() -> void:
 					break
 	if args.has("preview"):
 		_preview(game)
+	if args.has("focus"):
+		var xy: PackedStringArray = args.focus.split(",")
+		game.camera.bounds = Rect2()
+		game.camera.focus(Vector2(int(xy[0]), int(xy[1])) * Art.TILE)
 	if args.has("overview"):
 		var world := Vector2(game.terrain.width, game.terrain.height) * Art.TILE
 		var fit := minf(1600.0 / world.x, 840.0 / world.y)

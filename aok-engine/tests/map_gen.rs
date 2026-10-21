@@ -224,3 +224,69 @@ fn dump() {
         }
     }
 }
+
+/// Each style carves its landmark on (nearly) every map, and it leaves its mark.
+#[test]
+fn every_style_has_its_landmark() {
+    let marks = [
+        (MapStyle::Highlands, "Mountain Pass"),
+        (MapStyle::RiverValleys, "River Delta"),
+        (MapStyle::Continental, "Ford Chain"),
+        (MapStyle::Lakelands, "Lake Causeway"),
+        (MapStyle::Desert, "Central Valley"),
+    ];
+    for (style, name) in marks {
+        let mut found = 0;
+        for seed in 1..=8 {
+            let map = generate(seed, params(style, 2 + (seed % 3) as u8, 50), data()).unwrap();
+            if !map.description.contains(name) {
+                continue;
+            }
+            found += 1;
+            let count = |t: &str| map.tiles.iter().filter(|x| x.as_str() == t).count();
+            let near = |p: TilePos, t: &str| {
+                let (x, y) = (i32::from(p.x), i32::from(p.y));
+                [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)]
+                    .into_iter()
+                    .filter(|(a, b)| *a >= 0 && *b >= 0 && *a < 50 && *b < 50)
+                    .any(|(a, b)| map.terrain_at(TilePos::new(a as u16, b as u16)).as_str() == t)
+            };
+            let tiles = (0..50u16).flat_map(|y| (0..50u16).map(move |x| TilePos::new(x, y)));
+            match style {
+                MapStyle::Highlands => {
+                    assert!(count("MOUNTAIN_ROAD") >= 3, "seed {seed}: no pass road")
+                }
+                MapStyle::Continental | MapStyle::Lakelands => {
+                    let wet_fords = tiles
+                        .filter(|p| map.terrain_at(*p).as_str() == "FORD" && near(*p, "OCEAN"))
+                        .count();
+                    assert!(
+                        wet_fords >= 2,
+                        "{style:?} seed {seed}: {wet_fords} fords over open water"
+                    );
+                }
+                MapStyle::Desert => {
+                    let oasis = tiles
+                        .filter(|p| {
+                            p.x.abs_diff(25) <= 4
+                                && p.y.abs_diff(25) <= 4
+                                && map.terrain_at(*p).as_str() == "OCEAN"
+                        })
+                        .count();
+                    assert!(oasis >= 1, "seed {seed}: no oasis");
+                }
+                MapStyle::RiverValleys => {
+                    let mouths = tiles
+                        .filter(|p| map.terrain_at(*p).as_str() == "RIVER" && near(*p, "OCEAN"))
+                        .count();
+                    assert!(mouths >= 2, "seed {seed}: {mouths} river mouths");
+                }
+            }
+        }
+        println!("{style:?}: {found} of 8 maps have a {name}");
+        assert!(
+            found >= 6,
+            "{style:?}: only {found} of 8 maps have a {name}"
+        );
+    }
+}

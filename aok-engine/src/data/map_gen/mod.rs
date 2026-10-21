@@ -12,6 +12,8 @@
 //!    Rivers cannot be walked, so they are front lines; fords are placed along them.
 //! 3. **Climate.** Moisture (noise, more near water) and temperature (noise, cooler higher up) pick
 //!    desert, swamp, forest or plains for the lowland.
+//!    Then the style's **landmark**, one deliberate feature (`landmarks.rs`): a mountain pass, a
+//!    river delta, a ford chain to offshore islands, a causeway across a lake, or a central valley.
 //! 4. **Town sites.** Places a Town Center can go with room for town buildings, spaced apart.
 //!    Every site gets a gold deposit and a Wheat tile with plains around it for Farms, so every
 //!    expansion works.
@@ -28,6 +30,7 @@
 //! JSON (the `Maps/` format), loaded and validated by `MapFile::from_json` like any map.
 
 mod grid;
+mod landmarks;
 mod noise;
 
 use super::map::{MapError, MapFile};
@@ -238,6 +241,8 @@ struct Generator<'a, 'r> {
     sites: Vec<Idx>,
     starts: Vec<Idx>,
     salt: u64,
+    /// The style's landmark, if this map has room for it.
+    landmark: Option<&'static str>,
 }
 
 /// The finished map.
@@ -246,6 +251,7 @@ struct Generated {
     resources: Vec<(Idx, Res)>,
     /// Per start: Villager, hero, Militia tiles.
     starts: Vec<[Idx; 3]>,
+    landmark: Option<&'static str>,
 }
 
 impl<'a, 'r> Generator<'a, 'r> {
@@ -265,6 +271,7 @@ impl<'a, 'r> Generator<'a, 'r> {
             sites: Vec::new(),
             starts: Vec::new(),
             salt,
+            landmark: None,
         }
     }
 
@@ -272,6 +279,7 @@ impl<'a, 'r> Generator<'a, 'r> {
         self.relief();
         let (lakes, rivers) = self.water();
         self.climate(&lakes, &rivers);
+        self.landmark = self.landmark();
         self.fords();
         self.find_sites();
         self.choose_starts()?;
@@ -991,6 +999,7 @@ impl<'a, 'r> Generator<'a, 'r> {
             grid: self.grid,
             resources,
             starts,
+            landmark: self.landmark,
         }
     }
 }
@@ -1052,7 +1061,10 @@ impl Generated {
             })
             .collect();
         json!({
-            "description": format!("{name} ({})", p.style.name()),
+            "description": match self.landmark {
+                Some(l) => format!("{name} ({}, {l})", p.style.name()),
+                None => format!("{name} ({})", p.style.name()),
+            },
             "is_legacy": false,
             "map_size": format!("({}, {})", g.w, g.h),
             "game_map": rows,

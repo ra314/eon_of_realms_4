@@ -18,6 +18,7 @@ use aok_engine::state::player_state::TREASURY_CAP;
 use aok_engine::state::{GameState, PlayerId, UnitInstance};
 use aok_engine::systems::movement::tile_move_cost;
 use aok_engine::systems::ruin::{nearest_free_tile, ring};
+use aok_engine::systems::vision::recompute_visibility;
 use common::*;
 
 /// Commands per turn before the player ends it.
@@ -64,6 +65,13 @@ fn check_invariants(s: &GameState) {
     }
     for p in &s.players {
         assert!(p.food <= TREASURY_CAP && p.gold <= TREASURY_CAP);
+    }
+    // Refreshes skip teams whose sight sources did not change; a full recompute must agree.
+    for (team, v) in &s.visibility {
+        assert!(
+            recompute_visibility(s, data(), *team).tiles == v.tiles,
+            "stale visibility for {team:?}"
+        );
     }
     let tcs = |o| {
         s.buildings

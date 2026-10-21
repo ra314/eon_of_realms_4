@@ -10,7 +10,7 @@ use crate::state::player_state::TREASURY_CAP;
 use crate::state::{BuildingId, GameState, MatchOutcome, PlayerId, TeamId, UnitId};
 use crate::systems::ruin::ring;
 use crate::systems::score::{compute_score, villagers_and_markets};
-use crate::systems::vision::recompute_visibility;
+use crate::systems::vision::{sight_sources, visibility_from};
 use std::collections::BTreeSet;
 
 pub fn add_food(state: &mut GameState, player: PlayerId, amount: u32) {
@@ -164,13 +164,20 @@ pub fn leave_flag_sets(state: &mut GameState, id: BuildingId) {
     }
 }
 
-/// Recomputes every team's visibility, emitting an update for each team whose map changed.
+/// Recomputes the visibility of every team whose sight sources changed, emitting an update for
+/// each team whose map changed. Recomputing from the same sources gives the same map
+/// (ARCHITECTURE.md §8.2), so the others are skipped.
 pub fn refresh_visibility(state: &mut GameState, data: &GameData, events: &mut Vec<GameEvent>) {
     let teams: Vec<TeamId> = state.visibility.keys().copied().collect();
     for team in teams {
-        let map = recompute_visibility(state, data, team);
-        if state.visibility[&team] != map {
-            state.visibility.insert(team, map.clone());
+        let sources = sight_sources(state, data, team);
+        if state.visibility[&team].sources.0.as_deref() == Some(&sources) {
+            continue;
+        }
+        let map = visibility_from(state, data, team, sources);
+        let changed = state.visibility[&team] != map;
+        state.visibility.insert(team, map.clone());
+        if changed {
             events.push(GameEvent::VisibilityUpdate { team, map });
         }
     }

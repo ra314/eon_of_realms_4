@@ -9,8 +9,12 @@ use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::data::tech::{SightTarget, TechEffect};
 use crate::modifier::stack::unit_matches;
-use crate::state::{GameState, PlayerId, TeamId, UnitInstance, VisibilityMap, VisibilityState};
+use crate::state::{
+    GameState, PlayerId, SightCache, SightSources, TeamId, UnitInstance, VisibilityMap,
+    VisibilityState,
+};
 use std::collections::{BTreeSet, BinaryHeap};
+use std::sync::Arc;
 
 /// The tiles seen from `from` with `budget` sight points, `from` included.
 pub fn sight_tiles(
@@ -134,22 +138,30 @@ pub fn tiles_in_sight(state: &GameState, data: &GameData, team: TeamId) -> BTree
 }
 
 /// Calls `seen` for every tile the team sees, possibly more than once per tile.
-fn for_each_in_sight(
+fn for_each_in_sight(state: &GameState, data: &GameData, team: TeamId, seen: impl FnMut(TilePos)) {
+    for_each_from(state, data, &sight_sources(state, data, team), seen);
+}
+
+fn for_each_from(
     state: &GameState,
     data: &GameData,
-    team: TeamId,
+    sources: &SightSources,
     mut seen: impl FnMut(TilePos),
 ) {
+    for &(pos, budget) in &sources.floods {
+        flood(state, data, pos, budget, &mut seen);
+    }
+    sources.spies.iter().copied().for_each(seen);
+}
+
+/// What the team sees from: its live units' tiles and sight, each tile of its live buildings,
+/// and SPIES (ARCHITECTURE.md §8.2). Cheap next to the flood fills it stands for.
+pub fn sight_sources(state: &GameState, data: &GameData, team: TeamId) -> SightSources {
     let mine = |p: PlayerId| state.team_of(p) == team;
+    let mut floods = Vec::new();
     for u in state.units.values().filter(|u| mine(u.owner) && u.hp > 0) {
         if let Some(pos) = u.pos {
-            flood(
-                state,
-                data,
-                pos,
-                unit_sight(state, data, u, true),
-                &mut seen,
-            );
+            floods.push((pos, unit_sight(state, data, u, true)));
         }
     }
     // A 2×2 building sees from each of its tiles.
@@ -163,15 +175,18 @@ fn for_each_in_sight(
             .map
             .footprint(b.pos, data.buildings[&b.kind].footprint)
         {
-            flood(state, data, tile, budget, &mut seen);
+            floods.push((tile, budget));
         }
     }
     let spies = state.players.iter().any(|p| {
         mine(p.id) && researched(state, data, p.id).any(|e| matches!(e, TechEffect::Spies))
     });
-    if spies {
-        spies_tiles(state, data, team).into_iter().for_each(seen);
-    }
+    let spies = if spies {
+        spies_tiles(state, data, team).into_iter().collect()
+    } else {
+        Vec::new()
+    };
+    SightSources { floods, spies }
 }
 
 /// REQUIREMENTS.md §15.2 (DIVERGENCE §18 #3): every enemy Town Center complex (the TC and the
@@ -209,6 +224,16 @@ fn spies_tiles(state: &GameState, data: &GameData, team: TeamId) -> BTreeSet<Til
 /// are `Visible`. Others keep their memory: seen before → `FogOfWar` (or still `Visible` with fog
 /// of war off); never seen → `Blackmap` (or explored from the start with Blackmap off).
 pub fn recompute_visibility(state: &GameState, data: &GameData, team: TeamId) -> VisibilityMap {
+    visibility_from(state, data, team, sight_sources(state, data, team))
+}
+
+/// `recompute_visibility` from sources already gathered; the map remembers them.
+pub fn visibility_from(
+    state: &GameState,
+    data: &GameData,
+    team: TeamId,
+    sources: SightSources,
+) -> VisibilityMap {
     let fog = state.config.fog_of_war;
     let blackmap = state.config.blackmap;
     let remembered = if fog {
@@ -224,9 +249,10 @@ pub fn recompute_visibility(state: &GameState, data: &GameData, team: TeamId) ->
             _ => remembered,
         };
     }
-    for_each_in_sight(state, data, team, |pos| {
+    for_each_from(state, data, &sources, |pos| {
         map.tiles[state.map.index(pos)] = VisibilityState::Visible;
     });
+    map.sources = SightCache(Some(Arc::new(sources)));
     map
 }
 

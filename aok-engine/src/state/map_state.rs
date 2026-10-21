@@ -207,12 +207,16 @@ impl<T: Copy> From<TileGrid<T>> for SparseGrid<T> {
 pub struct VisibilityMap {
     /// Row-major, like `MapState::tiles`.
     pub tiles: Vec<VisibilityState>,
+    /// The sight sources `tiles` was last computed from (ARCHITECTURE.md §8.2).
+    #[serde(skip)]
+    pub sources: SightCache,
 }
 
 impl VisibilityMap {
     pub fn all(state: VisibilityState, map: &MapState) -> Self {
         Self {
             tiles: vec![state; map.tiles.len()],
+            sources: SightCache::default(),
         }
     }
 
@@ -220,6 +224,28 @@ impl VisibilityMap {
         self.tiles[map.index(pos)]
     }
 }
+
+/// Everything a team sees from: a flood fill per `(tile, sight points)`, plus the SPIES tiles.
+/// Equal sources give equal sight, whatever else changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SightSources {
+    pub floods: Vec<(TilePos, u32)>,
+    pub spies: Vec<TilePos>,
+}
+
+/// A cache of the sources a `VisibilityMap` came from, so an unchanged team is not recomputed.
+/// Not state: never saved, and equal to any other cache, so states compare and hash as if it
+/// were absent. Empty after a load or a hand-built map, which forces one recompute.
+#[derive(Clone, Debug, Default)]
+pub struct SightCache(pub Option<Arc<SightSources>>);
+
+impl PartialEq for SightCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SightCache {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VisibilityState {

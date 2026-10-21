@@ -24,7 +24,7 @@ use crate::state::{
     BuildingId, BuildingInstance, PendingKind, PendingResearch, VictoryCondition, WonderTimer,
 };
 use crate::systems::building::{
-    TRADE_RECEIVE, anchor_for, placement_valid, trade_price, train_cost, training_offer,
+    TRADE_RECEIVE, anchor_for, demolition, placement_valid, trade_price, train_cost, training_offer,
 };
 use crate::systems::combat::{BattleResult, can_attack, resolve_battle};
 use crate::systems::hero::can_activate;
@@ -51,6 +51,11 @@ pub(super) enum Checked {
     Train {
         building: BuildingId,
         cost: ResourceCost,
+    },
+    /// The buildings to remove, dependents first, and what they give back together.
+    Demolish {
+        buildings: Vec<BuildingId>,
+        refund: ResourceCost,
     },
     Research {
         cost: ResourceCost,
@@ -179,6 +184,22 @@ pub(super) fn check(
                 building: *target_id,
                 cost,
             })
+        }
+        Command::DemolishBuilding {
+            builder_id,
+            target_id,
+        } => {
+            let u = ready_builder(state, data, *builder_id)?;
+            let on_it = u.pos.and_then(|p| state.map.buildings.get(&p)) == Some(target_id);
+            let b = state
+                .buildings
+                .get(target_id)
+                .ok_or(CommandError::UnknownBuilding)?;
+            if !on_it || b.owner != u.owner {
+                return Err(CommandError::NothingToDemolish);
+            }
+            let (buildings, refund) = demolition(state, data, *target_id);
+            Ok(Checked::Demolish { buildings, refund })
         }
         Command::TrainUnit { building_id, kind } => {
             let b = own_building(state, *building_id)?;
@@ -331,6 +352,17 @@ pub(super) fn apply(
             pay(state, cost);
             act(state, *builder_id);
             state.building_mut(building).expect("checked").hp = MAX_HP;
+        }
+        (Command::DemolishBuilding { builder_id, .. }, Checked::Demolish { buildings, refund }) => {
+            act(state, *builder_id);
+            let owner = state.active_player;
+            add_food(state, owner, refund.food);
+            add_gold(state, owner, refund.gold);
+            for id in buildings {
+                destroy_building(state, data, id, events);
+            }
+            refresh_visibility(state, data, events);
+            check_elimination(state, events);
         }
         (Command::TrainUnit { kind, .. }, Checked::Train { building, cost }) => {
             pay(state, cost);

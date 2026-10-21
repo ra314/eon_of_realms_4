@@ -209,12 +209,17 @@ pub fn legal_commands(state: &GameState, data: &GameData) -> Vec<Command> {
             }
         }
         push(Command::FinishBuilding { builder_id: id });
+        push(Command::Wait { unit_id: id });
         push(Command::CaptureRelic {
             monk_id: id,
             from: RelicSource::Tile,
         });
         if let Some(&b) = state.map.buildings.get(&pos) {
             push(Command::RepairBuilding {
+                builder_id: id,
+                target_id: b,
+            });
+            push(Command::DemolishBuilding {
                 builder_id: id,
                 target_id: b,
             });

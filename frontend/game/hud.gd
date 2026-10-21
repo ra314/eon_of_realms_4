@@ -339,7 +339,11 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	if not acts.others.is_empty():
 		_section("Actions")
 		for o in acts.others:
-			_action_button(o.label, o)
+			var btn := _action_button(o.label, o)
+			if o.has("confirm"):
+				for c in btn.pressed.get_connections():
+					btn.pressed.disconnect(c.callable)
+				btn.pressed.connect(show_confirm.bind(o.confirm, o))
 	if not acts.builds.is_empty():
 		_section("Build")
 		for b in acts.builds:
@@ -469,6 +473,27 @@ func _overlay(dim: float) -> VBoxContainer:
 	v.custom_minimum_size = Vector2(380, 0)
 	p.add_child(v)
 	return v
+
+
+## Asks before an action that cannot be taken back (Demolish), then submits it.
+func show_confirm(question: String, action: Dictionary) -> void:
+	var v := _overlay(0.35)
+	var q := Ui.label(question, 16)
+	q.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(q)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 16)
+	var go := Ui.button("  Yes  ")
+	go.pressed.connect(func():
+		close_overlay()
+		game.submit_action(action))
+	h.add_child(go)
+	var no := Ui.button("  Cancel  ")
+	no.pressed.connect(close_overlay)
+	h.add_child(no)
+	v.add_child(h)
+	no.grab_focus.call_deferred()
 
 
 ## Between hotseat turns: hides the map until the next player is ready.

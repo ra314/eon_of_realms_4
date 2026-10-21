@@ -148,6 +148,23 @@ pub fn repair_cost(
     }
 }
 
+/// What demolishing `building` gives back per resource: `floor(hp × build_cost / 300)`, a third
+/// of the current price at full health (REQUIREMENTS.md §5.11, `Building::Demolish`).
+pub fn demolish_refund(
+    state: &GameState,
+    data: &GameData,
+    player: PlayerId,
+    building: BuildingId,
+) -> ResourceCost {
+    let b = &state.buildings[&building];
+    let full = effective_cost(state, data, player, &CostKind::Build(b.kind));
+    let hp = b.hp.min(100);
+    ResourceCost {
+        food: hp * full.food / 300,
+        gold: hp * full.gold / 300,
+    }
+}
+
 /// A hero-power discount applies only while its hero stands on its owner's live, completed Town
 /// Center (REQUIREMENTS.md §8.1).
 fn hero_on_own_town_center(

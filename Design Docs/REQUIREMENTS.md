@@ -387,6 +387,20 @@ repair_cost = floor(build_cost × (100 − current_hp) / 100)
 
 `build_cost` is the building's current construction price for that player (§6.4): base cost plus civ delta, minus tech reductions and any active Warrior Code / Recruit for the Cause discount. The player must afford both resources.
 
+### 5.11 Demolish
+A unit with `BUILD` standing on an own building (any footprint tile) can demolish it as its action. The building is removed at once and the player gets back, per resource, rounded down (`Building::Demolish` 0x020caa7c):
+
+```
+refund = floor(current_hp × build_cost / 300)
+```
+
+`build_cost` is the same current price as for repair (§5.10), so the refund rises on age-up and civ discounts lower it. At 100 HP that is a third of the cost; at 50 HP a sixth. Example, a 360 food / 240 gold Barracks: 120 food / 80 gold at 100 HP, 60 / 40 at 50 HP.
+
+- **A Town Center takes its dependents along:** the own town buildings anchored to it (including its Towers) are refunded by the same formula and removed with it (`Building::GetDependents` 0x020db24c). Since none is left behind, no white flag is placed.
+- Demolishing any other anchor is an ordinary removal: a Mill's Farms become inactive under a Mill flag (§5.6), and a Church drops its relic.
+- Unfinished and inactive own buildings can be demolished; allied buildings cannot. Whether the original allows either was not traced.
+- The tutorial (lines 1153–1154): "You will recoup some of the building costs when you demolish a building, but not much."
+
 ---
 
 ## 6. Resources & Economy

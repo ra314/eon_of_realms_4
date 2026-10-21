@@ -6,11 +6,11 @@ use crate::data::building::{BuildingKind, BuildingRecord};
 use crate::data::map::{ResourceTileKind, TilePos};
 use crate::data::tech::TechEffect;
 use crate::data::unit::Ability;
-use crate::data::{GameData, UnitKind};
-use crate::modifier::{CostKind, effective_cost};
+use crate::data::{GameData, ResourceCost, UnitKind};
+use crate::modifier::{CostKind, demolish_refund, effective_cost};
 use crate::prng::PrngState;
 use crate::state::{
-    BuildingInstance, GameState, MarketOffer, MatchMode, PlayerId, VisibilityState,
+    BuildingId, BuildingInstance, GameState, MarketOffer, MatchMode, PlayerId, VisibilityState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -232,7 +232,7 @@ pub fn anchor_for(
     owner: PlayerId,
     kind: BuildingKind,
     pos: TilePos,
-) -> Option<crate::state::BuildingId> {
+) -> Option<BuildingId> {
     let (anchor_kind, diagonal) = if data.buildings[&kind].is_town_building {
         (BuildingKind::TownCenter, kind == BuildingKind::Tower)
     } else if kind == BuildingKind::Farm {
@@ -250,6 +250,32 @@ pub fn anchor_for(
                 && is_beside(b.pos, pos, diagonal)
         })
         .map(|b| b.id)
+}
+
+/// What demolishing `building` removes, the town buildings anchored to a Town Center first and
+/// the building last, and what they give back together (REQUIREMENTS.md §5.11).
+pub fn demolition(
+    state: &GameState,
+    data: &GameData,
+    building: BuildingId,
+) -> (Vec<BuildingId>, ResourceCost) {
+    let b = &state.buildings[&building];
+    let mut ids: Vec<_> = state
+        .buildings
+        .values()
+        .filter(|d| {
+            b.kind == BuildingKind::TownCenter && d.anchor_id == Some(b.id) && d.owner == b.owner
+        })
+        .map(|d| d.id)
+        .collect();
+    ids.push(building);
+    let mut refund = ResourceCost::default();
+    for id in &ids {
+        let r = demolish_refund(state, data, b.owner, *id);
+        refund.food += r.food;
+        refund.gold += r.gold;
+    }
+    (ids, refund)
 }
 
 /// Unlock points a player's researched techs give a unit (REQUIREMENTS.md §7.5).

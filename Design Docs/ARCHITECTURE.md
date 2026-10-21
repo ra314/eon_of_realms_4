@@ -590,6 +590,7 @@ pub enum Command {
     ActivateHeroPower{ hero_id: UnitId, power_index: u8 },
     BuildBuilding    { builder_id: UnitId, kind: BuildingKind, pos: TilePos },
     RepairBuilding   { builder_id: UnitId, target_id: BuildingId },
+    DemolishBuilding { builder_id: UnitId, target_id: BuildingId },  // REQUIREMENTS.md §5.11
     FinishBuilding   { builder_id: UnitId },  // completes the unfinished building under the builder
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
@@ -600,6 +601,7 @@ pub enum Command {
     MergeUnit        { initiator_id: UnitId, target_id: UnitId },
     CaptureRelic     { monk_id: UnitId, from: RelicSource },
     DonateRelic      { monk_id: UnitId, church_id: BuildingId },
+    Wait             { unit_id: UnitId },     // ends the unit's turn: a confirmed move (REQUIREMENTS.md §7.8)
     EndTurn,
 }
 
@@ -608,7 +610,7 @@ pub enum AttackTarget  { Unit(UnitId), Building(BuildingId) }    // state/mod.rs
 pub enum RelicSource   { Tile, Church(BuildingId) }  // Church: own, completed and active only (REQUIREMENTS.md §10.2, §18 #15)
 ```
 
-Naval `EmbarkUnit` / `DisembarkUnit` come with the naval experiment. Commands are `Serialize + Deserialize` and are the unit of both the action log and network transmission. `CommandError` (`command/mod.rs`) says why a command was rejected, wrapping `MoveError`, `AttackError` and the like.
+`GameSession::submit_move` applies a player's `MoveUnit` undoably and keeps it out of the log until their next command, so the UI can take it back (`undo_move`, §6.3b); a move that met an ambush or drew from the PRNG is logged at once. Naval `EmbarkUnit` / `DisembarkUnit` come with the naval experiment. Commands are `Serialize + Deserialize` and are the unit of both the action log and network transmission. `CommandError` (`command/mod.rs`) says why a command was rejected, wrapping `MoveError`, `AttackError` and the like.
 
 **Match setup.** `mutation::setup_match(config, &map, &data)` builds the seed state: `GameState::new`, start positions drawn with the game PRNG before any other draw (§23.2), earlier ages' techs granted, each start's objects placed, visibility computed, and player 0's `StartOfTurn` run. The `ActionLog` starts from this state.
 
@@ -1849,6 +1851,8 @@ Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leave
 ### 19.3 Villager Repair
 
 `RepairBuilding` requires `BUILD` and the builder standing on a completed, active own building below 100 HP (REQUIREMENTS.md §5.10), consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
+
+`DemolishBuilding` requires `BUILD` and the builder standing on an own building (REQUIREMENTS.md §5.11). It consumes the action, adds `floor(hp × effective_cost(Build(kind)) / 300)` per resource for every building it removes, and removes them through `destroy_building`: for a TC first the own buildings whose `anchor_id` is that TC, then the TC (`systems::building::demolition` lists them, for the command and the UI alike).
 
 `FinishBuilding` requires `BUILD` and an unfinished building under the builder (not placed this turn); it consumes the action, sets `is_complete`, and adds 50 HP (capped at 100). TCs and Mills then run `capture_dependents`.
 

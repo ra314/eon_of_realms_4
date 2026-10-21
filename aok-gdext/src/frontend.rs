@@ -24,7 +24,7 @@ use aok_engine::state::{
     AttackTarget, BuildingId, GameState, MatchConfig, PendingKind, PlayerId, UnitId,
     VisibilityState,
 };
-use aok_engine::systems::building::{TRADE_RECEIVE, trade_price};
+use aok_engine::systems::building::{TRADE_RECEIVE, demolition, trade_price};
 use aok_engine::systems::combat::preview_battle;
 use aok_engine::systems::income::calculate_turn_income;
 use aok_engine::systems::monk::{can_convert, can_heal};
@@ -514,6 +514,28 @@ impl Frontend {
                     church_id: b,
                 },
             );
+            let demolish = Command::DemolishBuilding {
+                builder_id: id,
+                target_id: b,
+            };
+            if ok(&demolish) {
+                // Irreversible, so the front end asks first.
+                let (gone, refund) = demolition(s, d, b);
+                let name = pretty(&kind_str(s.buildings[&b].kind));
+                let what = match gone.len() - 1 {
+                    0 => format!("the {name}"),
+                    1 => format!("the {name} and the town building anchored to it"),
+                    n => format!("the {name} and the {n} town buildings anchored to it"),
+                };
+                others.push(json!({
+                    "label": format!("Demolish (+{} food, +{} gold)", refund.food, refund.gold),
+                    "command": cmd_json(&demolish),
+                    "confirm": format!(
+                        "Demolish {what}? You get back {} food and {} gold.",
+                        refund.food, refund.gold
+                    ),
+                }));
+            }
         }
 
         let powers: Vec<Value> = if rec.is_hero {

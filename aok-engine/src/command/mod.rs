@@ -49,6 +49,12 @@ pub enum Command {
         builder_id: UnitId,
         target_id: BuildingId,
     },
+    /// Removes the own building under the builder for part of its cost back; a Town Center takes
+    /// the town buildings anchored to it along (REQUIREMENTS.md §5.11).
+    DemolishBuilding {
+        builder_id: UnitId,
+        target_id: BuildingId,
+    },
     /// Completes the unfinished building under the builder.
     FinishBuilding {
         builder_id: UnitId,
@@ -139,6 +145,8 @@ pub enum CommandError {
     NothingToFinish,
     #[error("the builder must stand on a damaged, completed, active own building")]
     NothingToRepair,
+    #[error("the builder must stand on an own building")]
+    NothingToDemolish,
     #[error("the building must be completed and active")]
     BuildingNotWorking,
     #[error("this building does not offer that unit now")]

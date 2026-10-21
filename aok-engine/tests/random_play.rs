@@ -306,7 +306,7 @@ fn play(map_name: &str, civs: &[CivId], seed: u64, rounds: u32) {
 const MATCHES: [(&str, [CivId; 2]); 4] = [
     ("arabia", [CivId::Franks, CivId::Britons]),
     ("bastion", [CivId::Mongols, CivId::Saracens]),
-    ("rand_enchanted_meadows", [CivId::Japanese, CivId::Franks]),
+    ("oasis", [CivId::Japanese, CivId::Franks]),
     ("black_forest", [CivId::Britons, CivId::Mongols]),
 ];
 

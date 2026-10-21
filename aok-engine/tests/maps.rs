@@ -37,21 +37,13 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 31);
+    assert_eq!(MAPS.len(), 28);
     let new: Vec<&str> = MAPS
         .values()
         .filter(|m| !m.legacy)
         .map(|m| m.id.as_str())
         .collect();
-    assert_eq!(
-        new,
-        [
-            "bastion",
-            "rand-3025c_17e",
-            "rand_enchanted_meadows",
-            "rand_phantom_isle"
-        ]
-    );
+    assert_eq!(new, ["bastion"]);
 }
 
 #[test]
@@ -113,10 +105,6 @@ fn two_player_diagonals_are_chosen_by_geometry() {
     ] {
         assert_eq!(map(id).opposite_pairings(), one, "{id}");
     }
-    assert_eq!(
-        map("rand-3025c_17e").opposite_pairings(),
-        [[(0, 3), (1, 2)]]
-    );
     assert_eq!(
         map("mongol_steppes").opposite_pairings(),
         [[(0, 2), (1, 3)]]

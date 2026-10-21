@@ -10,7 +10,7 @@ config/name="Eon of Realms"
 config/description="A PC clone of Age of Empires: The Age of Kings (Nintendo DS)."
 run/main_scene="res://frontend/menu/menu.tscn"
 config/features=PackedStringArray("4.6")
-config/icon="res://Assets/Team_Icon_Mongols.PNG"
+config/icon="res://Assets/Icon.png"
 
 [display]
 

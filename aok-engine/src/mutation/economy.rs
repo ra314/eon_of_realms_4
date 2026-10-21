@@ -32,7 +32,7 @@ pub fn complete_with_builders(
         .map(|b| b.id)
         .collect();
     for id in ids {
-        let b = state.buildings.get_mut(&id).expect("listed above");
+        let b = state.building_mut(id).expect("listed above");
         b.placed_this_turn = false;
         if b.is_complete {
             continue;
@@ -67,7 +67,7 @@ pub fn complete_building(
     id: BuildingId,
     events: &mut Vec<GameEvent>,
 ) {
-    let b = state.buildings.get_mut(&id).expect("caller checked");
+    let b = state.building_mut(id).expect("caller checked");
     b.is_complete = true;
     b.hp = (b.hp + COMPLETION_HP).min(MAX_HP);
     let (kind, pos) = (b.kind, b.pos);
@@ -128,7 +128,7 @@ pub fn capture_dependents(
         {
             kill_unit(state, data, u, events);
         }
-        let b = state.buildings.get_mut(&id).expect("listed above");
+        let b = state.building_mut(id).expect("listed above");
         b.owner = owner;
         b.anchor_id = Some(anchor);
         b.is_active = true;
@@ -155,11 +155,7 @@ pub fn refresh_market(state: &mut GameState, data: &GameData, id: BuildingId) {
     let mut prng = state.prng;
     let offer = refresh_market_offer(state, data, owner, &mut prng);
     state.prng = prng;
-    state
-        .buildings
-        .get_mut(&id)
-        .expect("caller checked")
-        .market_offer = offer;
+    state.building_mut(id).expect("caller checked").market_offer = offer;
 }
 
 /// New hire offers for every working Market of the player (REQUIREMENTS.md §5.9).
@@ -207,11 +203,11 @@ pub fn resolve_research(
             p.age = new_age;
             for (id, kind) in promotions(state, data, player, new_age) {
                 let ages = data.units[&kind].ages;
-                let u = state.units.get_mut(&id).expect("listed");
+                let u = state.unit_mut(id).expect("listed");
                 u.kind = kind;
                 u.age_bits = u.age_bits.iter().chain(ages.iter()).collect::<AgeSet>();
                 let speed = effective_speed(state, data, &state.units[&id]);
-                let u = state.units.get_mut(&id).expect("listed");
+                let u = state.unit_mut(id).expect("listed");
                 if !u.has_moved {
                     u.move_points = speed;
                 }

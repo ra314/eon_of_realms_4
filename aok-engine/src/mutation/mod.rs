@@ -6,10 +6,12 @@ pub mod economy;
 pub mod random;
 pub mod setup;
 pub mod turn;
+mod undo;
 pub mod units;
 pub mod world;
 
 pub use setup::setup_match;
+pub use undo::{Undo, apply_command_undoable, undo};
 
 use crate::command::{Command, CommandError};
 use crate::data::GameData;

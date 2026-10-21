@@ -322,7 +322,7 @@ pub(super) fn apply(
         (Command::RepairBuilding { builder_id, .. }, Checked::Repair { building, cost }) => {
             pay(state, cost);
             act(state, *builder_id);
-            state.buildings.get_mut(&building).expect("checked").hp = MAX_HP;
+            state.building_mut(building).expect("checked").hp = MAX_HP;
         }
         (Command::TrainUnit { kind, .. }, Checked::Train { building, cost }) => {
             pay(state, cost);
@@ -374,7 +374,7 @@ pub(super) fn apply(
             Checked::Heal { amount },
         ) => {
             act(state, *healer_id);
-            let t = state.units.get_mut(target_id).expect("checked");
+            let t = state.unit_mut(*target_id).expect("checked");
             t.hp = (t.hp + amount).min(MAX_HP);
         }
         (Command::Convert { monk_id, target_id }, Checked::Convert { success, prng }) => {
@@ -386,26 +386,22 @@ pub(super) fn apply(
         }
         (Command::CaptureRelic { monk_id, from }, Checked::Capture) => {
             act(state, *monk_id);
-            let m = state.units.get_mut(monk_id).expect("checked");
+            let m = state.unit_mut(*monk_id).expect("checked");
             m.carried_relic = true;
             let pos = m.pos.expect("checked");
             match from {
                 RelicSource::Tile => {
-                    state.map.relics.remove(&pos);
+                    state.set_relic(pos, false);
                 }
                 RelicSource::Church(church) => {
-                    state.buildings.get_mut(church).expect("checked").has_relic = false;
+                    state.building_mut(*church).expect("checked").has_relic = false;
                 }
             }
         }
         (Command::DonateRelic { monk_id, church_id }, Checked::Donate) => {
             act(state, *monk_id);
-            state.units.get_mut(monk_id).expect("checked").carried_relic = false;
-            state
-                .buildings
-                .get_mut(church_id)
-                .expect("checked")
-                .has_relic = true;
+            state.unit_mut(*monk_id).expect("checked").carried_relic = false;
+            state.building_mut(*church_id).expect("checked").has_relic = true;
         }
         (
             Command::MergeUnit {
@@ -446,9 +442,9 @@ fn move_unit(
 ) {
     let walk = walk_path(state, data, id, path);
     let from = state.units[&id].pos.expect("checked");
-    state.map.units.remove(&from);
-    state.map.units.insert(walk.end, id);
-    let u = state.units.get_mut(&id).expect("checked");
+    state.set_unit_tile(from, None);
+    state.set_unit_tile(walk.end, Some(id));
+    let u = state.unit_mut(id).expect("checked");
     u.pos = Some(walk.end);
     u.has_moved = true;
     u.move_points = 0;
@@ -474,7 +470,7 @@ fn stop_on_tile(
     owner: crate::state::PlayerId,
     pos: crate::data::map::TilePos,
 ) {
-    if let Some(pickup) = state.map.pickups.remove(&pos) {
+    if let Some(pickup) = state.take_pickup(pos) {
         match pickup {
             PickupKind::Goat => add_food(state, owner, PICKUP_AMOUNT),
             PickupKind::Coin => add_gold(state, owner, PICKUP_AMOUNT),
@@ -487,20 +483,20 @@ fn stop_on_tile(
 fn attack(state: &mut GameState, data: &GameData, r: &BattleResult, events: &mut Vec<GameEvent>) {
     let attacker_owner = state.units[&r.attacker].owner;
     let defender_owner = target_owner(state, r.defender);
-    let a = state.units.get_mut(&r.attacker).expect("checked");
+    let a = state.unit_mut(r.attacker).expect("checked");
     a.hp = r.attacker_new_hp;
     a.battles_entered = a.battles_entered.saturating_add(1);
     a.has_acted = true;
     a.move_points = 0;
     match r.defender {
         AttackTarget::Unit(id) => {
-            let d = state.units.get_mut(&id).expect("checked");
+            let d = state.unit_mut(id).expect("checked");
             d.hp = r.defender_new_hp;
             d.battles_entered = d.battles_entered.saturating_add(1);
             state.players[attacker_owner.index()].damage_to_units += r.damage_to_defender;
         }
         AttackTarget::Building(id) => {
-            state.buildings.get_mut(&id).expect("checked").hp = r.defender_new_hp;
+            state.building_mut(id).expect("checked").hp = r.defender_new_hp;
             state.players[attacker_owner.index()].damage_to_buildings += r.damage_to_defender;
         }
     }
@@ -579,7 +575,7 @@ fn pay(state: &mut GameState, cost: ResourceCost) {
 
 /// The unit uses its action, which also ends its move.
 fn act(state: &mut GameState, id: UnitId) {
-    let u = state.units.get_mut(&id).expect("checked");
+    let u = state.unit_mut(id).expect("checked");
     u.has_acted = true;
     u.move_points = 0;
 }
@@ -600,24 +596,21 @@ fn build(
     let id = state.alloc_building_id();
     let anchor_id = anchor_for(state, data, owner, kind, pos);
     for tile in state.map.footprint(pos, data.buildings[&kind].footprint) {
-        state.map.buildings.insert(tile, id);
+        state.set_building_tile(tile, Some(id));
     }
-    state.buildings.insert(
+    state.insert_building(BuildingInstance {
         id,
-        BuildingInstance {
-            id,
-            kind,
-            owner,
-            hp: MAX_HP / 2,
-            pos,
-            has_relic: false,
-            market_offer: None,
-            anchor_id,
-            is_complete: false,
-            placed_this_turn: true,
-            is_active: true,
-        },
-    );
+        kind,
+        owner,
+        hp: MAX_HP / 2,
+        pos,
+        has_relic: false,
+        market_offer: None,
+        anchor_id,
+        is_complete: false,
+        placed_this_turn: true,
+        is_active: true,
+    });
     if let VictoryCondition::Wonder { rounds_required } = state.config.victory_condition
         && kind == BuildingKind::Wonder
     {
@@ -645,25 +638,22 @@ fn train(
     let (owner, pos) = (b.owner, b.pos);
     let id = state.alloc_unit_id();
     let ages = data.units[&kind].ages;
-    state.map.units.insert(pos, id);
-    state.units.insert(
+    state.set_unit_tile(pos, Some(id));
+    state.insert_unit(UnitInstance {
         id,
-        UnitInstance {
-            id,
-            kind,
-            owner,
-            hp: MAX_HP / 2,
-            pos: Some(pos),
-            age_bits: ages,
-            battles_entered: 0,
-            has_moved: false,
-            has_acted: false,
-            move_points: 0,
-            is_newly_trained: true,
-            carried_relic: false,
-            transport_passengers: Vec::new(),
-            embarked_in: None,
-            stat_mod: None,
-        },
-    );
+        kind,
+        owner,
+        hp: MAX_HP / 2,
+        pos: Some(pos),
+        age_bits: ages,
+        battles_entered: 0,
+        has_moved: false,
+        has_acted: false,
+        move_points: 0,
+        is_newly_trained: true,
+        carried_relic: false,
+        transport_passengers: Vec::new(),
+        embarked_in: None,
+        stat_mod: None,
+    });
 }

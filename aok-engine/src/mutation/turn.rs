@@ -35,7 +35,7 @@ pub fn start_of_turn(
         .collect();
     for id in &ids {
         let speed = effective_speed(state, data, &state.units[id]);
-        let u = state.units.get_mut(id).expect("listed above");
+        let u = state.unit_mut(*id).expect("listed above");
         u.has_moved = false;
         u.has_acted = false;
         u.move_points = speed;
@@ -44,7 +44,7 @@ pub fn start_of_turn(
     let deferred = complete_with_builders(state, data, player, events);
     // 3. Last turn's trainees are ready.
     for id in &ids {
-        let u = state.units.get_mut(id).expect("listed above");
+        let u = state.unit_mut(*id).expect("listed above");
         if u.is_newly_trained {
             u.is_newly_trained = false;
             u.hp = (u.hp + READY_HP).min(MAX_HP);
@@ -83,7 +83,7 @@ pub fn start_of_turn(
 /// Ends the active player's turn and starts the next one (ARCHITECTURE.md §6.4).
 pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEvent>) {
     let player = state.active_player;
-    for u in state.units.values_mut() {
+    for u in state.units_mut() {
         u.stat_mod = None;
     }
     state.players[player.index()].turn_cost_mods.clear();

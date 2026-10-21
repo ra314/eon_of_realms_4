@@ -9,7 +9,7 @@ use aok_engine::data::CivId;
 use aok_engine::data::UnitKind;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{MapObject, MapObjectKind, StartingPosition, TilePos};
-use aok_engine::mutation::apply_command;
+use aok_engine::mutation::{apply_command, apply_command_undoable, undo};
 use aok_engine::prng::PrngState;
 use aok_engine::query::legal_commands;
 use aok_engine::replay::{GameSession, replay_to};
@@ -159,6 +159,26 @@ fn benches(c: &mut Criterion) {
             criterion::BatchSize::LargeInput,
         )
     });
+    // One step of the AI's search (ARCHITECTURE.md §14.4): branch, apply, come back.
+    let step = Command::MoveUnit {
+        unit_id: unit,
+        path: path.clone(),
+    };
+    c.bench_function("search/copy_and_apply", |b| {
+        b.iter(|| {
+            let mut s = black_box(&state).clone();
+            apply_command(&mut s, data(), &step).unwrap();
+            s
+        })
+    });
+    let mut live = state.clone();
+    c.bench_function("search/apply_and_undo", |b| {
+        b.iter(|| {
+            let (_, u) = apply_command_undoable(&mut live, data(), &step).unwrap();
+            undo(&mut live, u);
+        })
+    });
+    assert!(live == state, "undo restored the state");
     c.bench_function("serialize/round_trip", |b| {
         b.iter(|| decode::<GameState>(&encode(black_box(&state))).unwrap())
     });

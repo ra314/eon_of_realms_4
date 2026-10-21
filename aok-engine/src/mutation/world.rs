@@ -6,6 +6,7 @@ use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::data::terrain::TerrainSpecial;
 use crate::events::{GameEvent, MessageKind, MessageLogEntry};
+use crate::state::journal::Change;
 use crate::state::player_state::TREASURY_CAP;
 use crate::state::{
     BuildingId, GameState, MatchOutcome, PlayerId, SightIndex, SightSources, TeamId, UnitId,
@@ -44,12 +45,12 @@ pub fn message(
 
 /// Removes a unit: it leaves the map, drops any relic it carries, and its passengers die.
 pub fn kill_unit(state: &mut GameState, data: &GameData, id: UnitId, events: &mut Vec<GameEvent>) {
-    let Some(u) = state.units.remove(&id) else {
+    let Some(u) = state.remove_unit(id) else {
         return;
     };
     if let Some(pos) = u.pos {
         if state.map.units.get(&pos) == Some(&id) {
-            state.map.units.remove(&pos);
+            state.set_unit_tile(pos, None);
         }
         if u.carried_relic {
             drop_relic(state, data, pos);
@@ -71,7 +72,7 @@ pub fn drop_relic(state: &mut GameState, data: &GameData, pos: TilePos) {
     for r in 0..=max_r {
         for p in ring(state, pos, r) {
             if !state.map.relics.contains(&p) && land(p) {
-                state.map.relics.insert(p);
+                state.set_relic(p, true);
                 return;
             }
         }
@@ -86,7 +87,7 @@ pub fn destroy_building(
     id: BuildingId,
     events: &mut Vec<GameEvent>,
 ) {
-    let Some(b) = state.buildings.remove(&id) else {
+    let Some(b) = state.remove_building(id) else {
         return;
     };
     for tile in state
@@ -94,7 +95,7 @@ pub fn destroy_building(
         .footprint(b.pos, data.buildings[&b.kind].footprint)
     {
         if state.map.buildings.get(&tile) == Some(&id) {
-            state.map.buildings.remove(&tile);
+            state.set_building_tile(tile, None);
         }
     }
     if b.has_relic {
@@ -134,7 +135,7 @@ fn deactivate_dependents(
         }
     }
     for id in &complex {
-        let b = state.buildings.get_mut(id).expect("listed above");
+        let b = state.building_mut(*id).expect("listed above");
         b.is_active = false;
         b.anchor_id = None;
         let owner = b.owner;
@@ -185,12 +186,19 @@ pub fn refresh_visibility(state: &mut GameState, data: &GameData, events: &mut V
                 false
             }
             Some(mut index) => {
-                let changed = apply_sight_changes(state, data, &mut vis, &mut index, sources);
+                let mut undo = state.journal.recording.then(Vec::new);
+                let changed = apply_sight_changes(
+                    state, data, team, &mut vis, &mut index, sources, &mut undo,
+                );
                 vis.sources.0 = Some(index);
+                state.journal.changes.extend(undo.into_iter().flatten());
                 changed
             }
             None => {
                 // The full recompute reads the previous map for its Fog memory.
+                state
+                    .journal
+                    .record(|| Change::VisibilityMap(team, vis.clone()));
                 state.visibility.insert(team, vis);
                 vis = visibility_from(state, data, team, sources);
                 vis.tiles != state.visibility[&team].tiles
@@ -207,12 +215,15 @@ pub fn refresh_visibility(state: &mut GameState, data: &GameData, events: &mut V
 }
 
 /// Moves `index` from its sources to `sources`, updating `vis`; true if a tile changed state.
+/// With `undo`, logs each value it replaces there.
 fn apply_sight_changes(
     state: &GameState,
     data: &GameData,
+    team: TeamId,
     vis: &mut VisibilityMap,
     index: &mut Arc<SightIndex>,
     sources: SightSources,
+    undo: &mut Option<Vec<Change>>,
 ) -> bool {
     let remembered = if state.config.fog_of_war {
         VisibilityState::FogOfWar
@@ -224,23 +235,33 @@ fn apply_sight_changes(
     let index = Arc::make_mut(index);
     let mut changed = false;
     // Gains first, so a tile both lost and gained never passes through 0.
+    let mut log = |c: Change| {
+        if let Some(u) = undo.as_mut() {
+            u.push(c);
+        }
+    };
     for_each_seen_by(state, data, &added, |pos| {
         let i = state.map.index(pos);
+        log(Change::SightCount(team, i as u32, index.counts[i]));
         index.counts[i] += 1;
         if vis.tiles[i] != VisibilityState::Visible {
+            log(Change::VisibilityTile(team, i as u32, vis.tiles[i]));
             vis.tiles[i] = VisibilityState::Visible;
             changed = true;
         }
     });
     for_each_seen_by(state, data, &lost, |pos| {
         let i = state.map.index(pos);
+        log(Change::SightCount(team, i as u32, index.counts[i]));
         index.counts[i] -= 1;
         if index.counts[i] == 0 && vis.tiles[i] != remembered {
+            log(Change::VisibilityTile(team, i as u32, vis.tiles[i]));
             vis.tiles[i] = remembered;
             changed = true;
         }
     });
-    index.sources = sources;
+    let old = std::mem::replace(&mut index.sources, sources);
+    log(Change::SightSources(team, old));
     changed
 }
 

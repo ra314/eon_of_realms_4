@@ -22,7 +22,7 @@ pub fn activate_power(
     events: &mut Vec<GameEvent>,
 ) {
     let owner = state.units[&hero].owner;
-    let h = state.units.get_mut(&hero).expect("checked");
+    let h = state.unit_mut(hero).expect("checked");
     h.has_acted = true;
     h.move_points = 0;
     let civ = *hero_civ(data, &state.units[&hero].kind).expect("checked");
@@ -79,14 +79,14 @@ pub fn activate_power(
     let mut died = false;
     for id in affected {
         if has_stat {
-            state.units.get_mut(id).expect("snapshot").stat_mod = Some(stat.clone());
+            state.unit_mut(*id).expect("snapshot").stat_mod = Some(stat.clone());
             if stat.move_delta != 0 {
                 let speed = effective_speed(state, data, &state.units[id]);
-                state.units.get_mut(id).expect("snapshot").move_points = speed;
+                state.unit_mut(*id).expect("snapshot").move_points = speed;
             }
         }
         if hp_delta != 0 {
-            let u = state.units.get_mut(id).expect("snapshot");
+            let u = state.unit_mut(*id).expect("snapshot");
             u.hp = (u.hp as i32 + hp_delta).clamp(0, MAX_HP as i32) as u32;
             if u.hp == 0 {
                 kill_unit(state, data, *id, events);
@@ -126,7 +126,7 @@ pub fn convert(
     events: &mut Vec<GameEvent>,
 ) {
     let new_owner = state.units[&monk].owner;
-    let t = state.units.get_mut(&target).expect("checked");
+    let t = state.unit_mut(target).expect("checked");
     t.owner = new_owner;
     t.has_moved = true;
     t.has_acted = true;
@@ -150,10 +150,10 @@ pub fn merge(
     r: MergeResult,
     events: &mut Vec<GameEvent>,
 ) {
-    let i = state.units.remove(&initiator).expect("checked");
+    let i = state.remove_unit(initiator).expect("checked");
     let pos = i.pos.expect("checked");
-    state.map.units.remove(&pos);
-    let t = state.units.get_mut(&target).expect("checked");
+    state.set_unit_tile(pos, None);
+    let t = state.unit_mut(target).expect("checked");
     t.hp = r.new_hp;
     t.battles_entered = r.new_battles;
     t.has_acted = true;

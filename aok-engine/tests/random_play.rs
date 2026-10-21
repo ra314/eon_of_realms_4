@@ -10,7 +10,7 @@ use aok_engine::data::CivId;
 use aok_engine::data::UnitKind;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
-use aok_engine::mutation::setup_match;
+use aok_engine::mutation::{apply_command_undoable, setup_match, undo};
 use aok_engine::prng::PrngState;
 use aok_engine::query::legal_commands;
 use aok_engine::replay::{GameSession, replay_to};
@@ -89,6 +89,59 @@ fn check_invariants(s: &GameState) {
     }
 }
 
+/// Equal states, sight indexes included (state equality ignores them).
+fn assert_same(a: &GameState, b: &GameState, what: &str) {
+    if a != b {
+        let mut parts = Vec::new();
+        if a.players != b.players {
+            parts.push("players".to_string());
+        }
+        if a.map != b.map {
+            parts.push("map".to_string());
+        }
+        for (id, u) in &a.units {
+            if b.units.get(id) != Some(u) {
+                parts.push(format!("unit {id:?}: {u:?} vs {:?}", b.units.get(id)));
+            }
+        }
+        for id in b.units.keys().filter(|id| !a.units.contains_key(id)) {
+            parts.push(format!("extra unit {id:?}"));
+        }
+        for (id, x) in &a.buildings {
+            if b.buildings.get(id) != Some(x) {
+                parts.push(format!(
+                    "building {id:?}: {x:?} vs {:?}",
+                    b.buildings.get(id)
+                ));
+            }
+        }
+        for id in b
+            .buildings
+            .keys()
+            .filter(|id| !a.buildings.contains_key(id))
+        {
+            parts.push(format!("extra building {id:?}"));
+        }
+        if a.visibility != b.visibility {
+            parts.push("visibility".to_string());
+        }
+        if (a.prng, a.round_number, a.active_player) != (b.prng, b.round_number, b.active_player) {
+            parts.push("scalars".to_string());
+        }
+        if a.message_log != b.message_log || a.wonder_timers != b.wonder_timers {
+            parts.push("log or wonders".to_string());
+        }
+        panic!("{what}: states differ: {parts:#?}");
+    }
+    for (team, v) in &a.visibility {
+        let index = |v: &aok_engine::state::VisibilityMap| v.sources.0.as_deref().cloned();
+        assert!(
+            index(v) == index(&b.visibility[team]),
+            "{what}: sight index differs for {team:?}"
+        );
+    }
+}
+
 /// Gives each player two Monks and two relics near its first unit, and damages every other
 /// unit, so Monk actions and merges come up in random play. The result is the log's seed state.
 fn seed_extras(s: &mut GameState) {
@@ -163,6 +216,9 @@ fn play(map_name: &str, civs: &[CivId], seed: u64, rounds: u32) {
     let (mut state, _) = setup_match(cfg, &map, data()).unwrap();
     seed_extras(&mut state);
     let mut s = GameSession::new(state, None);
+    let mut turn_start = s.state.clone();
+    let mut chain = s.state.clone();
+    let mut chain_undos = Vec::new();
     let mut pick = PrngState::from_seed(seed.wrapping_mul(7919) + 1);
     let mut this_turn = 0;
     while s.state.outcome.is_none() && s.state.round_number <= rounds {
@@ -201,10 +257,41 @@ fn play(map_name: &str, civs: &[CivId], seed: u64, rounds: u32) {
             of_kind[pick.pick_one(of_kind.len() as u32) as usize].clone()
         };
         let ends = cmd == Command::EndTurn;
+        let before = s.state.clone();
         s.submit(data(), cmd.clone())
             .unwrap_or_else(|e| panic!("{map_name} seed {seed}: offered {cmd:?} was refused: {e}"));
         this_turn = if ends { 0 } else { this_turn + 1 };
         check_invariants(&s.state);
+
+        // Undoable application agrees with the normal one, and undo restores the state exactly,
+        // for one command and for a whole turn's chain taken back in reverse.
+        let mut probe = before.clone();
+        let (_, u) = apply_command_undoable(&mut probe, data(), &cmd).unwrap();
+        assert_same(
+            &probe,
+            &s.state,
+            &format!("{map_name} seed {seed}: undoable {cmd:?}"),
+        );
+        undo(&mut probe, u);
+        assert_same(
+            &probe,
+            &before,
+            &format!("{map_name} seed {seed}: undo {cmd:?}"),
+        );
+        let (_, u) = apply_command_undoable(&mut chain, data(), &cmd).unwrap();
+        chain_undos.push(u);
+        if ends {
+            while let Some(u) = chain_undos.pop() {
+                undo(&mut chain, u);
+            }
+            assert_same(
+                &chain,
+                &turn_start,
+                &format!("{map_name} seed {seed}: undo a turn"),
+            );
+            turn_start = s.state.clone();
+            chain = s.state.clone();
+        }
     }
     let replayed = replay_to(&s.log, data(), s.log.entries.len());
     assert_eq!(

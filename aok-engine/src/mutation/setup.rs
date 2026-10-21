@@ -140,8 +140,8 @@ pub fn place_unit(
         stat_mod: None,
     };
     unit.move_points = effective_speed(state, data, &unit);
-    state.map.units.insert(pos, id);
-    state.units.insert(id, unit);
+    state.set_unit_tile(pos, Some(id));
+    state.insert_unit(unit);
 }
 
 /// A starting building: completed and active at 100 HP, anchored to the own TC (town buildings)
@@ -157,22 +157,19 @@ pub fn place_building(
     let anchor_id = anchor_for(state, data, owner, kind, pos);
     let id = state.alloc_building_id();
     for tile in state.map.footprint(pos, rec.footprint) {
-        state.map.buildings.insert(tile, id);
+        state.set_building_tile(tile, Some(id));
     }
-    state.buildings.insert(
+    state.insert_building(BuildingInstance {
         id,
-        BuildingInstance {
-            id,
-            kind,
-            owner,
-            hp: 100,
-            pos,
-            has_relic: false,
-            market_offer: None,
-            anchor_id,
-            is_complete: true,
-            placed_this_turn: false,
-            is_active: true,
-        },
-    );
+        kind,
+        owner,
+        hp: 100,
+        pos,
+        has_relic: false,
+        market_offer: None,
+        anchor_id,
+        is_complete: true,
+        placed_this_turn: false,
+        is_active: true,
+    });
 }

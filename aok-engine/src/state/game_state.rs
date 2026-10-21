@@ -1,8 +1,9 @@
+use super::journal::{Change, Journal};
 use super::map_state::{MapState, VisibilityMap, VisibilityState};
 use super::player_state::{PlayerState, Score};
 use super::unit_state::UnitInstance;
 use super::{BuildingId, BuildingInstance, PlayerId, TeamId, UnitId};
-use crate::data::map::MapFile;
+use crate::data::map::{MapFile, PickupKind, TilePos};
 use crate::data::{Age, CivId, ExperimentFlags, GameData, MapId};
 use crate::events::MessageLogEntry;
 use crate::prng::PrngState;
@@ -37,6 +38,9 @@ pub struct GameState {
     pub visibility: BTreeMap<TeamId, VisibilityMap>,
     /// Set when the match ends; no command is accepted after that.
     pub outcome: Option<MatchOutcome>,
+    /// Records replaced values while a command is applied undoably; not saved.
+    #[serde(skip)]
+    pub journal: Journal,
 }
 
 /// The end of a match (REQUIREMENTS.md §13.6).
@@ -196,6 +200,7 @@ impl GameState {
             wonder_timers: BTreeMap::new(),
             message_log: Vec::new(),
             outcome: None,
+            journal: Journal::default(),
         };
         let teams: BTreeSet<TeamId> = (0..n).map(|i| state.team_of(PlayerId(i as u8))).collect();
         for team in teams {
@@ -231,6 +236,110 @@ impl GameState {
     /// Same team, the player itself included (REQUIREMENTS.md §1.3 "friendly").
     pub fn are_friendly(&self, a: PlayerId, b: PlayerId) -> bool {
         self.team_of(a) == self.team_of(b)
+    }
+
+    // Writes to units, buildings, the tile grids and map features go through these, so the
+    // undo journal sees them (ARCHITECTURE.md §6.3b). Mutation code only.
+
+    pub fn unit_mut(&mut self, id: UnitId) -> Option<&mut UnitInstance> {
+        let u = self.units.get_mut(&id)?;
+        self.journal.record(|| Change::Unit(id, Some(u.clone())));
+        Some(u)
+    }
+
+    /// Every unit, mutably (turn start and end).
+    pub fn units_mut(&mut self) -> impl Iterator<Item = &mut UnitInstance> {
+        let journal = &mut self.journal;
+        self.units.values_mut().inspect(move |u| {
+            journal.record(|| Change::Unit(u.id, Some((*u).clone())));
+        })
+    }
+
+    pub fn insert_unit(&mut self, unit: UnitInstance) -> Option<UnitInstance> {
+        let id = unit.id;
+        let old = self.units.insert(id, unit);
+        self.journal.record(|| Change::Unit(id, old.clone()));
+        old
+    }
+
+    pub fn remove_unit(&mut self, id: UnitId) -> Option<UnitInstance> {
+        let old = self.units.remove(&id);
+        self.journal.record(|| Change::Unit(id, old.clone()));
+        old
+    }
+
+    pub fn building_mut(&mut self, id: BuildingId) -> Option<&mut BuildingInstance> {
+        let b = self.buildings.get_mut(&id)?;
+        self.journal
+            .record(|| Change::Building(id, Some(b.clone())));
+        Some(b)
+    }
+
+    pub fn buildings_mut(&mut self) -> impl Iterator<Item = &mut BuildingInstance> {
+        let journal = &mut self.journal;
+        self.buildings.values_mut().inspect(move |b| {
+            journal.record(|| Change::Building(b.id, Some((*b).clone())));
+        })
+    }
+
+    pub fn insert_building(&mut self, building: BuildingInstance) -> Option<BuildingInstance> {
+        let id = building.id;
+        let old = self.buildings.insert(id, building);
+        self.journal.record(|| Change::Building(id, old.clone()));
+        old
+    }
+
+    pub fn remove_building(&mut self, id: BuildingId) -> Option<BuildingInstance> {
+        let old = self.buildings.remove(&id);
+        self.journal.record(|| Change::Building(id, old.clone()));
+        old
+    }
+
+    /// Sets or clears the unit standing on `pos`; returns the previous one.
+    pub fn set_unit_tile(&mut self, pos: TilePos, unit: Option<UnitId>) -> Option<UnitId> {
+        let old = match unit {
+            Some(id) => self.map.units.insert(pos, id),
+            None => self.map.units.remove(&pos),
+        };
+        self.journal.record(|| Change::UnitTile(pos, old));
+        old
+    }
+
+    pub fn set_building_tile(
+        &mut self,
+        pos: TilePos,
+        building: Option<BuildingId>,
+    ) -> Option<BuildingId> {
+        let old = match building {
+            Some(id) => self.map.buildings.insert(pos, id),
+            None => self.map.buildings.remove(&pos),
+        };
+        self.journal.record(|| Change::BuildingTile(pos, old));
+        old
+    }
+
+    /// Places or lifts a relic lying on `pos`; returns whether one was there.
+    pub fn set_relic(&mut self, pos: TilePos, present: bool) -> bool {
+        let was = if present {
+            !self.map.relics.insert(pos)
+        } else {
+            self.map.relics.remove(&pos)
+        };
+        self.journal.record(|| Change::Relic(pos, was));
+        was
+    }
+
+    /// Removes the Ruin on `pos`; returns whether there was one.
+    pub fn take_ruin(&mut self, pos: TilePos) -> bool {
+        let was = self.map.ruins.remove(&pos);
+        self.journal.record(|| Change::Ruin(pos, was));
+        was
+    }
+
+    pub fn take_pickup(&mut self, pos: TilePos) -> Option<PickupKind> {
+        let old = self.map.pickups.remove(&pos);
+        self.journal.record(|| Change::Pickup(pos, old));
+        old
     }
 
     pub fn unit_at(&self, pos: crate::data::map::TilePos) -> Option<&UnitInstance> {

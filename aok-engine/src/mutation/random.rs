@@ -19,7 +19,7 @@ pub fn explore_ruin(
     pos: TilePos,
     events: &mut Vec<GameEvent>,
 ) {
-    if !state.map.ruins.remove(&pos) {
+    if !state.take_ruin(pos) {
         return;
     }
     let owner = state.units[&unit].owner;
@@ -87,8 +87,8 @@ pub fn spawn_ready_unit(
         stat_mod: None,
     };
     u.move_points = effective_speed(state, data, &u);
-    state.map.units.insert(pos, id);
-    state.units.insert(id, u);
+    state.set_unit_tile(pos, Some(id));
+    state.insert_unit(u);
     Some(id)
 }
 
@@ -147,7 +147,7 @@ pub fn roll_random_event(
                 .map(|u| u.id)
                 .collect();
             for id in ids {
-                let u = state.units.get_mut(&id).expect("listed");
+                let u = state.unit_mut(id).expect("listed");
                 u.hp = (i64::from(u.hp) + i64::from(*amount)).clamp(0, i64::from(MAX_HP)) as u32;
                 if u.hp == 0 {
                     kill_unit(state, data, id, events);

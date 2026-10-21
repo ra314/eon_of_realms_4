@@ -110,6 +110,16 @@ On a CPU, training dominates, so use `--channels 32 --blocks 2` for `bc` and for
 
 Expect to need on the order of millions of decisions (thousands of PPO updates) before PPO clearly beats a behaviour-cloned start. Plan for days on a desktop, not hours. It is fine to stop and `--resume`.
 
+### What has been measured so far
+
+When this was set up, only a small trial was run, on a 4-core CPU:
+
+- **30 games collected:** 40,441 decisions, with the expert's choice among the legal actions every time.
+- **Behaviour cloning** (`--channels 32 --blocks 2`, 4 epochs of about 3.5 minutes): held-out expert match rose from 20% to 30%, and loss was still falling. The value head overfits with this few games: train error 0.05 against 0.86 held out.
+- **That clone against Ave Easy:** 0 wins, 15 losses and 1 draw out of 16, both sampled and greedy. Played greedily, it issued only about 2 commands per turn. Every turn in the data ends with `EndTurn`, so a weak clone learns to end turns too soon.
+
+So the pipeline runs end to end, but a useful policy needs far more data and training than this trial. To start, aim for hundreds of games, more epochs, and a held-out expert match well above 50% before moving to PPO. Keep `--expert-coef` on early in PPO. If clones keep ending turns too soon, weigh the `EndTurn` samples down in `bc.py`.
+
 ## The environment
 
 ### Seats and turns

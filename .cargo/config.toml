@@ -1,0 +1,15 @@
+# The web build of aok-gdext, loaded by Godot's web export as an Emscripten side module.
+# Needs nightly Rust with rust-src and the Emscripten version Godot's web templates were built
+# with (4.0.20 for Godot 4.6):
+#   cargo +nightly build -p aok-gdext --release -Zbuild-std=std,panic_abort \
+#       --target wasm32-unknown-emscripten
+# Panics abort: Godot's web templates are built without WebAssembly exception handling, so the
+# module must not use it.
+# See .github/workflows/web.yml.
+[target.wasm32-unknown-emscripten]
+rustflags = [
+    "-C", "link-args=-sSIDE_MODULE=2",
+    "-Zlink-native-libraries=no",
+    "-Cllvm-args=-enable-emscripten-cxx-exceptions=0",
+    "-Cpanic=abort",
+]

@@ -1,7 +1,7 @@
 [gd_resource type="SpriteFrames" load_steps=47 format=3 uid="uid://capdp6b60ye2e"]
 
-[ext_resource type="Texture2D" uid="uid://c8e3sg347rvj1" path="res://Assets/Units/Animations/Game_Archers_Briton_Attack.png" id="1_6mkmk"]
-[ext_resource type="Texture2D" uid="uid://8den52p6nmhv" path="res://Assets/Units/Animations/Game_Archers_Briton_Idle.png" id="2_rem6b"]
+[ext_resource type="Texture2D" path="res://Assets/Units/Animations/Game_Archers_Briton_Attack.png" id="1_6mkmk"]
+[ext_resource type="Texture2D" path="res://Assets/Units/Animations/Game_Archers_Briton_Idle.png" id="2_rem6b"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_k3hcd"]
 atlas = ExtResource("1_6mkmk")

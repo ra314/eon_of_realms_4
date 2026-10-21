@@ -42,6 +42,11 @@ Build and test the Rust crates with `cargo test` from the repository root.
 
 ## Running the game
 
+**In a browser:** every push to `main` builds the HTML5 export and publishes it on GitHub Pages (`.github/workflows/web.yml`; it needs Settings → Pages → Source set to "GitHub Actions" once). The web build is single-threaded and keeps saves in the browser's storage.
+
+**Locally:**
+
+
 1. Install [Godot 4.6](https://godotengine.org/download) (4.5 or later) and a Rust toolchain (1.94 or later).
 2. Build the extension: `cargo build -p aok-gdext` (or `--release`; `aok.gdextension` lists both).
 3. Open `project.godot` in Godot and press Play, or run `godot --path .` from the repository root.

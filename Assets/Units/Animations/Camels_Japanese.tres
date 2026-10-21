@@ -1,7 +1,7 @@
 [gd_resource type="SpriteFrames" load_steps=51 format=3]
 
-[ext_resource type="Texture2D" uid="uid://brou7yhpo2iwc" path="res://Assets/Units/Animations/Game_Camels_Briton_Attack.png" id="1_fxkp4"]
-[ext_resource type="Texture2D" uid="uid://fh7tba42v6uf" path="res://Assets/Units/Animations/Game_Camels_Briton_Idle.png" id="2_h1g2t"]
+[ext_resource type="Texture2D" path="res://Assets/Units/Animations/Game_Camels_Briton_Attack.png" id="1_fxkp4"]
+[ext_resource type="Texture2D" path="res://Assets/Units/Animations/Game_Camels_Briton_Idle.png" id="2_h1g2t"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_xejvr"]
 atlas = ExtResource("1_fxkp4")

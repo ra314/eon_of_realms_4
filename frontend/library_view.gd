@@ -80,9 +80,10 @@ static func setting_text(key: String) -> String:
 	return lib().settings.get(key, "")
 
 
+## One line each for the income bonus, discounts and premiums.
 static func civ_bonuses(id: String) -> String:
 	var c = lib().civs.get(id)
-	return c.bonuses if c != null else ""
+	return c.bonuses.replace("; ", "\n") if c != null else ""
 
 
 static func age_quote(age: String) -> String:
@@ -115,17 +116,17 @@ static func page_excerpt(id: String, limit := 260) -> String:
 	return ""
 
 
-## Word-wraps `s` for a tooltip, which does not wrap on its own.
+## Word-wraps `s` for a tooltip, which does not wrap on its own, keeping its line breaks.
 static func wrap_text(s: String, width := TOOLTIP_WIDTH) -> String:
 	var lines := PackedStringArray()
-	var line := ""
-	for word in s.split(" ", false):
-		if line != "" and line.length() + 1 + word.length() > width:
-			lines.append(line)
-			line = word
-		else:
-			line = word if line == "" else line + " " + word
-	if line != "":
+	for para in s.split("\n"):
+		var line := ""
+		for word in para.split(" ", false):
+			if line != "" and line.length() + 1 + word.length() > width:
+				lines.append(line)
+				line = word
+			else:
+				line = word if line == "" else line + " " + word
 		lines.append(line)
 	return "\n".join(lines)
 
@@ -165,7 +166,7 @@ static func _build_pages() -> void:
 		var key: String = t.article if t.article != null else "tech:" + id
 		extras[key] = "[b]Effect:[/b] %s\n\n%s" % [_esc(t.effect), _dim(t.blurb)]
 	for id in l.civs:
-		extras[l.civs[id].article] = "[b]%s[/b]" % _esc(l.civs[id].bonuses)
+		extras[l.civs[id].article] = "[b]%s[/b]" % _esc(civ_bonuses(id))
 	for age in l.ages:
 		var q = l.ages[age].quote
 		if q != null:

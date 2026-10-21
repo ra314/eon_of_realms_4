@@ -1430,8 +1430,8 @@ The tactics explore candidates by applying them to the belief state with `apply_
 `strategy::make_plan`, once per turn on the belief state, produces a `Plan`:
 
 - **Posture.** `Defend` when enemy combat units are within 8 tiles of home and the AI's army is not worth `attack_ratio` times theirs; `Attack` when its army is worth at least `attack_ratio` times the enemy army it knows of and it has `min_attack_units` combat units; otherwise `Build`, gathering at home. A player at its unit cap with more than 6000 food and gold banked attacks whatever its caution: it has nothing better to spend on.
-- **Home:** its first Town Center, else its first unit's tile.
-- **Objective:** the nearest known enemy Town Center or Castle, else building, else combat unit.
+- **Home:** its first Town Center, else its first unit's tile; under Wonder victory its own Wonder, which must be held.
+- **Objective:** under Wonder victory the nearest known enemy Wonder first; then the nearest known enemy Town Center or Castle, else building, else combat unit.
 - **Search targets** for when no enemy is known: home mirrored through the map's centre (maps put starts opposite each other), then never-seen tiles far from home and from each other (up to 6, at least 8 apart), then half-remembered ones.
 - **Villagers wanted:** `villagers_per_town` per Town Center, at most `max_villagers` and at most a third of the unit cap: as the cap fills, Villagers make room for the army.
 - **Reserve:** food and gold held back once an Age Up is one tech away (`age_up_reserve_pct` of its cost).
@@ -1450,12 +1450,15 @@ The tactics explore candidates by applying them to the belief state with `apply_
 | 50 | More Town Centers, up to `towns_wanted`, or whenever rich (2000 food, 1500 gold) |
 | 25–60, +10 per current-age tech, +20 when rich | One of each town building (Barracks, Archery Range, Stable, Blacksmith, Market, University, Siege Workshop, Church), on the cardinals of own completed TCs |
 | 35 | Towers on TC diagonals, up to `towers_per_town` |
+| 70 | Another Church when a Monk carries a relic and no own Church has room (a Church holds one) |
+| `castle_priority` (−10 per Castle owned) | Castles from the Castle Age, up to one per completed TC (the cap), anchored 2–4 tiles from a town, nearest the objective first |
+| `wonder_priority`, a third of it under Conquest | A Wonder in the Imperial Age: under Wonder victory always; under Conquest only when very rich (4000 food, 3000 gold), as income |
 
-Income raises the unit cap (REQUIREMENTS.md §5.7), so every Mill, Mine and Farm near a town is worth building. A building that offers techs of the current age gains priority, since those techs gate the next Age Up.
+Income raises the unit cap (REQUIREMENTS.md §5.7), so every Mill, Mine and Farm near a town is worth building. A building that offers techs of the current age gains priority, since those techs gate the next Age Up. A 2×2 building (Castle, Wonder) is built from any of its four tiles, and its whole footprint is claimed.
 
 **Villagers** (`villager_commands`): a Villager on an own unfinished building stays, so it completes at the next turn start. One whose tile is in danger (risk over 0.5, §14.7) retreats toward home. Otherwise it takes the best affordable unclaimed task by priority and distance, claiming the tile (and, for one-of-a-kind buildings and Town Centers, the kind) for the turn. It builds where it stands, moves there and builds if the site is in reach, or walks toward it. The first Town Center may be walked to before it is affordable.
 
-**Training** (`training_command`): a building trains only if its spawn tile is free and the player is below its cap. A Church offers a dead hero first; a Town Center trains Villagers up to the wanted number. Military buildings train once some economy stands (a completed TC and two Villagers) or when defending, within a per-turn military budget (`army_share_pct` of what is spendable after the reserve). The unit is the best value for its cost against the enemy mix the AI has seen: √(ATK × DEF), more for range and speed, adjusted by the type table both ways (§7.3), and by the buildings matchup when attacking. At most one Monk.
+**Training** (`training_command`): a building trains only if its spawn tile is free and the player is below its cap. A Church offers a dead hero first; a Town Center trains Villagers up to the wanted number. Military buildings train once some economy stands (a completed TC and two Villagers) or when defending, within a per-turn military budget (`army_share_pct` of what is spendable after the reserve). The unit is the best value for its cost against the enemy mix the AI has seen: √(ATK × DEF), more for range and speed, adjusted by the type table both ways (§7.3), by the buildings matchup when attacking, and by its abilities (`ability_worth`; abilities against cavalry in proportion to the enemy's cavalry). Market hires compete on the same terms, surcharge included. Monks: one to heal, or up to `max_monks` while relics lie on the map; then a Church trains a Monk before anything else, and soldiers leave it a slot under the unit cap.
 
 **Research and Age Up** (`turn_start_command`): Age Up as soon as it is allowed and affordable. Otherwise the best affordable tech (300 of each resource kept besides the reserve) by worth: +6 if it counts toward the next Age Up, plus per effect (income +5, unit stats +2.5, cost and move +2, …), minus cost / 400.
 
@@ -1477,10 +1480,10 @@ Worths are cost × HP / 100 in hundreds (heroes at their Castle Age respawn cost
 
 **Tactics** (`Tactics::decide`), for one non-Villager unit:
 
-1. **Goal:** the objective when attacking (or one of the search targets, spread by unit id, while no enemy is known); home when gathering or defending and more than 4 tiles away; the fastest combat unit scouts the search targets while the AI is building up.
+1. **Goal:** for a Monk carrying a relic, the nearest own working Church with room; for a Monk otherwise, the nearest relic on the map, if any. For the rest, the objective when attacking (or one of the search targets, spread by unit id, while no enemy is known); home when gathering or defending and more than 4 tiles away; the fastest combat unit scouts the search targets while the AI is building up.
 2. **End tiles:** where it stands; the `simulate_top` reachable tiles with the most progress toward the goal less risk; and every reachable tile within range (+1) of something to act on: enemies, wounded friends and relics for a Monk, own Churches for a relic carrier.
 3. **Candidates:** for each end tile, the move alone and the move plus each plausible action there (attack, heal, convert, take or give a relic); a hero's powers where it stands. Pre-scored by safety and options, capped at 4 × `simulate_top`.
-4. **Scoring:** each candidate is applied undoably to the belief state; the score is the evaluation's change, plus a kill bonus (`kill_bonus` × the target's worth), plus the worth of ATK/DEF buffs a hero power gave (which the features do not see), plus `progress` × the unit's worth × move points gained toward the goal, plus noise (`noise_pct`). A refused candidate is dropped.
+4. **Scoring:** each candidate is applied undoably to the belief state; the score is the evaluation's change, plus the expected gain of a conversion (chance × twice the target's worth: the AI cannot see the roll, so it is not simulated), plus a kill bonus (`kill_bonus` × the target's worth), plus the worth of ATK/DEF buffs a hero power gave (which the features do not see), plus `progress` × the unit's worth × move points gained toward the goal, plus noise (`noise_pct`). A refused candidate is dropped.
 5. The best candidate wins if it beats staying put (score 0 plus noise).
 
 **Distance fields** (`paths.rs`) measure progress: Dijkstra from the goal with the engine's own move costs for the unit's kind (`tile_move_cost`), a tile costing more than the unit's move points being impassable (a unit moves once a turn, so it could never enter it). Fields are cached per turn by (kind, speed, goal). A generic field sent units against mountain ranges they could not cross.
@@ -1490,11 +1493,12 @@ Worths are cost × HP / 100 in hundreds (heroes at their Castle Age respawn cost
 ```rust
 pub struct AiWeights { pub eval: BTreeMap<Feature, f32>, pub strategy: StrategyWeights }   // data/ai/personalities.ron
 pub struct StrategyWeights { villagers_per_town, max_villagers, towns_wanted, army_share_pct, attack_ratio,
-    min_attack_units, towers_per_town, age_up_reserve_pct, progress, kill_bonus }
+    min_attack_units, towers_per_town, age_up_reserve_pct, max_monks, castle_priority, wonder_priority,
+    ability_worth: BTreeMap<Ability, f32>, progress, kill_bonus }
 pub struct AiSearch { pub simulate_top: u16, pub noise_pct: u8, pub effort_pct: u8 }           // data/ai/difficulties.ron
 ```
 
-`AiData::load` reads the shipped files (`include_str!`); `AiData::from_sources` takes any text, and `aok-sim` takes `--personalities FILE` and `--difficulties FILE`. No AI decision uses a tunable constant written in code; the constants left in code are structural (radii, the number of search targets).
+`AiData::load` reads the shipped files (`include_str!`; a unit test checks they parse); `AiData::from_sources` takes any text, and `aok-sim` takes `--personalities FILE` and `--difficulties FILE`. No AI decision uses a tunable constant written in code; the constants left in code are structural (radii, the number of search targets).
 
 Personalities differ only in weights: Attila values enemy losses more, minds danger less, wants fewer Villagers and towns and attacks at a lower ratio; Turtle builds Towers, more Villagers and towns, minds danger more and attacks late; Ave sits between them.
 
@@ -1507,10 +1511,12 @@ Difficulty never changes the rules (cheats are separate, §14.11). It sets how w
 ```
 aok-sim play --map NAME|random:STYLE[:SIDE] --players attila:hard,ave:medium[:civ] [--seeds A..B] [--threads N]
              [--max-rounds R] [--age AGE] [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out results.jsonl]
-             [--personalities FILE] [--difficulties FILE] [--trace on]
+             [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]
 ```
 
-Matches run in parallel from their seeds, every seat an AI; with no human, a match ends only when one team is left (REQUIREMENTS.md §13.6). Each match writes a JSON line: seed, map, seats, winner, ranking, rounds, and per seat the score, units, buildings, age, Ruins explored, commands and AI time per turn (mean and max). The summary prints wins per seat. `--trace on` prints every command and each player's holdings each turn.
+Matches run in parallel from their seeds, every seat an AI; with no human, a match ends only when one team is left (REQUIREMENTS.md §13.6). Each match writes a JSON line: seed, map, seats, winner, ranking, rounds, and per seat the score, units, buildings, age, Ruins explored, commands, AI time per turn (mean and max), and `uses`: Castles and Wonders placed, Market hires, Monks trained, relics donated and conversions tried. The summary prints wins and uses per seat.
+
+**A/B tests** use one binary: a personalities file in which one personality is a copy of another with a single weight changed (a feature off, say), played against it with seats swapped. Measured this way on generated 40×40 maps (60 matches per map): Castles and Wonders 41–34 under Conquest; counting abilities 71–61; Monks for relics level; Wonders under Wonder victory 47–13. On arabia every such test came out level, the result following the seat (civilization and start), not the change. `--trace on` prints every command and each player's holdings each turn.
 
 A match **fails** when the engine refuses a command the AI's own view allowed not (`Refusal::Bug`), when a turn passes 600 commands (a stall), or on a setup error; refusals caused by hidden information are counted separately (`hidden_refusals`), not failures. The binary exits with 1 on any failure.
 

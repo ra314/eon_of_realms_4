@@ -50,6 +50,7 @@ pub struct MatchSpec {
     /// Played until the match ends or this round is over; then it is a draw.
     pub max_rounds: u32,
     pub starting_age: Age,
+    pub victory: VictoryCondition,
     /// Print each turn's commands and each player's holdings to stderr.
     pub trace: bool,
 }
@@ -195,7 +196,7 @@ pub fn play_match(spec: &MatchSpec, map: &MapFile, data: &GameData, ai: &AiData)
             })
             .collect(),
         starting_age: spec.starting_age,
-        victory_condition: VictoryCondition::Conquest,
+        victory_condition: spec.victory,
         blackmap: true,
         fog_of_war: true,
         heroes_enabled: true,
@@ -416,6 +417,7 @@ mod tests {
                 seats: seats(a, b),
                 max_rounds: 12,
                 starting_age: Age::Dark,
+                victory: VictoryCondition::Conquest,
                 trace: false,
             };
             let m = load_map(&spec, maps, &data).unwrap();
@@ -437,6 +439,7 @@ mod tests {
             seats: seats("attila:hard", "ave:hard"),
             max_rounds: 8,
             starting_age: Age::Feudal,
+            victory: VictoryCondition::Conquest,
             trace: false,
         };
         let m = load_map(&spec, "", &data).unwrap();

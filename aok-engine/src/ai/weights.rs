@@ -3,6 +3,7 @@
 //! code, so tuning (§14.10) only ever writes these files.
 
 use super::features::Feature;
+use crate::data::unit::Ability;
 use crate::state::{AiPersonality, Difficulty};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -40,6 +41,12 @@ pub struct StrategyWeights {
     /// Priority of a Wonder when it wins the match (Wonder victory) and, at a third of it, as
     /// an income building when very rich (0: never).
     pub wonder_priority: u8,
+    /// What each ability adds to a unit's fighting worth when choosing what to train, in
+    /// percent (negative for drawbacks). Abilities against cavalry (`ANTI_CAVALRY`,
+    /// `SCARES_HORSES`) count in proportion to the enemy's cavalry; `BUILDINGS_ONLY` only
+    /// while not attacking. Missing abilities count 0.
+    #[serde(default)]
+    pub ability_worth: BTreeMap<Ability, f32>,
     /// Tactical bonus per tile of progress toward a unit's objective, per 100 of its worth.
     pub progress: f32,
     /// Worth bonus for a battle that kills its target, per 100 of the target's worth.
@@ -118,5 +125,15 @@ impl AiData {
             personalities,
             difficulties,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_shipped_weights_load() {
+        if let Err(e) = super::AiData::load() {
+            panic!("{e}");
+        }
     }
 }

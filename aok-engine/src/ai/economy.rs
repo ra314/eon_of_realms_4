@@ -692,7 +692,7 @@ pub fn training_command(
             continue;
         }
         let score =
-            unit_worth(data, kind, &mix, plan.posture == Posture::Attack) / total.max(1) as f32;
+            unit_worth(data, kind, &mix, plan.posture == Posture::Attack, w) / total.max(1) as f32;
         if best.is_none_or(|(s, _, _)| score > s) {
             best = Some((score, kind, total));
         }
@@ -725,7 +725,13 @@ fn enemy_mix(belief: &GameState, data: &GameData, player: PlayerId) -> Vec<(Unit
 
 /// A unit's fighting worth against the mix: ATK and DEF, range and speed, and the type table
 /// (both ways), with buildings counted when the AI is attacking.
-fn unit_worth(data: &GameData, kind: UnitKind, mix: &[(UnitType, f32)], attacking: bool) -> f32 {
+fn unit_worth(
+    data: &GameData,
+    kind: UnitKind,
+    mix: &[(UnitType, f32)],
+    attacking: bool,
+    w: &StrategyWeights,
+) -> f32 {
     let rec = &data.units[&kind];
     let matchup = |a: UnitType, t: MatchupTarget| -> f32 {
         data.matchups
@@ -747,6 +753,20 @@ fn unit_worth(data: &GameData, kind: UnitKind, mix: &[(UnitType, f32)], attackin
         .sum();
     if attacking {
         edge += 0.3 * matchup(rec.unit_type, MatchupTarget::AnyBuilding);
+    }
+    // Abilities (REQUIREMENTS.md §7.4), worth as the weights say.
+    let cavalry: f32 = mix
+        .iter()
+        .filter(|(t, _)| *t == UnitType::Cav)
+        .map(|(_, s)| *s)
+        .sum();
+    for a in rec.abilities.iter() {
+        let pct = w.ability_worth.get(&a).copied().unwrap_or(0.0) / 100.0;
+        edge += match a {
+            Ability::AntiCavalry | Ability::ScaresHorses => pct * cavalry * 3.0,
+            Ability::BuildingsOnly if attacking => 0.0,
+            _ => pct,
+        };
     }
     power * (1.0 + edge).max(0.2)
 }

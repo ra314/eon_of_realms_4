@@ -14,6 +14,7 @@
 
 use aok_engine::ai::AiData;
 use aok_engine::data::{Age, CivId, GameData};
+use aok_engine::state::VictoryCondition;
 use aok_sim::{MatchReport, MatchSpec, load_map, parse_map, parse_seat, play_match};
 use std::io::Write;
 use std::sync::Mutex;
@@ -30,7 +31,7 @@ fn usage() -> ! {
         "usage: aok-sim play --map NAME|random:STYLE[:SIDE] --players P[,P...] \
          [--seeds A..B] [--threads N] [--max-rounds R] [--age AGE] \
          [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out FILE] \
-         [--personalities FILE] [--difficulties FILE] [--trace on]"
+         [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]"
     );
     std::process::exit(2)
 }
@@ -89,6 +90,13 @@ fn main() {
         "imperial" => Age::Imperial,
         _ => usage(),
     };
+    let victory = match get("victory").unwrap_or("conquest") {
+        "conquest" => VictoryCondition::Conquest,
+        "wonder" => VictoryCondition::Wonder {
+            rounds_required: 15,
+        },
+        _ => usage(),
+    };
     let maps_dir = get("maps-dir").unwrap_or("Maps").to_owned();
 
     let data = GameData::load_test();
@@ -129,6 +137,7 @@ fn main() {
                         seats: seats.clone(),
                         max_rounds,
                         starting_age: age,
+                        victory,
                         trace: get("trace") == Some("on"),
                     };
                     let report = match load_map(&spec, &maps_dir, &data) {

@@ -177,8 +177,10 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
   [ ] Decision records for a learned evaluator (§14.10).
   [ ] Tactics: a short beam search over the next units' commands, so units
       coordinate (an archer softens a target for the knight).
-  [ ] Strategy: Castles and Wonders are never built; Markets hire no
-      mercenaries on purpose; Monks do little beyond healing.
+  [x] Strategy: Castles, Wonders (and Wonder victory), Monks for relics,
+      conversions by expected gain, unit worth by ability (§14.6, §14.7).
+  [ ] Arabia's outcome follows the seat in every A/B test: check its starts
+      for fairness (section 5).
   [ ] The AI on maps larger than 40x40: matches on them often reach the
       round limit undecided; check whether that is distance or strategy.
   [ ] Online play: MatchServer to run AiPlayers on the host (§12.1).

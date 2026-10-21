@@ -6,7 +6,7 @@ use super::weights::StrategyWeights;
 use crate::data::building::{BuildingCategory, BuildingKind};
 use crate::data::map::{ResourceTileKind, TilePos};
 use crate::data::{GameData, ResourceCost};
-use crate::state::{GameState, PlayerId, VisibilityState};
+use crate::state::{GameState, PlayerId, VictoryCondition, VisibilityState};
 use crate::systems::manhattan;
 use crate::systems::research::techs_of_current_age;
 
@@ -62,13 +62,26 @@ pub fn make_plan(
         .filter(|b| b.owner == player && b.kind == BuildingKind::TownCenter)
         .map(|b| b.pos)
         .collect();
-    let home = own_tcs.first().copied().or_else(|| {
-        belief
-            .units
-            .values()
-            .filter(|u| u.owner == player)
-            .find_map(|u| u.pos)
-    });
+    // Under Wonder victory an own Wonder is what must be held: it becomes home.
+    let wonder_match = matches!(
+        belief.config.victory_condition,
+        VictoryCondition::Wonder { .. }
+    );
+    let own_wonder = belief
+        .buildings
+        .values()
+        .find(|b| b.owner == player && b.kind == BuildingKind::Wonder)
+        .map(|b| b.pos);
+    let home = own_wonder
+        .filter(|_| wonder_match)
+        .or(own_tcs.first().copied())
+        .or_else(|| {
+            belief
+                .units
+                .values()
+                .filter(|u| u.owner == player)
+                .find_map(|u| u.pos)
+        });
 
     // Military balance, from what the AI knows.
     let mut own_army = 0.0;
@@ -148,6 +161,20 @@ fn pick_objective(
     let enemy = |o: PlayerId| !belief.are_friendly(o, player);
     let nearest =
         |tiles: &mut dyn Iterator<Item = TilePos>| tiles.min_by_key(|t| manhattan(*t, from));
+    // Under Wonder victory, an enemy Wonder wins the match for its owner: it comes first.
+    if matches!(
+        belief.config.victory_condition,
+        VictoryCondition::Wonder { .. }
+    ) {
+        let wonders = belief
+            .buildings
+            .values()
+            .filter(|b| enemy(b.owner) && b.kind == BuildingKind::Wonder)
+            .map(|b| b.pos);
+        if let Some(t) = nearest(&mut wonders.into_iter()) {
+            return Some(t);
+        }
+    }
     let anchors = belief
         .buildings
         .values()

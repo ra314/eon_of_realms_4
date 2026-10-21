@@ -11,7 +11,7 @@ pub mod units;
 pub mod world;
 
 pub use setup::setup_match;
-pub use undo::{Undo, apply_command_undoable, undo};
+pub use undo::{Undo, apply_command_undoable, apply_move_unseen, undo};
 
 use crate::command::{Command, CommandError};
 use crate::data::GameData;
@@ -39,4 +39,12 @@ pub fn apply_command(
     let mut events = Vec::new();
     commands::apply(state, data, cmd, checked, &mut events);
     Ok(events)
+}
+
+/// Brings every team's map up to date with what its units and buildings see: the second half of
+/// a move made with `apply_move_unseen`.
+pub fn reveal(state: &mut GameState, data: &GameData) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    world::refresh_visibility(state, data, &mut events);
+    events
 }

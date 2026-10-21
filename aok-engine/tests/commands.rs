@@ -260,6 +260,31 @@ fn wait_ends_a_moved_units_turn() {
 }
 
 #[test]
+fn a_pending_move_reveals_nothing_until_it_is_kept() {
+    let mut f = Fixture::new(&["PPPPPPPPPPPP", "PPPPPPPPPPPP"]);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 11, 1);
+    let mut s = session(f);
+    s.submit(data(), Command::EndTurn).unwrap();
+    s.submit(data(), Command::EndTurn).unwrap();
+    let seen = s.state.visibility.clone();
+    s.submit_move(data(), step_to(m, 3)).unwrap();
+    assert_eq!(s.state.visibility, seen);
+    // Taken back, nothing was seen; kept, the map catches up, as a replay of the log has it.
+    s.undo_move();
+    assert_eq!(s.state.visibility, seen);
+    s.submit_move(data(), step_to(m, 3)).unwrap();
+    let events = s.submit(data(), Command::Wait { unit_id: m }).unwrap();
+    assert_ne!(s.state.visibility, seen);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, aok_engine::events::GameEvent::VisibilityUpdate { .. }))
+    );
+    assert_eq!(replay_to(&s.log, data(), s.log.entries.len()), s.state);
+}
+
+#[test]
 fn a_move_that_explores_a_ruin_is_kept_at_once() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
     let m = f.unit(UnitKind::Militia, P0, 0, 0);

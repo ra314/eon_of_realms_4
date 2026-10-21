@@ -316,7 +316,8 @@ pub(super) fn apply(
 ) {
     match (cmd, checked) {
         (Command::MoveUnit { unit_id, path }, Checked::Move) => {
-            move_unit(state, data, *unit_id, path, events)
+            move_unit_unseen(state, data, *unit_id, path, events);
+            refresh_visibility(state, data, events);
         }
         (Command::Attack { .. }, Checked::Attack(result)) => attack(state, data, &result, events),
         (Command::TradeResources { receive }, Checked::Trade { give }) => {
@@ -472,8 +473,9 @@ fn target_exists(state: &GameState, target: AttackTarget) -> Result<(), CommandE
     }
 }
 
-/// Moves a unit along a checked path; it may stop early before an unseen enemy (§7.8).
-fn move_unit(
+/// Moves a unit along a checked path; it may stop early before an unseen enemy (§7.8). What it
+/// sees from its new tile is left to the caller's `refresh_visibility`.
+pub(super) fn move_unit_unseen(
     state: &mut GameState,
     data: &GameData,
     id: UnitId,
@@ -501,7 +503,6 @@ fn move_unit(
         stop_on_tile(state, owner, walk.end);
         explore_ruin(state, data, id, walk.end, events);
     }
-    refresh_visibility(state, data, events);
 }
 
 /// Goat and Coin pickups trigger when a unit stops on their tile (REQUIREMENTS.md §4.4).

@@ -161,7 +161,7 @@ impl Frontend {
         let seen = |p: TilePos| at(p) != VisibilityState::Blackmap;
         let friendly = |owner: PlayerId| s.are_friendly(owner, viewer);
 
-        let visibility: String = vis
+        let mut visibility: Vec<char> = vis
             .tiles
             .iter()
             .map(|v| match v {
@@ -170,6 +170,12 @@ impl Frontend {
                 VisibilityState::Visible => 'V',
             })
             .collect();
+        // A move not yet confirmed reveals nothing, but its unit is seen where it stands.
+        let mover = self.session.undoable_move().and_then(|id| s.units.get(&id));
+        if let Some(p) = mover.filter(|u| friendly(u.owner)).and_then(|u| u.pos) {
+            visibility[s.map.index(p)] = 'V';
+        }
+        let visibility: String = visibility.into_iter().collect();
         let players: Vec<Value> = s
             .players
             .iter()

@@ -19,6 +19,8 @@ const TOOLTIP_WIDTH := 60
 static var _pages := {}
 
 var tree: Tree
+var title_label: Label
+var images: HFlowContainer
 var text: RichTextLabel
 var _items := {}
 
@@ -193,6 +195,42 @@ static func _build_pages() -> void:
 	_pages[POWERS_PAGE] = {"title": "Hero Powers", "section": "Heroes", "body": "\n\n".join(powers)}
 
 
+## Pictures for a page, as [texture, caption] pairs: each unit the article covers, in its
+## civ's style (Briton for units every civ has); a building in the three styles; a
+## civilization's hero.
+static func page_images(id: String) -> Array:
+	var l := lib()
+	var out := []
+	var units := []
+	for u in Session.catalog.units:
+		if l.units.get(u.kind) == id and not Art.UNIT_FALLBACK.has(u.kind):
+			units.append(u)
+	for c in Session.catalog.civs:
+		if l.civs.has(c.id) and l.civs[c.id].article == id:
+			units.append_array(Session.catalog.units.filter(
+				func(u): return u.is_hero and u.civ_exclusive == c.id))
+	var age_index := func(u): return ["Dark", "Feudal", "Castle", "Imperial"].find(u.ages[0])
+	units.sort_custom(func(a, b): return age_index.call(a) < age_index.call(b))
+	for u in units:
+		var civ: String = u.civ_exclusive if u.civ_exclusive != null else "BRITONS"
+		var name := Ui.pretty(u.kind)
+		if u.is_hero and _pages.has(l.units.get(u.kind, "")):
+			name = _pages[l.units[u.kind]].title
+		out.append([Art.unit_texture(u.kind, civ), name])
+	for kind in l.buildings:
+		if l.buildings[kind] != id:
+			continue
+		var seen := []
+		for style in [["BRITONS", "Britons, Franks"], ["MONGOLS", "Mongols, Saracens"], ["JAPANESE", "Japanese"]]:
+			var t := Art.building_texture(kind, style[0], true)
+			if t != null and not seen.has(t):
+				seen.append(t)
+				out.append([t, style[1]])
+		if seen.size() == 1:
+			out[-1][1] = ""
+	return out.filter(func(i): return i[0] != null)
+
+
 ## A full-screen library, open at `page` (a page id) or at the library's opening.
 static func make(page := "") -> LibraryView:
 	var v := LibraryView.new()
@@ -232,13 +270,23 @@ func _build() -> void:
 	tree.custom_minimum_size = Vector2(320, 0)
 	tree.item_selected.connect(_on_selected)
 	body.add_child(tree)
+	var page := VBoxContainer.new()
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.add_theme_constant_override("separation", 12)
+	body.add_child(page)
+	title_label = Ui.heading("")
+	title_label.add_theme_font_size_override("font_size", 28)
+	page.add_child(title_label)
+	images = HFlowContainer.new()
+	images.add_theme_constant_override("h_separation", 16)
+	page.add_child(images)
 	text = RichTextLabel.new()
 	text.bbcode_enabled = true
-	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	text.add_theme_font_size_override("normal_font_size", 16)
 	text.add_theme_font_size_override("bold_font_size", 16)
 	text.add_theme_font_size_override("italics_font_size", 16)
-	body.add_child(text)
+	page.add_child(text)
 	_fill_tree()
 	close.grab_focus.call_deferred()
 
@@ -278,10 +326,35 @@ func open(page: String) -> void:
 
 
 func _show_intro() -> void:
-	var out := PackedStringArray([_heading("The Great Library", 26)])
+	var out := PackedStringArray()
 	for s in SECTIONS:
 		out.append(_heading(s[1]) + "\n" + _esc(lib().sections.get(s[0], "")))
-	text.text = "\n\n".join(out)
+	_show("The Great Library", [], "\n\n".join(out))
+
+
+func _show(title: String, pictures: Array, body: String) -> void:
+	title_label.text = title
+	for c in images.get_children():
+		c.queue_free()
+	for p in pictures:
+		var v := VBoxContainer.new()
+		var t := TextureRect.new()
+		t.texture = p[0]
+		t.custom_minimum_size = Vector2(112, 112)
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		v.add_child(t)
+		if p[1] != "":
+			var c := Ui.label(p[1], 13)
+			c.add_theme_color_override("font_color", Ui.TEXT_DIM)
+			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			c.custom_minimum_size.x = 112
+			c.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.add_child(c)
+		images.add_child(v)
+	images.visible = not pictures.is_empty()
+	text.text = body
+	text.scroll_to_line(0)
 
 
 func _on_selected() -> void:
@@ -293,11 +366,10 @@ func _on_selected() -> void:
 		var names := PackedStringArray()
 		for c in item.get_children():
 			names.append(c.get_text(0))
-		text.text = "%s\n\n%s\n\n%s" % [_heading(item.get_text(0), 26), _esc(lib().sections.get(s, "")), _dim(", ".join(names))]
+		_show(item.get_text(0), [], "%s\n\n%s" % [_esc(lib().sections.get(s, "")), _dim(", ".join(names))])
 	else:
 		var p: Dictionary = pages()[id]
-		text.text = _heading(p.title, 26) + "\n\n" + p.body
-	text.scroll_to_line(0)
+		_show(p.title, page_images(id), p.body)
 
 
 func _unhandled_input(event: InputEvent) -> void:

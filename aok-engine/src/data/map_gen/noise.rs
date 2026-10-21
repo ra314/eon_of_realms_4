@@ -1,7 +1,7 @@
 //! Integer gradient noise. Fixed point throughout (1.0 = `ONE`), so a seed gives the same map on
 //! every machine.
 
-use super::grid::{Grid, Symmetry, isqrt};
+use super::grid::{Grid, isqrt};
 use crate::prng::PrngState;
 
 pub const ONE: i64 = 1 << 16;
@@ -91,29 +91,19 @@ impl Fbm {
     }
 }
 
-/// A noise field over the map, the same at every image of a tile under `sym` (the noise is
-/// summed over the symmetry group), optionally domain-warped by `warp` (two fields and a
-/// strength in tiles), then normalised to mean 0 and standard deviation `ONE / 2`.
-pub fn field(
-    grid: &Grid,
-    sym: &Symmetry,
-    noise: &Fbm,
-    warp: Option<(&Fbm, &Fbm, i64)>,
-) -> Vec<i64> {
+/// A noise field over the map, optionally domain-warped by `warp` (two fields and a strength in
+/// tiles), normalised to mean 0 and standard deviation `ONE / 2`.
+pub fn field(grid: &Grid, noise: &Fbm, warp: Option<(&Fbm, &Fbm, i64)>) -> Vec<i64> {
     let raw: Vec<i64> = (0..grid.len())
         .map(|i| {
-            (0..sym.order())
-                .map(|g| {
-                    let (x, y) = grid.xy(sym.apply(g, i));
-                    let (mut fx, mut fy) = (x as i64 * ONE, y as i64 * ONE);
-                    if let Some((wx, wy, amount)) = warp {
-                        let (ox, oy) = (wx.at(fx, fy), wy.at(fx, fy));
-                        fx += ox * amount;
-                        fy += oy * amount;
-                    }
-                    noise.at(fx, fy)
-                })
-                .sum()
+            let (x, y) = grid.xy(i);
+            let (mut fx, mut fy) = (x as i64 * ONE, y as i64 * ONE);
+            if let Some((wx, wy, amount)) = warp {
+                let (ox, oy) = (wx.at(fx, fy), wy.at(fx, fy));
+                fx += ox * amount;
+                fy += oy * amount;
+            }
+            noise.at(fx, fy)
         })
         .collect();
     normalise(raw)
@@ -141,7 +131,6 @@ pub fn normalise(mut v: Vec<i64>) -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::map_gen::grid::SymKind;
 
     #[test]
     fn fade_ends() {
@@ -151,20 +140,12 @@ mod tests {
     }
 
     #[test]
-    fn fields_are_symmetric_and_normalised() {
+    fn fields_are_normalised() {
         let grid = Grid::new(30, 20, "PLAINS");
         let mut rng = PrngState::from_seed(5);
-        let noise = Fbm::new(&mut rng, 3, 8);
-        for kind in [SymKind::Rot180, SymKind::Quad] {
-            let sym = Symmetry::new(kind, 30, 20);
-            let f = field(&grid, &sym, &noise, None);
-            for i in 0..grid.len() {
-                for j in sym.orbit(i) {
-                    assert_eq!(f[i], f[j]);
-                }
-            }
-            let mean: i64 = f.iter().sum::<i64>() / f.len() as i64;
-            assert!(mean.abs() < ONE / 50);
-        }
+        let f = field(&grid, &Fbm::new(&mut rng, 3, 8), None);
+        let mean: i64 = f.iter().sum::<i64>() / f.len() as i64;
+        assert!(mean.abs() < ONE / 50);
+        assert!(f.iter().any(|v| *v > ONE / 2) && f.iter().any(|v| *v < -ONE / 2));
     }
 }

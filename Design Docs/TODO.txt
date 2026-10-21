@@ -194,3 +194,11 @@ Confirms each divergence is real.
         SWISS_PIKEMEN        -> ELITE_PIKEMEN
         WAR_WOLF             -> TREBUCHET
         WELSH_BOWMEN         -> ELITE_LONGBOWMEN
+  [ ] Enable GitHub Pages once: Settings -> Pages -> Build and deployment ->
+      Source: "GitHub Actions". After the next push to main the web build is at
+      https://ra314.github.io/eon_of_realms_4/ (.github/workflows/web.yml).
+  [ ] Map draft: for a random map, show three seeds side by side in the setup
+      menu and let the players pick one.
+  [ ] Check generated maps for fairness once the AI exists (section 2): have the
+      AI play every start of many generated maps and confirm no start wins
+      more often than the others.

@@ -56,8 +56,8 @@ func start_match(config: Dictionary, id: String, text := "") -> String:
 
 ## A procedural map: {ok, error, id, text}.
 func generate_map(seed: int, width: int, height: int, players: int, style: String,
-		mirrored: bool, roads: bool) -> Dictionary:
-	return JSON.parse_string(engine.generate_map(seed, width, height, players, style, mirrored, roads))
+		roads: bool) -> Dictionary:
+	return JSON.parse_string(engine.generate_map(seed, width, height, players, style, roads))
 
 
 func submit(command) -> Dictionary:

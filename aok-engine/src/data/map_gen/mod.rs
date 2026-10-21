@@ -15,10 +15,9 @@
 //! 4. **Town sites.** Places a Town Center can go with room for town buildings, spaced apart.
 //!    Every site gets a gold deposit and a Wheat tile with plains around it for Farms, so every
 //!    expansion works.
-//! 5. **Starts.** With `mirrored` and 2 or 4 players, the map is symmetric (a half turn, or mirrored
-//!    quarters) and every edit is made to all images of a tile, so each player gets the same land.
-//!    Otherwise the starts are the sites farthest apart, and fairness is enforced by travel time:
-//!    each player gets as many uncontested sites, and their pickups at the same distances.
+//! 5. **Starts.** The sites farthest apart by travel. Maps are not symmetric; fairness is enforced
+//!    by travel time instead: each player keeps as many uncontested sites as the others, and gets
+//!    their pickups at the same distances.
 //! 6. **Pickups and relics.** Goats near each start, Ruins and Coins in each player's land at
 //!    matched distances, Relics on the ground equally far from two players.
 //! 7. **Roads** (optional), grown from the starts to every site; a road already laid is cheap to
@@ -34,7 +33,7 @@ mod noise;
 use super::map::{MapError, MapFile};
 use super::{GameData, MapId};
 use crate::prng::PrngState;
-use grid::{Grid, Idx, Rules, SymKind, Symmetry, UNREACHED, cheapest, percentile, trace};
+use grid::{Grid, Idx, Rules, UNREACHED, cheapest, percentile, trace};
 use noise::{Fbm, ONE, field};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -131,8 +130,6 @@ pub struct MapGenParams {
     /// 2–4: one start each.
     pub players: u8,
     pub style: MapStyle,
-    /// With 2 or 4 players: a symmetric map, the same land for everyone.
-    pub mirrored: bool,
     pub roads: bool,
 }
 
@@ -231,7 +228,6 @@ struct Generator<'a, 'r> {
     rules: &'a Rules<'a>,
     rng: &'r mut PrngState,
     grid: Grid,
-    sym: Symmetry,
     /// Elevation, for the water and terrain steps.
     elev: Vec<i64>,
     /// Kept clear of resources: town sites, their town-building tiles, Farm tiles.
@@ -255,12 +251,6 @@ struct Generated {
 impl<'a, 'r> Generator<'a, 'r> {
     fn new(p: MapGenParams, rules: &'a Rules<'a>, rng: &'r mut PrngState) -> Self {
         let (w, h) = (usize::from(p.width), usize::from(p.height));
-        let kind = match (p.mirrored, p.players) {
-            (true, 2) => SymKind::Rot180,
-            (true, 4) if w == h => SymKind::Rot90,
-            (true, 4) => SymKind::Quad,
-            _ => SymKind::None,
-        };
         let salt = rng.next_u64();
         Self {
             style: p.style.params(),
@@ -268,7 +258,6 @@ impl<'a, 'r> Generator<'a, 'r> {
             rules,
             rng,
             grid: Grid::new(w, h, "PLAINS"),
-            sym: Symmetry::new(kind, w, h),
             elev: Vec::new(),
             reserved: vec![false; w * h],
             farmland: vec![false; w * h],
@@ -283,7 +272,6 @@ impl<'a, 'r> Generator<'a, 'r> {
         self.relief();
         let (lakes, rivers) = self.water();
         self.climate(&lakes, &rivers);
-        self.make_symmetric();
         self.fords();
         self.find_sites();
         self.choose_starts()?;
@@ -309,23 +297,16 @@ impl<'a, 'r> Generator<'a, 'r> {
         self.rng.pick_one(n.max(1) as u32) as usize
     }
 
-    /// Sets a tile and all its images.
     fn set(&mut self, i: Idx, t: &'static str) {
-        for j in self.sym.orbit(i) {
-            self.grid.t[j] = t;
-        }
+        self.grid.t[i] = t;
     }
 
     fn put(&mut self, i: Idx, r: Res) {
-        for j in self.sym.orbit(i) {
-            self.resources[j] = Some(r);
-        }
+        self.resources[i] = Some(r);
     }
 
     fn reserve(&mut self, i: Idx) {
-        for j in self.sym.orbit(i) {
-            self.reserved[j] = true;
-        }
+        self.reserved[i] = true;
     }
 
     /// Land a unit can walk on.
@@ -333,15 +314,12 @@ impl<'a, 'r> Generator<'a, 'r> {
         self.rules.speed(self.grid.t[i]).is_some()
     }
 
-    /// Free for a resource: walkable, not water-borne, not reserved or taken, and the same for
-    /// every image (a fixed point of the symmetry is shared, so it stays neutral).
+    /// Free for a resource: walkable, not water-borne, not reserved or taken.
     fn free(&self, i: Idx) -> bool {
-        self.sym.orbit(i).into_iter().all(|j| {
-            self.walkable(j)
-                && !is_wet(self.grid.t[j])
-                && !self.reserved[j]
-                && self.resources[j].is_none()
-        })
+        self.walkable(i)
+            && !is_wet(self.grid.t[i])
+            && !self.reserved[i]
+            && self.resources[i].is_none()
     }
 
     // --- 1. Relief ------------------------------------------------------------------------
@@ -352,11 +330,11 @@ impl<'a, 'r> Generator<'a, 'r> {
         let base = Fbm::new(self.rng, 4, cell);
         let wx = Fbm::new(self.rng, 2, cell * 2);
         let wy = Fbm::new(self.rng, 2, cell * 2);
-        let mut e = field(&self.grid, &self.sym, &base, Some((&wx, &wy, 5)));
+        let mut e = field(&self.grid, &base, Some((&wx, &wy, 5)));
         if self.style.ridges {
             // Ridges along the zero lines of a second field: mountain chains with passes.
             let ridge_noise = Fbm::new(self.rng, 3, cell);
-            let r = field(&self.grid, &self.sym, &ridge_noise, Some((&wx, &wy, 3)));
+            let r = field(&self.grid, &ridge_noise, Some((&wx, &wy, 3)));
             let ridged = noise::normalise(r.iter().map(|v| -v.abs()).collect());
             for (a, b) in e.iter_mut().zip(ridged) {
                 *a = *a / 2 + b;
@@ -388,8 +366,7 @@ impl<'a, 'r> Generator<'a, 'r> {
         let sea: Vec<bool> = self.elev.iter().map(|e| *e < sea_level).collect();
 
         // Priority flood with an epsilon of 1: every land tile gets a strictly lower downstream
-        // neighbour leading to the sea or the edge. Ties go by canonical tile, so a symmetric map
-        // drains symmetrically.
+        // neighbour leading to the sea or the edge.
         let mut filled = self.elev.clone();
         let mut down: Vec<Idx> = (0..n).collect();
         let mut done = vec![false; n];
@@ -397,11 +374,11 @@ impl<'a, 'r> Generator<'a, 'r> {
         for i in 0..n {
             if sea[i] || self.grid.on_edge(i) {
                 done[i] = true;
-                heap.push(std::cmp::Reverse((filled[i], self.sym.canonical(i), i)));
+                heap.push(std::cmp::Reverse((filled[i], i)));
             }
         }
         let mut order = Vec::with_capacity(n);
-        while let Some(std::cmp::Reverse((f, _, i))) = heap.pop() {
+        while let Some(std::cmp::Reverse((f, i))) = heap.pop() {
             order.push(i);
             for j in self.grid.cardinal(i) {
                 if done[j] {
@@ -410,7 +387,7 @@ impl<'a, 'r> Generator<'a, 'r> {
                 done[j] = true;
                 filled[j] = filled[j].max(f + 1);
                 down[j] = i;
-                heap.push(std::cmp::Reverse((filled[j], self.sym.canonical(j), j)));
+                heap.push(std::cmp::Reverse((filled[j], j)));
             }
         }
         let lakes: Vec<bool> = (0..n)
@@ -446,9 +423,9 @@ impl<'a, 'r> Generator<'a, 'r> {
         let moist_noise = Fbm::new(self.rng, 3, cell);
         let temp_noise = Fbm::new(self.rng, 2, cell * 2);
         let forest_noise = Fbm::new(self.rng, 3, 6);
-        let moist = field(&self.grid, &self.sym, &moist_noise, None);
-        let temp = field(&self.grid, &self.sym, &temp_noise, None);
-        let patches = field(&self.grid, &self.sym, &forest_noise, None);
+        let moist = field(&self.grid, &moist_noise, None);
+        let temp = field(&self.grid, &temp_noise, None);
+        let patches = field(&self.grid, &forest_noise, None);
 
         // Tiles from water, up to 10.
         let wet: Vec<(Idx, u32)> = (0..n)
@@ -524,15 +501,6 @@ impl<'a, 'r> Generator<'a, 'r> {
         }
     }
 
-    /// Copies each tile's canonical image over its orbit, so a mirrored map is exactly mirrored
-    /// (the fields are already symmetric; this settles rounding at the seams).
-    fn make_symmetric(&mut self) {
-        let before = self.grid.t.clone();
-        for i in 0..self.grid.len() {
-            self.grid.t[i] = before[self.sym.canonical(i)];
-        }
-    }
-
     /// Fords on straight stretches of river, spaced out.
     fn fords(&mut self) {
         let crossing = |g: &Grid, i: Idx| -> bool {
@@ -548,26 +516,17 @@ impl<'a, 'r> Generator<'a, 'r> {
             (wet(n) && wet(s) && !wet(e) && !wet(w)) || (wet(e) && wet(w) && !wet(n) && !wet(s))
         };
         let mut candidates: Vec<Idx> = (0..self.grid.len())
-            .filter(|i| self.sym.canonical(*i) == *i)
-            .filter(|i| {
-                self.sym
-                    .orbit(*i)
-                    .into_iter()
-                    .all(|j| crossing(&self.grid, j))
-            })
+            .filter(|i| crossing(&self.grid, *i))
             .collect();
         let mut placed: Vec<Idx> = Vec::new();
         while !candidates.is_empty() {
             let c = candidates.swap_remove(self.pick(candidates.len()));
-            let images = self.sym.orbit(c);
-            let clear = images.iter().all(|a| {
-                placed
-                    .iter()
-                    .all(|b| self.grid.manhattan(*a, *b) >= self.style.ford_spacing)
-            });
+            let clear = placed
+                .iter()
+                .all(|b| self.grid.manhattan(c, *b) >= self.style.ford_spacing);
             if clear {
                 self.set(c, FORD);
-                placed.extend(images);
+                placed.push(c);
             }
         }
     }
@@ -602,22 +561,17 @@ impl<'a, 'r> Generator<'a, 'r> {
 
     fn find_sites(&mut self) {
         let mut candidates: Vec<(i64, Idx)> = (0..self.grid.len())
-            .filter(|i| self.sym.canonical(*i) == *i)
-            .filter(|i| self.sym.orbit(*i).into_iter().all(|j| self.site_ok(j)))
+            .filter(|i| self.site_ok(*i))
             .map(|i| (self.openness(i) * 16 + (self.jitter(i) % 48) as i64, i))
             .collect();
         candidates.sort_by_key(|(s, i)| (std::cmp::Reverse(*s), *i));
         let mut sites: Vec<Idx> = Vec::new();
         for (_, c) in candidates {
-            let images = self.sym.orbit(c);
-            let apart = images.iter().enumerate().all(|(k, a)| {
-                sites
-                    .iter()
-                    .chain(&images[..k])
-                    .all(|b| self.grid.manhattan(*a, *b) >= SITE_SPACING)
-            });
-            if apart {
-                sites.extend(images);
+            if sites
+                .iter()
+                .all(|b| self.grid.manhattan(c, *b) >= SITE_SPACING)
+            {
+                sites.push(c);
             }
         }
         self.sites = sites;
@@ -631,28 +585,8 @@ impl<'a, 'r> Generator<'a, 'r> {
 
     fn choose_starts(&mut self) -> Option<()> {
         let players = usize::from(self.p.players);
-        if self.sym.order() == players {
-            // Mirrored: the site whose images are farthest apart (in steps of 4), then the most
-            // open.
-            let best = self
-                .sites
-                .iter()
-                .copied()
-                .filter(|s| self.sym.orbit(*s).len() == players)
-                .max_by_key(|s| {
-                    let o = self.sym.orbit(*s);
-                    let spread = (0..o.len())
-                        .flat_map(|a| (a + 1..o.len()).map(move |b| (a, b)))
-                        .map(|(a, b)| self.grid.manhattan(o[a], o[b]))
-                        .min()
-                        .unwrap_or(0);
-                    (spread / 4, self.openness(*s), std::cmp::Reverse(*s))
-                })?;
-            self.starts = (0..players).map(|g| self.sym.apply(g, best)).collect();
-            return Some(());
-        }
-        // Otherwise: of the most open sites, the set whose closest pair is farthest apart by
-        // travel, then whose distances are most even.
+        // Of the most open sites, the set whose closest pair is farthest apart by travel, then
+        // whose distances are most even.
         let mut top: Vec<Idx> = self.sites.clone();
         top.sort_by_key(|s| (std::cmp::Reverse(self.openness(*s)), *s));
         top.truncate(20);
@@ -755,12 +689,9 @@ impl<'a, 'r> Generator<'a, 'r> {
         (d[0].1, margin)
     }
 
-    /// Without symmetry: every player keeps as many uncontested sites as the poorest; the
-    /// surplus sites farthest from their owner lose their resources.
+    /// Every player keeps as many uncontested sites as the poorest; the surplus sites farthest
+    /// from their owner lose their resources.
     fn balance_sites(&mut self) {
-        if self.sym.kind != SymKind::None {
-            return;
-        }
         let travel = self.travel();
         let mut owned: Vec<Vec<(u32, Idx)>> = vec![Vec::new(); self.starts.len()];
         for &s in &self.sites {
@@ -782,13 +713,7 @@ impl<'a, 'r> Generator<'a, 'r> {
 
     /// Gold and Wheat for every site, made workable by small terrain changes if needed.
     fn equip_sites(&mut self) {
-        let canon: Vec<Idx> = self
-            .sites
-            .iter()
-            .copied()
-            .filter(|s| self.sym.canonical(*s) == *s)
-            .collect();
-        for s in canon {
+        for s in self.sites.clone() {
             self.equip(s);
         }
     }
@@ -855,9 +780,7 @@ impl<'a, 'r> Generator<'a, 'r> {
                 if !is_wet(t) && !self.reserved[j] && self.resources[j].is_none() {
                     self.set(j, "PLAINS");
                     self.reserve(j);
-                    for k in self.sym.orbit(j) {
-                        self.farmland[k] = true;
-                    }
+                    self.farmland[j] = true;
                 }
             }
         }
@@ -901,11 +824,7 @@ impl<'a, 'r> Generator<'a, 'r> {
             .unwrap_or(20)
             .max(12);
         let n = order.len() as u32;
-        let players_placing = if self.sym.kind == SymKind::None {
-            self.starts.len()
-        } else {
-            1
-        };
+        let players_placing = self.starts.len();
         for (k, r) in order.into_iter().enumerate() {
             let target = if k < 2 {
                 5 + 3 * k as u32
@@ -955,7 +874,6 @@ impl<'a, 'r> Generator<'a, 'r> {
     fn place_relics(&mut self, travel: &[Vec<u32>]) {
         let want = (self.starts.len() as u32 * (self.grid.len() as u32 / 1500).max(1)) as usize;
         let mut spots: Vec<Idx> = (0..self.grid.len())
-            .filter(|i| self.sym.canonical(*i) == *i)
             .filter(|i| {
                 let (owner, margin) = Self::territory(travel, *i);
                 margin <= 2
@@ -967,14 +885,9 @@ impl<'a, 'r> Generator<'a, 'r> {
         let mut placed: Vec<Idx> = Vec::new();
         while placed.len() < want && !spots.is_empty() {
             let c = spots.swap_remove(self.pick(spots.len()));
-            let images = self.sym.orbit(c);
-            if images
-                .iter()
-                .all(|a| placed.iter().all(|b| self.grid.manhattan(*a, *b) >= 6))
-                && self.free(c)
-            {
+            if placed.iter().all(|b| self.grid.manhattan(c, *b) >= 6) && self.free(c) {
                 self.put(c, Res::Relic);
-                placed.extend(images);
+                placed.push(c);
             }
         }
     }
@@ -985,13 +898,13 @@ impl<'a, 'r> Generator<'a, 'r> {
     /// 1000 tiles), not every site, so they read as trunk routes rather than a maze.
     fn roads(&mut self) {
         let mut road = vec![false; self.grid.len()];
-        let mut joined: Vec<Idx> = self.sym.orbit(self.starts[0]);
+        let mut joined: Vec<Idx> = vec![self.starts[0]];
         let mut hubs: Vec<Idx> = self.starts.clone();
         let mut others: Vec<Idx> = self
             .sites
             .iter()
             .copied()
-            .filter(|s| self.sym.canonical(*s) == *s && !self.starts.contains(s))
+            .filter(|s| !self.starts.contains(s))
             .collect();
         others.sort_by_key(|s| (std::cmp::Reverse(self.openness(*s)), *s));
         let want = self.starts.len() * 3 + self.grid.len() / 1000;
@@ -999,7 +912,7 @@ impl<'a, 'r> Generator<'a, 'r> {
             if hubs.len() >= want {
                 break;
             }
-            hubs.extend(self.sym.orbit(s));
+            hubs.push(s);
         }
         let mut waiting: Vec<Idx> = hubs.into_iter().filter(|s| !joined.contains(s)).collect();
         for _ in 0..self.sites.len() {
@@ -1036,14 +949,10 @@ impl<'a, 'r> Generator<'a, 'r> {
                 break;
             };
             for i in trace(&from, next) {
-                for j in self.sym.orbit(i) {
-                    road[j] = true;
-                }
+                road[i] = true;
             }
-            for j in self.sym.orbit(next) {
-                joined.push(j);
-                waiting.retain(|w| *w != j);
-            }
+            joined.push(next);
+            waiting.retain(|w| *w != next);
         }
         for (t, on_road) in self.grid.t.iter_mut().zip(road) {
             if on_road {
@@ -1055,33 +964,20 @@ impl<'a, 'r> Generator<'a, 'r> {
     // --- Output ----------------------------------------------------------------------------
 
     fn finish(self) -> Generated {
-        let s0 = self.starts[0];
         // The hero and Militia beside the Villager, on the site's town-building tiles.
-        let beside: Vec<Idx> = self
-            .grid
-            .cardinal(s0)
-            .filter(|j| self.walkable(*j) && self.resources[*j].is_none())
-            .collect();
         let starts = self
             .starts
             .iter()
-            .enumerate()
-            .map(|(p, &s)| {
-                let pair = if self.sym.kind == SymKind::None {
-                    self.grid
-                        .cardinal(s)
-                        .filter(|j| self.walkable(*j) && self.resources[*j].is_none())
-                        .collect()
-                } else {
-                    beside
-                        .iter()
-                        .map(|j| self.sym.apply(p, *j))
-                        .collect::<Vec<_>>()
-                };
+            .map(|&s| {
+                let beside: Vec<Idx> = self
+                    .grid
+                    .cardinal(s)
+                    .filter(|j| self.walkable(*j) && self.resources[*j].is_none())
+                    .collect();
                 [
                     s,
-                    pair.first().copied().unwrap_or(s),
-                    pair.get(1).copied().unwrap_or(s),
+                    beside.first().copied().unwrap_or(s),
+                    beside.get(1).copied().unwrap_or(s),
                 ]
             })
             .collect();
@@ -1155,13 +1051,8 @@ impl Generated {
                 Value::Object(o)
             })
             .collect();
-        let mirrored = if p.mirrored && matches!(p.players, 2 | 4) {
-            ", mirrored"
-        } else {
-            ""
-        };
         json!({
-            "description": format!("{name} ({}{mirrored})", p.style.name()),
+            "description": format!("{name} ({})", p.style.name()),
             "is_legacy": false,
             "map_size": format!("({}, {})", g.w, g.h),
             "game_map": rows,

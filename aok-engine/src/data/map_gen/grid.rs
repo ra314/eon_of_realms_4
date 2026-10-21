@@ -1,4 +1,4 @@
-//! The working map, its symmetry, and cheapest paths over it.
+//! The working map and cheapest paths over it.
 
 use crate::data::GameData;
 use crate::data::TerrainType;
@@ -103,76 +103,6 @@ impl<'a> Rules<'a> {
     }
 }
 
-/// The map's symmetry: every edit is made to a tile's whole orbit, so a mirrored map stays
-/// exactly mirrored and every player gets the same land.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SymKind {
-    None,
-    /// Turned half a turn about the centre: two players.
-    Rot180,
-    /// Mirrored left–right and top–bottom: four players, one per quarter.
-    Quad,
-    /// Turned a quarter turn about the centre (square maps): four players. Looks less made than
-    /// mirroring, which shows its seams.
-    Rot90,
-}
-
-#[derive(Clone, Copy)]
-pub struct Symmetry {
-    pub kind: SymKind,
-    w: usize,
-    h: usize,
-}
-
-impl Symmetry {
-    pub fn new(kind: SymKind, w: usize, h: usize) -> Self {
-        Self { kind, w, h }
-    }
-
-    /// Group size: how many players share the map by symmetry.
-    pub fn order(&self) -> usize {
-        match self.kind {
-            SymKind::None => 1,
-            SymKind::Rot180 => 2,
-            SymKind::Quad | SymKind::Rot90 => 4,
-        }
-    }
-
-    /// The `g`-th symmetry applied to tile `i`.
-    pub fn apply(&self, g: usize, i: Idx) -> Idx {
-        let (x, y) = (i % self.w, i / self.w);
-        let (rx, ry) = (self.w - 1 - x, self.h - 1 - y);
-        let (nx, ny) = match (self.kind, g) {
-            (_, 0) => (x, y),
-            (SymKind::Rot180, _) => (rx, ry),
-            (SymKind::Quad, 1) => (rx, y),
-            (SymKind::Quad, 2) => (x, ry),
-            (SymKind::Quad, _) => (rx, ry),
-            (SymKind::Rot90, 1) => (self.w - 1 - y, x),
-            (SymKind::Rot90, 2) => (rx, ry),
-            (SymKind::Rot90, _) => (y, self.h - 1 - x),
-            (SymKind::None, _) => (x, y),
-        };
-        ny * self.w + nx
-    }
-
-    /// The tile and its distinct images.
-    pub fn orbit(&self, i: Idx) -> Vec<Idx> {
-        let mut out = Vec::with_capacity(4);
-        for g in 0..self.order() {
-            let j = self.apply(g, i);
-            if !out.contains(&j) {
-                out.push(j);
-            }
-        }
-        out
-    }
-
-    pub fn canonical(&self, i: Idx) -> Idx {
-        self.orbit(i).into_iter().min().unwrap_or(i)
-    }
-}
-
 /// Cheapest paths from `sources` (tile, starting cost). `cost(i)` is the cost to enter tile `i`,
 /// `None` where it cannot be entered. Returns the cost to each tile and the tile it was reached
 /// from (`UNREACHED` / itself for sources).
@@ -246,27 +176,6 @@ pub fn percentile(mut values: Vec<i64>, permille: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn orbits_are_closed() {
-        for (kind, w, h) in [
-            (SymKind::None, 7, 5),
-            (SymKind::Rot180, 7, 5),
-            (SymKind::Quad, 7, 5),
-            (SymKind::Rot90, 6, 6),
-        ] {
-            let s = Symmetry::new(kind, w, h);
-            for i in 0..w * h {
-                for j in s.orbit(i) {
-                    let mut a = s.orbit(i);
-                    let mut b = s.orbit(j);
-                    a.sort();
-                    b.sort();
-                    assert_eq!(a, b);
-                }
-            }
-        }
-    }
 
     #[test]
     fn square_roots() {

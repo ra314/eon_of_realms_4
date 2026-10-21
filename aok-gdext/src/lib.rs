@@ -71,7 +71,6 @@ impl GameEngine {
         height: i64,
         players: i64,
         style: GString,
-        mirrored: bool,
         roads: bool,
     ) -> GString {
         let side = |v: i64| v.clamp(0, i64::from(u16::MAX)) as u16;
@@ -84,7 +83,6 @@ impl GameEngine {
             height: side(height),
             players: players.clamp(0, 255) as u8,
             style,
-            mirrored,
             roads,
         };
         let seed = seed as u64;

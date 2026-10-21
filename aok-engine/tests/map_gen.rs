@@ -8,13 +8,12 @@ use aok_engine::mutation::setup_match;
 use common::{config, data};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-fn params(style: MapStyle, players: u8, side: u16, mirrored: bool) -> MapGenParams {
+fn params(style: MapStyle, players: u8, side: u16) -> MapGenParams {
     MapGenParams {
         width: side,
         height: side,
         players,
         style,
-        mirrored,
         roads: true,
     }
 }
@@ -50,7 +49,7 @@ fn villager(map: &MapFile, start: usize) -> TilePos {
 
 #[test]
 fn a_seed_always_gives_the_same_map() {
-    let p = params(MapStyle::Continental, 2, 40, true);
+    let p = params(MapStyle::Continental, 2, 40);
     let a = generate_json(42, p, data()).unwrap();
     assert_eq!(a, generate_json(42, p, data()).unwrap());
     assert_ne!(a, generate_json(43, p, data()).unwrap());
@@ -62,15 +61,9 @@ fn a_seed_always_gives_the_same_map() {
 fn every_kind_of_map_is_valid_and_playable() {
     let mut seed = 0;
     for style in MapStyle::ALL {
-        for (players, side, mirrored) in [
-            (2, 32, true),
-            (2, 50, false),
-            (3, 50, false),
-            (4, 50, true),
-            (4, 75, false),
-        ] {
+        for (players, side) in [(2, 32), (2, 50), (3, 50), (4, 50), (4, 60), (4, 75)] {
             seed += 1;
-            let p = params(style, players, side, mirrored);
+            let p = params(style, players, side);
             let map = generate(seed, p, data())
                 .unwrap_or_else(|e| panic!("{style:?} {players}p {side}: {e}"));
             assert_eq!(map.starting_positions.len(), usize::from(players));
@@ -105,57 +98,6 @@ fn every_kind_of_map_is_valid_and_playable() {
     }
 }
 
-/// A mirrored map is the same under its symmetry: terrain, resources and starts.
-#[test]
-fn mirrored_maps_are_exactly_symmetric() {
-    for (players, style) in [
-        (2, MapStyle::RiverValleys),
-        (4, MapStyle::Highlands),
-        (2, MapStyle::Desert),
-    ] {
-        let map = generate(7, params(style, players, 48, true), data()).unwrap();
-        let (w, h) = (map.width, map.height);
-        // Two players: a half turn. Four on a square map: quarter turns.
-        let images = |p: TilePos| -> Vec<TilePos> {
-            let r = TilePos::new(w - 1 - p.x, h - 1 - p.y);
-            if players == 2 {
-                vec![r]
-            } else {
-                vec![
-                    r,
-                    TilePos::new(w - 1 - p.y, p.x),
-                    TilePos::new(p.y, h - 1 - p.x),
-                ]
-            }
-        };
-        let res: BTreeMap<TilePos, String> = map
-            .resource_tiles
-            .iter()
-            .map(|(p, k)| (*p, format!("{k:?}")))
-            .chain(map.pickups.iter().map(|(p, k)| (*p, format!("{k:?}"))))
-            .chain(map.ruins.iter().map(|p| (*p, "Ruins".into())))
-            .chain(map.relics.iter().map(|p| (*p, "Relic".into())))
-            .collect();
-        for y in 0..h {
-            for x in 0..w {
-                let p = TilePos::new(x, y);
-                for q in images(p) {
-                    assert_eq!(
-                        map.terrain_at(p),
-                        map.terrain_at(q),
-                        "{style:?}: terrain at {p:?} vs {q:?}"
-                    );
-                    assert_eq!(
-                        res.get(&p),
-                        res.get(&q),
-                        "{style:?}: resource at {p:?} vs {q:?}"
-                    );
-                }
-            }
-        }
-    }
-}
-
 /// Travel cost (move points) from `from` to every tile.
 fn travel(map: &MapFile, from: TilePos) -> BTreeMap<TilePos, u32> {
     let speed = |p: TilePos| data().terrain[map.terrain_at(p)].speed_cost.map(u32::from);
@@ -181,14 +123,14 @@ fn travel(map: &MapFile, from: TilePos) -> BTreeMap<TilePos, u32> {
     best
 }
 
-/// Without symmetry, every player gets the same pickups in their own land (the tiles they reach
+/// Every player gets the same pickups in their own land (the tiles they reach
 /// first). Roads change travel after placement, so this compares on the map without roads.
 #[test]
-fn unmirrored_maps_share_pickups_evenly() {
+fn every_player_gets_the_same_pickups() {
     for players in [2u8, 3, 4] {
         let p = MapGenParams {
             roads: false,
-            ..params(MapStyle::Continental, players, 56, false)
+            ..params(MapStyle::Continental, players, 56)
         };
         let map = generate(11, p, data()).unwrap();
         let from: Vec<BTreeMap<TilePos, u32>> = (0..usize::from(players))
@@ -216,7 +158,7 @@ fn unmirrored_maps_share_pickups_evenly() {
 
 #[test]
 fn rivers_reach_the_sea_or_the_edge() {
-    let map = generate(5, params(MapStyle::RiverValleys, 2, 60, false), data()).unwrap();
+    let map = generate(5, params(MapStyle::RiverValleys, 2, 60), data()).unwrap();
     let wet = |p: TilePos| {
         matches!(
             map.terrain_at(p).as_str(),
@@ -264,9 +206,9 @@ fn rivers_reach_the_sea_or_the_edge() {
 
 #[test]
 fn bad_parameters_are_refused() {
-    let p = params(MapStyle::Continental, 2, 10, true);
+    let p = params(MapStyle::Continental, 2, 10);
     assert!(generate_json(1, p, data()).is_err());
-    let p = params(MapStyle::Continental, 5, 40, true);
+    let p = params(MapStyle::Continental, 5, 40);
     assert!(generate_json(1, p, data()).is_err());
 }
 
@@ -276,10 +218,9 @@ fn bad_parameters_are_refused() {
 fn dump() {
     let dir = std::env::var("MAPGEN_DUMP").unwrap_or_else(|_| "/tmp".into());
     for (k, style) in MapStyle::ALL.into_iter().enumerate() {
-        for (players, mirrored) in [(2, true), (4, true), (3, false)] {
-            let text = generate_json(100 + k as u64, params(style, players, 50, mirrored), data())
-                .unwrap();
-            std::fs::write(format!("{dir}/{style:?}_{players}p_{mirrored}.txt"), text).unwrap();
+        for players in [2, 3, 4] {
+            let text = generate_json(100 + k as u64, params(style, players, 50), data()).unwrap();
+            std::fs::write(format!("{dir}/{style:?}_{players}p.txt"), text).unwrap();
         }
     }
 }

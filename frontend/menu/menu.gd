@@ -36,7 +36,6 @@ var spawn_count := 4
 var random_row: VBoxContainer
 var random_size: OptionButton
 var random_style: OptionButton
-var random_mirrored: CheckBox
 var random_roads: CheckBox
 ## The generated map, when "Random map" is chosen.
 var random_map := {}
@@ -99,12 +98,6 @@ func _ready() -> void:
 	shape_row.add_child(random_size)
 	random_row.add_child(shape_row)
 	var option_row := HBoxContainer.new()
-	random_mirrored = CheckBox.new()
-	random_mirrored.text = "Mirrored"
-	random_mirrored.tooltip_text = "With 2 or 4 players, every player gets the same land"
-	random_mirrored.button_pressed = true
-	random_mirrored.toggled.connect(func(_on): _generate())
-	option_row.add_child(random_mirrored)
 	random_roads = CheckBox.new()
 	random_roads.text = "Roads"
 	random_roads.button_pressed = true
@@ -220,7 +213,7 @@ func _generate() -> void:
 	var side: int = RANDOM_SIZES[random_size.selected][1]
 	var style: String = Session.catalog.map_styles[random_style.selected].id
 	random_map = Session.generate_map(random_seed, side, side, int(player_count.value), style,
-		random_mirrored.button_pressed, random_roads.button_pressed)
+		random_roads.button_pressed)
 	if not random_map.ok:
 		map_info.text = "Cannot make this map: " + str(random_map.error)
 		return

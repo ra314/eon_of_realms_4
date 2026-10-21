@@ -183,7 +183,7 @@ Confirms each divergence is real.
       entry when a research or a unit to train is selected, to enrich the game and
       give players a way to learn its history.
       -> aok-engine/data/library.ron (ARCHITECTURE.md §24), shown by
-         frontend/library_view.gd. The ROM has no article for Spearmen, Faith or Sanctity.
+         frontend/library_view.gd.
   [ ] Improve the battle preview display (frontend/game/hud.gd show_battle_preview):
       it is a plain table of HP, ATK and DEF with a text list of modifiers.
   [ ] Sprites for the units with no art of their own. Each borrows a look-alike

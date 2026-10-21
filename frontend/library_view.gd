@@ -278,7 +278,7 @@ func open(page: String) -> void:
 
 
 func _show_intro() -> void:
-	var out := PackedStringArray([_heading("The Great Library", 26), _esc(lib().intro)])
+	var out := PackedStringArray([_heading("The Great Library", 26)])
 	for s in SECTIONS:
 		out.append(_heading(s[1]) + "\n" + _esc(lib().sections.get(s[0], "")))
 	text.text = "\n\n".join(out)

@@ -5,15 +5,15 @@
 // ability descriptions, which the ROM lacks (written from REQUIREMENTS.md §7.4).
 // In article paragraphs, a leading "# " marks a subheading.
 (
-    intro: "The Great Library holds various topics below.",
     sections: {
         Civilizations: "In the days between the Dark Ages and the rise of the European Medieval Renaissance, there were many cultures that ebbed and flowed over Asia, Africa, and Europe. Of those who warred and struggled for survival and dominance, below are some of the most noteworthy.",
-        GreatConquests: "Civilizations can conflict ideologically, as well as militarily and economically. When the Christian Crusaders invaded the Holy Lands, for example, they encountered the ideas of Islam, as well as new weapons, tactics, and desirable goods.",
         Heroes: "Great heroes were forged out of times of great struggle and dire need, shouldering the burdens of their people and carrying them to greater glory.",
-        Ages: "From the fifth century AD to the fifteenth, the progress of civilization can be loosely divided into four Ages.",
         Units: "From Peasant to Battering Ram, a civilization was only as powerful as its workers and armies.",
-        Technologies: "Advancements in science and trade skills ultimately charted the rise or fall of a civilization.",
         Buildings: "From Archery Range to Wonder, buildings helped to determine the power and influence of civilizations.",
+        Technologies: "Advancements in science and trade skills ultimately charted the rise or fall of a civilization.",
+        Ages: "From the fifth century AD to the fifteenth, the progress of civilization can be loosely divided into four Ages.",
+        Miscellaneous: "The Great Library holds various topics below.",
+        GreatConquests: "Each civilization featured in the game underwent great conflicts that tested the people's resolve. Victories meant glory for all time, and defeats meant the possibility that the cruel sands of time would erase all memories of their culture and way of life.",
     },
     articles: [
         (
@@ -120,10 +120,35 @@
             ],
         ),
         (
+            id: "FAITH",
+            title: "Faith",
+            section: Technologies,
+            paragraphs: [
+                "Civilizations can conflict ideologically, as well as militarily and economically. When the Christian Crusaders invaded the Holy Lands, for example, they encountered the ideas of Islam, as well as new weapons, tactics, and desirable goods.",
+            ],
+        ),
+        (
+            id: "SANCTITY",
+            title: "Sanctity",
+            section: Technologies,
+            paragraphs: [
+                "To achieve sanctity was to achieve a holiness of life and character. The holy men of the great religions of the Middle Ages strove for sanctity through their obedience to sacred texts, their vows of poverty, and their respect for all living things. Through sanctity they inspired those of other religions or those less committed.",
+            ],
+        ),
+        (
+            id: "SPEARMEN",
+            title: "Spearmen",
+            section: Units,
+            paragraphs: [
+                "The medium infantry of medieval armies were often spearmen wearing half-armor, usually a helmet and armor on the upper body. As the Middle Ages advanced, the role of the spearman became more important. Armies learned to employ large formations of spearmen as a counter to heavy cavalry attacks because horses would not charge home against a bristling wall of spear points. Spearmen were most effective when emulating the ancient Greek phalanx, a dense box of men that could extend several spear points in a chosen direction. As towns grew in importance toward the end of the period, they fielded large contingents of trained spearmen. These were very effective in battle for the cost of their equipment and training. Spearmen were originally deployed in a defensive posture, but the best of the spearman armies, such as the Swiss, Scots, and Flemish, learned to maneuver and take the offensive.",
+            ],
+        ),
+        (
             id: "FEUDALISM_DECLINE",
             title: "Feudalism: Decline",
             section: Miscellaneous,
             paragraphs: [
+                "# The Decline of Feudalism",
                 "# Political Changes",
                 "By the beginning of the late Middle Ages, western Europe had been divided into feudal holdings of various sizes. Kings atop feudal hierarchies did not exercise a strong central authority and nations existed as cultural groups, not political entities. By the end of the late Middle Ages, strong central authority controlled England, Spain, Portugal, and France. Political power in those areas had been wrested away from the local feudal lords.",
                 "William the Conqueror established the first of the strong European monarchies after winning the throne of England in 1066. Following his victory at Hastings and five more years of fighting to break remaining resistance, he began taking steps to consolidate his power. He kept one-sixth of England as royal land. Half of the rest was given as fiefs to Norman barons who were his direct vassals. He gave one-quarter of the land to the Church and the remainder was divided among the Anglo-Saxons. The entire feudal hierarchy was forced to swear fealty to him as liege lord. He claimed ownership of all castles, prohibited wars between lords, and made royal coinage the only legal money. These were important first steps in the decline of feudalism, although they could not always be enforced, especially by later kings of lesser ability than William.",
@@ -304,7 +329,7 @@
             title: "Coinage",
             section: Technologies,
             paragraphs: [
-                "Money degraded during the Dark Ages in Western Europe because the barbarian tribes that took control were largely illiterate and had no system of government that could administer the making of coins. Those coins that exist from this era are very crude copies of Roman coins and usually of low-value metals. The rise of Charlemagne's empire and other strong kings created the stable administrations that could successfully provide coinage. A stable and available supply of money was a great boost to economic growth. The most useful European coins were silver pennies, roughly the size of the modern U. S. 10-cent piece, and smaller denominations made of copper and bronze.",
+                "Money degraded during the Dark Ages in Western Europe because the barbarian tribes that took control were largely illiterate and had no system of government that could administer the making of coins. Those coins that exist from this era are very crude copies of Roman coins and usually of low-value metals. The rise of Charlemagne's empire and other strong kings created the stable administrations that could successfully provide coinage. A stable and available supply of money was a great boost to economic growth. The most useful European coins were silver pennies, roughly the size of the modern U.S. 10-cent piece, and smaller denominations made of copper and bronze.",
             ],
         ),
         (
@@ -555,6 +580,7 @@
             title: "Medieval Armies: Organization",
             section: Miscellaneous,
             paragraphs: [
+                "# Organization",
                 "The organization of feudal armies was kept simple in comparison to the large national armies of more modern time. There were no permanent regiments, divisions, or corps until the very end of the age. When a feudal army was summoned, each vassal traveled to the meeting point with any knights, archers, and footmen that he was required to bring. At the meeting point, the contingents would be reassembled by role. The knights and their squires kept and marched together, as did the archers and footmen.",
                 "Special units, such as engineers and the operators of siege artillery, were usually professionals hired for the campaign. Christian mercenaries, for example, operated the artillery employed by the Turks against Constantinople.",
                 "Being a mercenary soldier was a respected profession in the late Middle Ages. Warrior entrepreneurs formed mercenary companies that allowed a rich lord or city to hire a ready-made competent fighting force. Mercenary companies existed that were all of one skill. For example, 2000 Genoese crossbowmen served in the French army at the Battle of Crécy in 1346. Other mercenary companies were mixed forces of all arms. These were often described in terms of the number of lances they contained. Each lance represented a mounted man-at-arms plus additional mounted, foot, and missile troops. A company of 100 lances represented several hundred fighting men. This system was the origin of the word \"freelance.\"",
@@ -863,7 +889,7 @@
             title: "Rams",
             section: Units,
             paragraphs: [
-                "The most direct way to attack a stone wall or other stone fortification was to knock it down with a battering ram. The typical ram was a stout log mounted on wheels or suspended from a frame so it could swing forward and backward. The frame was brought up to the wall or gate to be battered and then men heaving in unison repeatedly slammed the ram head into the target. The battering ram frame required a roof of some sort to protect the crew from above. This was often covered with wet animal hides to retard fire. Given enough time, any obstruction could be knocked down, opening a breach for assault. Rams were simple and effective weapons for breaking into fortifications. The medium infantry of medieval armies were often spearmen wearing half-armor, usually a helmet and armor on the upper body. As the Middle Ages advanced, the role of the spearman became more important. Armies learned to employ large formations of spearmen as a counter to heavy cavalry attacks because horses would not charge home against a bristling wall of spear points. Spearmen were most effective when emulating the ancient Greek phalanx, a dense box of men that could extend several spear points in a chosen direction. As towns grew in importance toward the end of the period, they fielded large contingents of trained spearmen. These were very effective in battle for the cost of their equipment and training. Spearmen were originally deployed in a defensive posture, but the best of the spearman armies, such as the Swiss, Scots, and Flemish, learned to maneuver and take the offensive.",
+                "The most direct way to attack a stone wall or other stone fortification was to knock it down with a battering ram. The typical ram was a stout log mounted on wheels or suspended from a frame so it could swing forward and backward. The frame was brought up to the wall or gate to be battered and then men heaving in unison repeatedly slammed the ram head into the target. The battering ram frame required a roof of some sort to protect the crew from above. This was often covered with wet animal hides to retard fire. Given enough time, any obstruction could be knocked down, opening a breach for assault. Rams were simple and effective weapons for breaking into fortifications.",
             ],
         ),
         (
@@ -1029,7 +1055,7 @@
                 "The Mongol clans were united by Temuchin, called Genghis Khan (\"mighty ruler\"), in the early thirteenth century. His ambition was to rule all lands between the oceans (Pacific and Atlantic) and he nearly did so. Beginning with only an estimated 25,000 warriors, he added strength by subjugating other nomads and attacked northern China in 1211. He took Beijing in 1215 after a campaign that may have cost 30 million Chinese lives. The Mongols then turned west, capturing the great trading city Bukhara on the Silk Road in 1220. The city was burned to the ground and the inhabitants murdered.",
                 "Following Genghis Khan's death in 1227, his son Ogedei completed the conquest of northern China and advanced into Europe. He destroyed Kiev in 1240 and advanced into Hungary. When Ogedei died on campaign in 1241, the entire army fell back to settle the question of succession. Europe was spared as Mongol rulers concentrated their efforts against the Middle East and southern China. Hulagu, a grandson of Genghis, exterminated the Muslim \"Assassins\" and then took the Muslim capital of Baghdad in 1258. Most of the city's 100,000 inhabitants were murdered. In 1260 a Muslim army of Egyptian Mamelukes (warrior slaves of high status) defeated the Mongols in present-day Israel, ending the Mongol threat to Islam and its holy cities.",
                 "Kublai Khan, another grandson of Genghis, completed the conquest of China in 1279, establishing the Yuan dynasty. Attempted invasions of Japan were thrown back with heavy loss in 1274 and 1281. In 1294 Kublai Khan died in China, and Mongol power began to decline in Asia and elsewhere. In 1368 the Yuan dynasty in China was overthrown in favor of the Ming.",
-                "In the 1370's a Turkish-Mongol warrior claiming descent from Genghis Khan fought his way to leadership of the Mongol states of Central Asia and set out to restore the Mongol Empire. His name was Timur Leng (Timur, \"the Lame,\" or Tamerlane to Europeans and the Prince of Destruction to Asians). With another army of 100,000 or so horsemen, he swept into Russia and Persia, fighting mainly other Muslims. In 1398 he sacked Delhi, murdering 100,000 inhabitants. He rushed west defeating an Egyptian Mameluke army in Syria. In 1402 he defeated a large Ottoman Turk army near modern Ankara. On the verge of destroying the Ottoman Empire, he turned again suddenly. He died in 1405 while marching for China. He preferred capturing wealth and engaged in wholesale slaughter, without pausing to install stable governments in his wake. Because of this, the huge realm inherited by his sons fell apart quickly after his death. To achieve sanctity was to achieve a holiness of life and character. The holy men of the great religions of the Middle Ages strove for sanctity through their obedience to sacred texts, their vows of poverty, and their respect for all living things. Through sanctity they inspired those of other religions or those less committed.",
+                "In the 1370's a Turkish-Mongol warrior claiming descent from Genghis Khan fought his way to leadership of the Mongol states of Central Asia and set out to restore the Mongol Empire. His name was Timur Leng (Timur, \"the Lame,\" or Tamerlane to Europeans and the Prince of Destruction to Asians). With another army of 100,000 or so horsemen, he swept into Russia and Persia, fighting mainly other Muslims. In 1398 he sacked Delhi, murdering 100,000 inhabitants. He rushed west defeating an Egyptian Mameluke army in Syria. In 1402 he defeated a large Ottoman Turk army near modern Ankara. On the verge of destroying the Ottoman Empire, he turned again suddenly. He died in 1405 while marching for China. He preferred capturing wealth and engaged in wholesale slaughter, without pausing to install stable governments in his wake. Because of this, the huge realm inherited by his sons fell apart quickly after his death.",
             ],
         ),
         (
@@ -1156,7 +1182,7 @@
             title: "Britons",
             section: Civilizations,
             paragraphs: [
-                "Following the withdrawal of the Roman legions to Gaul (modern France) around 400 A. D., the British Isles fell into a very dark period of several centuries from which almost no written records survive. The Romano-British culture that had existed under 400 years of Roman rule disappeared under relentless invasion and migration by barbarians. Celts came over from Ireland (a tribe called the Scotti gave their name to the northern part of the main island, Scotland). Saxons and Angles came from Germany, Frisians from modern Holland, and Jutes from modern Denmark. By 600, the Angles and Saxons controlled most of modern England. By 800, only modern Wales, Scotland, and West Cornwall remained in largely Celtic hands.",
+                "Following the withdrawal of the Roman legions to Gaul (modern France) around 400 A.D., the British Isles fell into a very dark period of several centuries from which almost no written records survive. The Romano-British culture that had existed under 400 years of Roman rule disappeared under relentless invasion and migration by barbarians. Celts came over from Ireland (a tribe called the Scotti gave their name to the northern part of the main island, Scotland). Saxons and Angles came from Germany, Frisians from modern Holland, and Jutes from modern Denmark. By 600, the Angles and Saxons controlled most of modern England. By 800, only modern Wales, Scotland, and West Cornwall remained in largely Celtic hands.",
                 "The new inhabitants were called Anglo-Saxons (from the Angles and Saxons). The Angles gave their name to the new culture (England from Angle-land), and the Germanic language they brought with them, English, replaced the native Celtic and previously imported Latin. Despite further invasions and even a complete military conquest at a later date, the southern and eastern parts of the largest British Isle have been called England (and its people and language English) ever since.",
                 "In 865 the relative peace of England was shattered by a new invasion. Danish Vikings who had been raiding France and Germany formed a great army and turned their attention on the English. Within 10 years, most of the Anglo-Saxon kingdoms had fallen or surrendered. Only the West Saxons (modern Wessex) held out under Alfred, the only English ruler to be called \"the Great.\"",
                 "England was divided among the Vikings, the West Saxons, and a few other English kingdoms for nearly 200 years. The Viking half was called the Danelaw (\"under Danish law\"). The Vikings collected a large payment, called the Danegeld (\"the Dane's gold\"), to be peaceful. The Danes became Christians and gradually became more settled. In time the English turned on the Danes, and in 954 the last Viking king of York was killed. England was united for the first time under an English king from Wessex.",
@@ -1289,7 +1315,7 @@
             title: "Castle Age",
             section: Ages,
             paragraphs: [
-                "Castles began appearing across the landscape of Europe in the ninth century as local lords sought to solidify their power. Castles protected them from neighbors and provided a safe haven from which mounted warriors could ride out and control the nearby country. Typical of the Castle Age was the conquest of Wales by Edward I of England. By placing a series of massive castles at strategic points throughout Wales, Edward accomplished his conquest with a minimum of fighting. The castles were impregnable to the scattered warriors of Wales. English soldiers inside could ride out at their leisure and control the conduct of trade, gathering of crops, and collection of taxes. The Castle Age witnessed a rise in population, economic growth, increased trade, the Crusades to the Holy Land, a new interest in the arts, the rise of knights, and the formation of great kingdomsEach civilization featured in the game underwent great conflicts that tested the people's resolve. Victories meant glory for all time, and defeats meant the possibility that the cruel sands of time would erase all memories of their culture and way of life.",
+                "Castles began appearing across the landscape of Europe in the ninth century as local lords sought to solidify their power. Castles protected them from neighbors and provided a safe haven from which mounted warriors could ride out and control the nearby country. Typical of the Castle Age was the conquest of Wales by Edward I of England. By placing a series of massive castles at strategic points throughout Wales, Edward accomplished his conquest with a minimum of fighting. The castles were impregnable to the scattered warriors of Wales. English soldiers inside could ride out at their leisure and control the conduct of trade, gathering of crops, and collection of taxes. The Castle Age witnessed a rise in population, economic growth, increased trade, the Crusades to the Holy Land, a new interest in the arts, the rise of knights, and the formation of great kingdoms",
             ],
         ),
         (
@@ -1571,6 +1597,7 @@
         "SCOUT_CAVALRY": "SCOUT_CAVALRY",
         "SIEGE_RAMS": "SIEGE_RAMS",
         "SKIRMISHERS": "SKIRMISHERS",
+        "SPEARMEN": "SPEARMEN",
         "SWISS_PIKEMEN": "PIKEMEN",
         "THROWING_AXEMEN": "THROWING_AXEMEN",
         "TREBUCHET": "TREBUCHETS",
@@ -1645,11 +1672,11 @@
         "GUILDS": (article: Some("GUILDS"), effect: "+5% gold income and improves Trade rate", blurb: "The creation of specialized trade guilds resulted in quality products and high standards of living for guild members."),
         "REDEMPTION": (article: Some("REDEMPTION"), effect: "Improves Heal ability of Monks and Elite Monks", blurb: "Religions that were forgiving gained greater numbers of followers as more and more people sought redemption in times of desperation."),
         "FERVOR": (article: Some("FERVOR"), effect: "Improves Convert ability of Monks and Elite Monks", blurb: "The religious fervor of a faith's strongest followers resulted in a high degree of commitment, great passion, and ferocity in battle."),
-        "SANCTITY": (article: None, effect: "Monks and Elite Monks gain +25% DEF", blurb: "The great holy men of the Middle Ages sought sanctity (the holiness of life and character) through obedience to sacred texts, vows of poverty, and respect for all living things."),
+        "SANCTITY": (article: Some("SANCTITY"), effect: "Monks and Elite Monks gain +25% DEF", blurb: "The great holy men of the Middle Ages sought sanctity (the holiness of life and character) through obedience to sacred texts, vows of poverty, and respect for all living things."),
         "ATONEMENT": (article: Some("ATONEMENT"), effect: "Improves Heal ability of Monks and Elite Monks", blurb: "The concept of atonement, or reconciliation between a god and the common people, caused a reevaluation of beliefs in even the most faithful followers of other religions."),
         "PRINTING": (article: Some("PRINTING"), effect: "Improves Convert ability of Monks and Elite Monks", blurb: "Block printing made possible the printing press, which facilitated the wide dissemination and easy storage of information, including bibles and other important religious texts."),
         "ILLUMINATION": (article: Some("ILLUMINATION"), effect: "+50% to all gold income from relics", blurb: "Grand cathedrals, glorious artwork, and powerful music let the less tangible facets of a religion be appreciated by potential followers."),
-        "FAITH": (article: None, effect: "Monks and Elite Monks gain +25% DEF", blurb: "The cohesiveness of a growing civilization could be endangered without a common ground of goals and beliefs. The power of faith kept a community's people loyal and reliable."),
+        "FAITH": (article: Some("FAITH"), effect: "Monks and Elite Monks gain +25% DEF", blurb: "The cohesiveness of a growing civilization could be endangered without a common ground of goals and beliefs. The power of faith kept a community's people loyal and reliable."),
         "MURDER_HOLES": (article: Some("MURDER_HOLES"), effect: "Improves Tower DEF by +25%", blurb: "Murder holes allowed castle and wall defenders to shoot or drop stones, boiling water, or burning sand directly down onto attackers."),
         "MASONRY": (article: Some("MASONRY"), effect: "+5% DEF for all buildings", blurb: "Masonry was a valued skill that allowed for the building of massive stone structures and monuments that could withstand attack and endure the weathering of time."),
         "TREAD_CRANE": (article: Some("TREAD_CRANE"), effect: "Cost of buildings is reduced by 10%", blurb: "The treadmill crane used a circular treadmill upon which men walked. This motion was converted by gears, providing the power to wind ropes around a drum and pull up heavy loads."),

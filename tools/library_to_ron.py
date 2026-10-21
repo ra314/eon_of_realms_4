@@ -5,11 +5,11 @@
 The dump has two parts this script reads:
 
 * Part 1, the string bank: technology effects and blurbs, hero power descriptions, match
-  setting descriptions, the civilization bonus lines, the Age Up quotes, the library's index
-  of titles (ids 2135-2293) and the special ability names (ids 2809-2848).
-* Part 2, the library (the "Great Library" encyclopedia). Its articles are stored without
-  titles and in no particular order, and the dump's entry boundaries are only a guess, so
-  ARTICLES below gives, by hand, the paragraphs of each titled article.
+  setting descriptions, the civilization bonus lines, the Age Up quotes and the special
+  ability names (ids 2809-2848).
+* Part 2, the library (the "Great Library" encyclopedia): "### Section" headings, each with
+  its intro, then "#### Title" entries, with titles and boundaries from the ROM's library
+  menu and offset index. ARTICLES below gives each entry our article id.
 
 The ROM has names but no descriptions for the special abilities; those descriptions are
 written here from REQUIREMENTS.md §7.4.
@@ -31,177 +31,162 @@ ROOT = Path(__file__).resolve().parent.parent
 DUMP = ROOT / "Design Docs" / "ROM Findings" / "game_text.md"
 OUT = ROOT / "aok-engine" / "data" / "library.ron"
 
-LIBRARY_TITLES = range(2135, 2294)
 
-# (section, article id, library title, first paragraph, last paragraph). Paragraph numbers
-# index Part 2 split on blank lines and on the dump's `---` separators. Section intros have
-# no title of their own in the index.
+# (section, article id, library title). Every entry of the dump's Part 2 must be listed; the
+# ids are ours and name the article in library.ron.
 ARTICLES = [
-    ("Units", "KNIGHTS_TEMPLAR", "Knights Templar", 0, 0),
-    ("Technologies", "PLATE_MAIL", "Plate Mail Armor", 1, 1),
-    ("Units", "BERSERKERS", "Berserkers", 2, 2),
-    ("Technologies", "SHAFT_MINING", "Shaft Mining", 3, 3),
-    ("Technologies", "PRINTING", "Block Printing", 4, 4),
-    ("Technologies", "TOWN_PATROL", "Town Patrol", 5, 5),
-    ("Technologies", "SQUIRES", "Squires", 7, 7),
-    ("Units", "WOAD_RAIDERS", "Celtic Woad Raiders", 8, 8),
-    ("Units", "MANGUDAI", "Mangudai", 9, 9),
-    ("Great Conquests", "CRUSADES", "The Crusades", 10, 17),
-    ("Units", "SCORPIONS", "Scorpions", 18, 18),
-    ("Technologies", "FERVOR", "Fervor", 19, 19),
-    ("Miscellaneous", "FEUDALISM_DECLINE", "Feudalism: Decline", 21, 31),
-    ("Buildings", "ARCHERY_RANGE", "Archery Range", 32, 32),
-    ("Miscellaneous", "WEAPONS_MISSILE", "Medieval Weapons: Missile", 33, 44),
-    ("Heroes", "JOAN_OF_ARC", "Joan of Arc", 45, 55),
-    ("Units", "ARCHERS", "Archers", 56, 56),
-    ("Technologies", "FLAMING_ARROWS", "Flaming Arrows", 57, 57),
-    ("Units", "HAND_CANNONEERS", "Hand Cannoneers", 59, 59),
-    ("Miscellaneous", "CASTLES_OVERVIEW", "Castles: Overview", 60, 61),
-    ("Units", "JANISSARIES", "Turkish Janissaries", 62, 62),
-    ("Technologies", "WEAPONSMITHS", "Weaponsmiths", 63, 63),
-    ("Units", "THROWING_AXEMEN", "Throwing Axemen", 64, 64),
-    ("Units", "PALADINS", "Paladins", 65, 65),
-    ("Buildings", "FARM", "Farms", 66, 66),
-    ("Buildings", "CHURCH", "Church", 67, 67),
-    ("Units", "TWO_HANDED_SWORDSMEN", "Two Handed Swordsmen", 68, 68),
-    ("Miscellaneous", "FEUDALISM_MANOR", "Feudalism: The Manor", 69, 73),
-    ("Units", "MAMELUKES", "Mamelukes", 74, 74),
-    ("Technologies", "MECH_GUILD", "Mechanician's Guild", 75, 75),
-    ("Technologies", "COINAGE", "Coinage", 76, 77),
-    ("Technologies", "CONSCRIPTION", "Conscription", 78, 78),
-    ("Units", "SIEGE_RAMS", "Siege Rams", 79, 79),
-    ("Units", "HEAVY_HORSE_ARCHERS", "Heavy Horse Archers", 80, 80),
-    ("Technologies", "MASONRY", "Masonry", 81, 81),
-    ("Miscellaneous", "ARMIES_OVERVIEW", "Medieval Armies: Overview", 82, 84),
-    ("Technologies", "CHEMISTRY", "Chemistry", 86, 86),
-    ("Technologies", "HAND_CART", "Hand Cart", 87, 87),
-    ("Units", "BOMBARD_CANNONS", "Bombard Cannons", 88, 88),
-    ("Technologies", "FLETCHING", "Fletching", 89, 89),
-    ("Great Conquests", "MONGOL_EXPANSION", "The Mongol Expansion", 90, 102),
-    ("Great Conquests", "HUNDRED_YEARS_WAR", "The Hundred Years War", 103, 107),
-    ("Technologies", "TOWN_WATCH", "Town Watch", 108, 108),
-    ("Technologies", "SPIES", "Spies", 109, 109),
-    ("Technologies", "CHAIN_MAIL", "Chain Mail Armor", 110, 110),
-    ("Miscellaneous", "CASTLE_DEFENSE", "Castle Defense", 112, 133),
-    ("Technologies", "REDEMPTION", "Redemption", 134, 134),
-    ("Technologies", "BALLISTICS", "Ballistics", 135, 135),
-    ("Units", "SCOUT_CAVALRY", "Scout Cavalry", 136, 136),
-    ("Miscellaneous", "ARMIES_STRATEGY", "Medieval Armies: Strategy", 137, 141),
-    ("Technologies", "ARCHITECTURE", "Architecture", 142, 142),
-    ("Units", "SKIRMISHERS", "Skirmishers", 143, 143),
-    ("Technologies", "HUSBANDRY", "Husbandry", 144, 144),
-    ("Units", "MEN_AT_ARMS", "Men-at-Arms", 145, 145),
-    ("Technologies", "LEATHER_SOLES", "Hard Leather Soles", 146, 146),
-    ("Technologies", "PLATE_BARDING", "Plate Barding Armor", 147, 147),
-    ("Miscellaneous", "ARMIES_ORGANIZATION", "Medieval Armies: Organization", 149, 165),
-    ("Units", "ARBALESTERS", "Arbalesters", 166, 166),
-    ("Civilizations", "SARACENS", "Saracens", 167, 174),
-    ("Miscellaneous", "WEAPONS_HAND", "Medieval Weapons: Hand", 175, 184),
-    ("Technologies", "MERCHANTS", "Merchant Network", 185, 185),
-    ("Technologies", "PADDED_ARMOR", "Padded Archer Armor", 186, 186),
-    ("Miscellaneous", "FEUDALISM_KNIGHTS", "Feudalism: Knights", 187, 220),
-    ("Buildings", "TOWER", "Tower", 221, 221),
-    ("Technologies", "MURDER_HOLES", "Murder Holes", 222, 222),
-    ("Technologies", "ADV_MINING", "Advanced Mining", 223, 223),
-    ("Technologies", "BODKIN_ARROW", "Bodkin Arrow", 224, 224),
-    ("Civilizations", "FRANKS", "Franks", 225, 230),
-    ("Technologies", "TOURNAMENTS", "Archery Tournaments", 231, 231),
-    ("Buildings", "WONDER", "Wonder", 232, 232),
-    ("Units", "CROSSBOWMEN", "Crossbowmen", 233, 233),
-    ("Technologies", "SIEGE_ENG", "Siege Engineers", 236, 236),
-    ("Civilizations", "JAPANESE", "Japanese", 237, 243),
-    ("Technologies", "TREAD_CRANE", "Treadmill Crane", 244, 244),
-    ("Technologies", "LOOM", "Loom", 245, 245),
-    ("Units", "PIKEMEN", "Pikemen", 246, 246),
-    ("Units", "LONGSWORDSMEN", "Longswordsmen", 247, 247),
-    ("Miscellaneous", "WARFARE_OVERVIEW", "Medieval Warfare: Overview", 248, 251),
-    ("Technologies", "ATONEMENT", "Atonement", 253, 253),
-    ("Technologies", "BRACERS", "Bracers", 254, 254),
-    ("Technologies", "IRON_CASTING", "Iron Casting", 255, 255),
-    ("Miscellaneous", "CASTLE_EVOLUTION", "Castle Evolution", 256, 269),
-    ("Units", "MONKS", "Monks", 270, 270),
-    ("Units", "RAMS", "Rams", 271, 271),
-    ("Heroes", "RICHARD", "Richard I (the Lionhearted)", 272, 279),
-    ("Units", "KNIGHTS", "Knights", 280, 280),
-    ("Miscellaneous", "FEUDALISM_OVERVIEW", "Feudalism: Overview", 281, 281),
-    ("Technologies", "CHAIN_BARDING", "Chain Barding Armor", 282, 282),
-    ("Technologies", "HEAVY_PLOW", "Heavy Plow", 283, 283),
-    ("Miscellaneous", "WEAPONS_CAVALRY", "Medieval Weapons: Cavalry", 284, 300),
-    ("Technologies", "CROP_ROTATION", "Crop Rotation", 301, 301),
-    ("Units", "TREBUCHETS", "Trebuchets", 302, 302),
-    ("Technologies", "SAPPERS", "Sappers", 303, 303),
-    ("Technologies", "HORSE_COLLAR", "Horse Collar", 304, 304),
-    ("Buildings", "MARKET", "Market", 305, 305),
-    ("Technologies", "RING_ARMOR", "Ring Archer Armor", 306, 306),
-    ("Units", "HORSE_ARCHERS", "Horse Archers", 307, 307),
-    ("Miscellaneous", "FEUDALISM_CONTRACT", "Feudalism: The Contract", 308, 309),
-    ("Buildings", "MILL", "Mill", 310, 310),
-    ("Buildings", "MINE", "Mine", 311, 311),
-    ("Civilizations", "MONGOLS", "Mongols", 312, 318),
-    ("Technologies", "CARTOGRAPHY", "Cartography", 319, 319),
-    ("Ages", "DARK_AGE", "Dark Age", 320, 320),
-    ("Units", "CHU_KO_NU", "Chinese Chu Ko Nu", 321, 321),
-    ("Technologies", "LEATHER_ARMOR", "Leather Archer Armor", 322, 322),
-    ("Buildings", "BARRACKS", "Barracks", 323, 323),
-    ("Miscellaneous", "CASTLE_SIEGE", "Castle Siege", 324, 354),
-    ("Technologies", "BLAST_FURNACE", "Blast Furnace", 355, 355),
-    ("Heroes", "MINAMOTO", "Minamoto Yoshitsune", 356, 365),
-    ("Buildings", "STABLE", "Stables", 366, 366),
-    ("Units", "SAMURAI", "Samurai", 367, 367),
-    ("Civilizations", "BRITONS", "Britons", 368, 375),
-    ("Heroes", "GENGHIS_KHAN", "Genghis Khan", 376, 383),
-    ("Technologies", "HOARDINGS", "Hoardings", 384, 384),
-    ("Technologies", "TRACKING", "Tracking", 385, 385),
-    ("Technologies", "SCALE_BARDING", "Scale Barding Armor", 386, 386),
-    ("Technologies", "GUILDS", "Guilds", 387, 387),
-    ("Technologies", "TRADING", "Trading", 388, 388),
-    ("Buildings", "BLACKSMITH", "Blacksmith", 389, 389),
-    ("Units", "ONAGERS", "Onagers", 390, 390),
-    ("Units", "LONGBOWMEN", "Longbowmen", 391, 391),
-    ("Miscellaneous", "WEAPONS_GUNPOWDER", "Medieval Weapons: Gunpowder", 392, 399),
-    ("Heroes", "SALADIN", "Saladin", 402, 411),
-    ("Units", "CAMELS", "Camels", 412, 412),
-    ("Ages", "CASTLE_AGE", "Castle Age", 413, 413),
-    ("Units", "LIGHT_CAVALRY", "Light Cavalry", 414, 414),
-    ("Technologies", "FORGING", "Forging", 415, 415),
-    ("Units", "HEAVY_CAMELS", "Heavy Camels", 416, 416),
-    ("Great Conquests", "GENPEI_WAR", "The Genpei War", 417, 420),
-    ("Technologies", "ILLUMINATION", "Illumination", 421, 421),
-    ("Buildings", "UNIVERSITY", "University", 422, 423),
-    ("Technologies", "ARENA", "Arena", 424, 424),
-    ("Miscellaneous", "ARMIES_TACTICS", "Medieval Armies: Tactics", 425, 450),
-    ("Buildings", "TOWN_CENTER", "Town Center", 451, 451),
-    ("Technologies", "WHEELBARROW", "Wheelbarrow", 452, 452),
-    ("Units", "CAVALIERS", "Cavaliers", 453, 453),
-    ("Units", "CHAMPIONS", "Champions", 454, 454),
-    ("Ages", "IMPERIAL_AGE", "Imperial Age", 455, 455),
-    ("Buildings", "CASTLE", "Castle", 456, 456),
-    ("Units", "WAR_ELEPHANTS", "Persian War Elephants", 457, 457),
-    ("Buildings", "SIEGE_WORKSHOP", "Siege Workshop", 458, 458),
-    ("Technologies", "TOWN_SCOUTS", "Town Scouts", 459, 459),
-    ("Technologies", "BANKING", "Banking", 460, 460),
-    ("Miscellaneous", "WEAPONS_OVERVIEW", "Medieval Weapons: Overview", 461, 464),
-    ("Units", "MILITIA", "Militia", 465, 465),
-    ("Units", "VILLAGERS", "Villagers", 466, 466),
-    ("Technologies", "SCALE_MAIL", "Scale Mail Armor", 467, 467),
-    ("Ages", "FEUDAL_AGE", "Feudal Age", 468, 468),
+    ("Units", "KNIGHTS_TEMPLAR", "Knights Templar"),
+    ("Technologies", "PLATE_MAIL", "Plate Mail Armor"),
+    ("Units", "BERSERKERS", "Berserkers"),
+    ("Technologies", "SHAFT_MINING", "Shaft Mining"),
+    ("Technologies", "PRINTING", "Block Printing"),
+    ("Technologies", "TOWN_PATROL", "Town Patrol"),
+    ("Technologies", "SQUIRES", "Squires"),
+    ("Units", "WOAD_RAIDERS", "Celtic Woad Raiders"),
+    ("Units", "MANGUDAI", "Mangudai"),
+    ("Great Conquests", "CRUSADES", "The Crusades"),
+    ("Units", "SCORPIONS", "Scorpions"),
+    ("Technologies", "FERVOR", "Fervor"),
+    ("Technologies", "FAITH", "Faith"),
+    ("Technologies", "SANCTITY", "Sanctity"),
+    ("Units", "SPEARMEN", "Spearmen"),
+    ("Miscellaneous", "FEUDALISM_DECLINE", "Feudalism: Decline"),
+    ("Buildings", "ARCHERY_RANGE", "Archery Range"),
+    ("Miscellaneous", "WEAPONS_MISSILE", "Medieval Weapons: Missile"),
+    ("Heroes", "JOAN_OF_ARC", "Joan of Arc"),
+    ("Units", "ARCHERS", "Archers"),
+    ("Technologies", "FLAMING_ARROWS", "Flaming Arrows"),
+    ("Units", "HAND_CANNONEERS", "Hand Cannoneers"),
+    ("Miscellaneous", "CASTLES_OVERVIEW", "Castles: Overview"),
+    ("Units", "JANISSARIES", "Turkish Janissaries"),
+    ("Technologies", "WEAPONSMITHS", "Weaponsmiths"),
+    ("Units", "THROWING_AXEMEN", "Throwing Axemen"),
+    ("Units", "PALADINS", "Paladins"),
+    ("Buildings", "FARM", "Farms"),
+    ("Buildings", "CHURCH", "Church"),
+    ("Units", "TWO_HANDED_SWORDSMEN", "Two Handed Swordsmen"),
+    ("Miscellaneous", "FEUDALISM_MANOR", "Feudalism: The Manor"),
+    ("Units", "MAMELUKES", "Mamelukes"),
+    ("Technologies", "MECH_GUILD", "Mechanician's Guild"),
+    ("Technologies", "COINAGE", "Coinage"),
+    ("Technologies", "CONSCRIPTION", "Conscription"),
+    ("Units", "SIEGE_RAMS", "Siege Rams"),
+    ("Units", "HEAVY_HORSE_ARCHERS", "Heavy Horse Archers"),
+    ("Technologies", "MASONRY", "Masonry"),
+    ("Miscellaneous", "ARMIES_OVERVIEW", "Medieval Armies: Overview"),
+    ("Technologies", "CHEMISTRY", "Chemistry"),
+    ("Technologies", "HAND_CART", "Hand Cart"),
+    ("Units", "BOMBARD_CANNONS", "Bombard Cannons"),
+    ("Technologies", "FLETCHING", "Fletching"),
+    ("Great Conquests", "MONGOL_EXPANSION", "The Mongol Expansion"),
+    ("Great Conquests", "HUNDRED_YEARS_WAR", "The Hundred Years War"),
+    ("Technologies", "TOWN_WATCH", "Town Watch"),
+    ("Technologies", "SPIES", "Spies"),
+    ("Technologies", "CHAIN_MAIL", "Chain Mail Armor"),
+    ("Miscellaneous", "CASTLE_DEFENSE", "Castle Defense"),
+    ("Technologies", "REDEMPTION", "Redemption"),
+    ("Technologies", "BALLISTICS", "Ballistics"),
+    ("Units", "SCOUT_CAVALRY", "Scout Cavalry"),
+    ("Miscellaneous", "ARMIES_STRATEGY", "Medieval Armies: Strategy"),
+    ("Technologies", "ARCHITECTURE", "Architecture"),
+    ("Units", "SKIRMISHERS", "Skirmishers"),
+    ("Technologies", "HUSBANDRY", "Husbandry"),
+    ("Units", "MEN_AT_ARMS", "Men-at-Arms"),
+    ("Technologies", "LEATHER_SOLES", "Hard Leather Soles"),
+    ("Technologies", "PLATE_BARDING", "Plate Barding Armor"),
+    ("Miscellaneous", "ARMIES_ORGANIZATION", "Medieval Armies: Organization"),
+    ("Units", "ARBALESTERS", "Arbalesters"),
+    ("Civilizations", "SARACENS", "Saracens"),
+    ("Miscellaneous", "WEAPONS_HAND", "Medieval Weapons: Hand"),
+    ("Technologies", "MERCHANTS", "Merchant Network"),
+    ("Technologies", "PADDED_ARMOR", "Padded Archer Armor"),
+    ("Miscellaneous", "FEUDALISM_KNIGHTS", "Feudalism: Knights"),
+    ("Buildings", "TOWER", "Tower"),
+    ("Technologies", "MURDER_HOLES", "Murder Holes"),
+    ("Technologies", "ADV_MINING", "Advanced Mining"),
+    ("Technologies", "BODKIN_ARROW", "Bodkin Arrow"),
+    ("Civilizations", "FRANKS", "Franks"),
+    ("Technologies", "TOURNAMENTS", "Archery Tournaments"),
+    ("Buildings", "WONDER", "Wonder"),
+    ("Units", "CROSSBOWMEN", "Crossbowmen"),
+    ("Technologies", "SIEGE_ENG", "Siege Engineers"),
+    ("Civilizations", "JAPANESE", "Japanese"),
+    ("Technologies", "TREAD_CRANE", "Treadmill Crane"),
+    ("Technologies", "LOOM", "Loom"),
+    ("Units", "PIKEMEN", "Pikemen"),
+    ("Units", "LONGSWORDSMEN", "Longswordsmen"),
+    ("Miscellaneous", "WARFARE_OVERVIEW", "Medieval Warfare: Overview"),
+    ("Technologies", "ATONEMENT", "Atonement"),
+    ("Technologies", "BRACERS", "Bracers"),
+    ("Technologies", "IRON_CASTING", "Iron Casting"),
+    ("Miscellaneous", "CASTLE_EVOLUTION", "Castle Evolution"),
+    ("Units", "MONKS", "Monks"),
+    ("Units", "RAMS", "Rams"),
+    ("Heroes", "RICHARD", "Richard I (the Lionhearted)"),
+    ("Units", "KNIGHTS", "Knights"),
+    ("Miscellaneous", "FEUDALISM_OVERVIEW", "Feudalism: Overview"),
+    ("Technologies", "CHAIN_BARDING", "Chain Barding Armor"),
+    ("Technologies", "HEAVY_PLOW", "Heavy Plow"),
+    ("Miscellaneous", "WEAPONS_CAVALRY", "Medieval Weapons: Cavalry"),
+    ("Technologies", "CROP_ROTATION", "Crop Rotation"),
+    ("Units", "TREBUCHETS", "Trebuchets"),
+    ("Technologies", "SAPPERS", "Sappers"),
+    ("Technologies", "HORSE_COLLAR", "Horse Collar"),
+    ("Buildings", "MARKET", "Market"),
+    ("Technologies", "RING_ARMOR", "Ring Archer Armor"),
+    ("Units", "HORSE_ARCHERS", "Horse Archers"),
+    ("Miscellaneous", "FEUDALISM_CONTRACT", "Feudalism: The Contract"),
+    ("Buildings", "MILL", "Mill"),
+    ("Buildings", "MINE", "Mine"),
+    ("Civilizations", "MONGOLS", "Mongols"),
+    ("Technologies", "CARTOGRAPHY", "Cartography"),
+    ("Ages", "DARK_AGE", "Dark Age"),
+    ("Units", "CHU_KO_NU", "Chinese Chu Ko Nu"),
+    ("Technologies", "LEATHER_ARMOR", "Leather Archer Armor"),
+    ("Buildings", "BARRACKS", "Barracks"),
+    ("Miscellaneous", "CASTLE_SIEGE", "Castle Siege"),
+    ("Technologies", "BLAST_FURNACE", "Blast Furnace"),
+    ("Heroes", "MINAMOTO", "Minamoto Yoshitsune"),
+    ("Buildings", "STABLE", "Stables"),
+    ("Units", "SAMURAI", "Samurai"),
+    ("Civilizations", "BRITONS", "Britons"),
+    ("Heroes", "GENGHIS_KHAN", "Genghis Khan"),
+    ("Technologies", "HOARDINGS", "Hoardings"),
+    ("Technologies", "TRACKING", "Tracking"),
+    ("Technologies", "SCALE_BARDING", "Scale Barding Armor"),
+    ("Technologies", "GUILDS", "Guilds"),
+    ("Technologies", "TRADING", "Trading"),
+    ("Buildings", "BLACKSMITH", "Blacksmith"),
+    ("Units", "ONAGERS", "Onagers"),
+    ("Units", "LONGBOWMEN", "Longbowmen"),
+    ("Miscellaneous", "WEAPONS_GUNPOWDER", "Medieval Weapons: Gunpowder"),
+    ("Heroes", "SALADIN", "Saladin"),
+    ("Units", "CAMELS", "Camels"),
+    ("Ages", "CASTLE_AGE", "Castle Age"),
+    ("Units", "LIGHT_CAVALRY", "Light Cavalry"),
+    ("Technologies", "FORGING", "Forging"),
+    ("Units", "HEAVY_CAMELS", "Heavy Camels"),
+    ("Great Conquests", "GENPEI_WAR", "The Genpei War"),
+    ("Technologies", "ILLUMINATION", "Illumination"),
+    ("Buildings", "UNIVERSITY", "University"),
+    ("Technologies", "ARENA", "Arena"),
+    ("Miscellaneous", "ARMIES_TACTICS", "Medieval Armies: Tactics"),
+    ("Buildings", "TOWN_CENTER", "Town Center"),
+    ("Technologies", "WHEELBARROW", "Wheelbarrow"),
+    ("Units", "CAVALIERS", "Cavaliers"),
+    ("Units", "CHAMPIONS", "Champions"),
+    ("Ages", "IMPERIAL_AGE", "Imperial Age"),
+    ("Buildings", "CASTLE", "Castle"),
+    ("Units", "WAR_ELEPHANTS", "Persian War Elephants"),
+    ("Buildings", "SIEGE_WORKSHOP", "Siege Workshop"),
+    ("Technologies", "TOWN_SCOUTS", "Town Scouts"),
+    ("Technologies", "BANKING", "Banking"),
+    ("Miscellaneous", "WEAPONS_OVERVIEW", "Medieval Weapons: Overview"),
+    ("Units", "MILITIA", "Militia"),
+    ("Units", "VILLAGERS", "Villagers"),
+    ("Technologies", "SCALE_MAIL", "Scale Mail Armor"),
+    ("Ages", "FEUDAL_AGE", "Feudal Age"),
 ]
-
-# Section intro paragraphs. 58 (on the Crusaders meeting Islam) heads the Great Conquests;
-# 400 ("The Great Library holds various topics below.") heads the whole library.
-SECTION_INTROS = {
-    "Civilizations": 6, "Great Conquests": 58, "Heroes": 85, "Ages": 234, "Units": 235,
-    "Technologies": 252, "Buildings": 401,
-}
-LIBRARY_INTRO = 400
-# Headings that only repeat their article's title.
-DROPPED = [20, 111, 148]
-
-# Library titles with no article in Part 2 (the section names and four entries).
-NO_ARTICLE = {
-    "Ages", "Buildings", "Civilizations", "Heroes", "Technologies", "Units", "Great Conquests",
-    "Miscellaneous", "Faith", "Sanctity", "Spearmen",
-}
 
 # Game units -> article. Elite and bonus units share their base unit's article.
 UNITS = {
@@ -222,6 +207,7 @@ UNITS = {
     "MANGUDAI": "MANGUDAI", "ELITE_MANGUDAI": "MANGUDAI",
     "MONKS": "MONKS", "ELITE_MONKS": "MONKS",
     "PIKEMEN": "PIKEMEN", "ELITE_PIKEMEN": "PIKEMEN", "SWISS_PIKEMEN": "PIKEMEN",
+    "SPEARMEN": "SPEARMEN",
     "SAMURAI": "SAMURAI", "ELITE_SAMURAI": "SAMURAI",
     "SKIRMISHERS": "SKIRMISHERS", "ELITE_SKIRMISHERS": "SKIRMISHERS",
     "EXPERT_SKIRMISHERS": "SKIRMISHERS",
@@ -343,17 +329,31 @@ def load_dump():
     strings = {int(m.group(1)): m.group(2).strip()
                for m in re.finditer(r"^(\d+)\. (.*)$", p1b, re.M)}
 
-    paras = []
-    for chunk in p2.split("\n---\n"):
-        for para in re.split(r"\n\s*\n", chunk):
-            if para.strip():
-                paras.append(para.strip())
-    return named, strings, paras
+    # Part 2: section -> (intro paragraphs, {title: paragraphs}).
+    library = {}
+    entries = None
+    for block in re.split(r"^(#{3,4} .*)$", p2, flags=re.M)[1:]:
+        if block.startswith("#"):
+            head = re.match(r"(#{3,4}) (.*?)  \(id \d+; text \w+ @0x[0-9a-f]+\)$", block)
+            if not head:
+                fail(f"bad Part 2 heading {block!r}")
+            level, title = head.groups()
+            continue
+        paras = [p.strip() for p in re.split(r"\n\s*\n", block) if p.strip()]
+        if level == "###":
+            entries = {}
+            library[title] = (paras, entries)
+        else:
+            entries[title] = paras
+    return named, strings, library
 
 
-def article_paragraphs(paras, first, last):
+def article_paragraphs(title, paras):
+    # Some articles open with their own title as a heading.
+    if paras and paras[0] == title:
+        paras = paras[1:]
     out = []
-    for p in paras[first:last + 1]:
+    for p in paras:
         # The dump split two sentences after the abbreviations "U." and "A.".
         if out and re.search(r"\b[AU]\.$", out[-1]):
             out[-1] += " " + p
@@ -376,17 +376,16 @@ def main():
     if args.out.exists() and not args.force:
         fail(f"{args.out} exists; it is the source now (pass --force to overwrite)")
 
-    named, strings, paras = load_dump()
+    named, strings, library = load_dump()
 
-    titles = [strings[i] for i in LIBRARY_TITLES]
-    covered = {a[2] for a in ARTICLES} | NO_ARTICLE
-    if sorted(covered) != sorted(titles):
-        fail(f"titles not covered: {sorted(set(titles) - covered)}; "
-             f"unknown: {sorted(covered - set(titles))}")
-    used = sorted([i for a in ARTICLES for i in range(a[3], a[4] + 1)]
-                  + list(SECTION_INTROS.values()) + [LIBRARY_INTRO] + DROPPED)
-    if used != list(range(len(paras))):
-        fail("ARTICLES must use every Part 2 paragraph exactly once")
+    sections = {sec: sec.replace(" ", "") for sec, _, _ in ARTICLES}
+    if set(library) != set(sections):
+        fail(f"Part 2 sections {sorted(library)} differ from ours {sorted(sections)}")
+    found = {(sec, title) for sec, (_, entries) in library.items() for title in entries}
+    ours = {(sec, title) for sec, _, title in ARTICLES}
+    if found != ours:
+        fail(f"Part 2 entries not in ARTICLES: {sorted(found - ours)}; "
+             f"in ARTICLES only: {sorted(ours - found)}")
     ids = {a[1] for a in ARTICLES}
     for k, v in UNITS.items():
         if v not in ids:
@@ -403,19 +402,18 @@ def main():
     w.append("// ability descriptions, which the ROM lacks (written from REQUIREMENTS.md §7.4).")
     w.append("// In article paragraphs, a leading \"# \" marks a subheading.")
     w.append("(")
-    w.append(f"    intro: {ron_str(paras[LIBRARY_INTRO])},")
     w.append("    sections: {")
-    for sec, i in SECTION_INTROS.items():
-        w.append(f"        {sec.replace(' ', '')}: {ron_str(paras[i])},")
+    for sec, (intro, _) in library.items():
+        w.append(f"        {sections[sec]}: {ron_str(' '.join(intro))},")
     w.append("    },")
     w.append("    articles: [")
-    for sec, aid, title, first, last in ARTICLES:
+    for sec, aid, title in ARTICLES:
         w.append("        (")
         w.append(f"            id: {ron_str(aid)},")
         w.append(f"            title: {ron_str(title)},")
         w.append(f"            section: {sec.replace(' ', '')},")
         w.append("            paragraphs: [")
-        for p in article_paragraphs(paras, first, last):
+        for p in article_paragraphs(title, library[sec][1][title]):
             w.append(f"                {ron_str(p)},")
         w.append("            ],")
         w.append("        ),")

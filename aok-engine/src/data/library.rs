@@ -10,8 +10,6 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Library {
-    /// The library's opening line.
-    pub intro: String,
     /// Each section's opening line.
     pub sections: BTreeMap<LibrarySection, String>,
     pub articles: Vec<Article>,

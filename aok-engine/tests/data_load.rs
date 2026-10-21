@@ -131,17 +131,13 @@ fn drops_experimental_records_unless_enabled() {
     assert!(on.units.keys().any(|k| k.as_str() == "TEST_BOAT"));
 }
 
-/// Everything the player can pick or meet has its text from the original. The ROM's library
-/// has no article for Spearmen or for the Faith and Sanctity techs.
+/// Everything the player can pick or meet has its text from the original.
 #[test]
 fn library_covers_the_game() {
     let data = GameData::load_test();
     let lib = &data.library;
     for kind in data.units.keys() {
-        assert!(
-            lib.units.contains_key(kind) || kind.as_str() == "SPEARMEN",
-            "{kind}: no library article"
-        );
+        assert!(lib.units.contains_key(kind), "{kind}: no library article");
     }
     for kind in data.buildings.keys() {
         assert!(
@@ -150,7 +146,11 @@ fn library_covers_the_game() {
         );
     }
     for tech in data.techs.keys() {
-        assert!(lib.techs.contains_key(tech), "{tech}: no library text");
+        let text = lib.techs.get(tech);
+        assert!(
+            text.is_some_and(|t| t.article.is_some()),
+            "{tech}: no library article"
+        );
     }
     for civ in data.civs.keys() {
         assert!(lib.civs.contains_key(civ), "{civ}: no library text");

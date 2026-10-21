@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.15 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.16 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.48, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.49, `BACKGROUND.md`
 
 ---
 
@@ -1107,7 +1107,7 @@ Three difficulties (Easy, Medium, Hard) × three personalities:
 | Turtle      | Defensive; fortifies before engaging        |
 | Ave         | Balanced aggression and economy             |
 
-The AI is built for strength, not to imitate the original's AI (DIVERGENCE §18 #26). Difficulty changes how much and how well it searches, never the rules (ARCHITECTURE.md §14).
+The AI is built for strength, not to imitate the original's AI (DIVERGENCE §18 #26). Difficulty changes how widely and how cleanly it searches, and how diligently it runs its economy, never the rules (ARCHITECTURE.md §14.8). Each seat is set to Human or AI (Easy, Medium, Hard) with a personality in the match setup.
 
 - **Same rules as a human.** The AI issues ordinary commands, one at a time, through the same validation.
 - **Fog of war honest.** It decides only from what a human of its team could know: nothing about enemy units or buildings out of sight beyond what it saw earlier, and nothing about future random outcomes (conversion rolls, Ruins, random events, Market offers).
@@ -1223,7 +1223,7 @@ Buildings constructed after SPIES was researched are included as soon as they ar
 - All game rules, pathfinding, and combat must be testable via Rust unit tests with no Godot instance.
 - Integer-only arithmetic, with one exception: the effective ATK/DEF step (§9.3) uses float32 to match the original exactly. It uses only IEEE-754 add, multiply, divide and conversions, which give bit-identical results on every supported platform, so determinism holds.
 - PRNG is seeded; seed is serialized with game state.
-- **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. A Hard AI turn takes < 100 ms + 10 ms per own unit or building + 1 ms per visible enemy object, on a native release build; Easy and Medium search less. The AI's work per call is bounded, so the frontend stays responsive while it plays (ARCHITECTURE.md §14.11, §16).
+- **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. A Hard AI turn takes < 100 ms + 10 ms per own unit or building + 1 ms per visible enemy object, on a native release build; Easy and Medium search less. The AI's work per call is bounded, so the frontend stays responsive while it plays (ARCHITECTURE.md §14.2, §16).
 
 ### 16.3 Data-Driven Design
 The kinds of civilization, unit, terrain, tech and building are fixed by the game and are enums in the engine; their stats, costs and effects are data records, so a balance change is a data edit and a new kind is an enum variant plus its record. All stat modifications resolve through a single unified modifier stack; no parallel calculation paths.

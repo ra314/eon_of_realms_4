@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.48 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.49 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.15, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.16, `BACKGROUND.md`
 
 ---
 
@@ -66,7 +66,7 @@ workspace/
 ├── aok-engine/         # Pure Rust game logic library (no Godot deps)
 │   └── data/           # static game data, one RON file per table (§24)
 ├── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust)
-├── aok-sim/            # headless AI-vs-AI runner, a binary (§14.9); planned
+├── aok-sim/            # headless AI-vs-AI runner, a library and a binary (§14.9)
 └── tools/
     ├── csv_to_ron.py   # one-off bootstrap of data/ from the ROM CSVs (§24); not part of the build
     └── autotile.py     # builds frontend/tiles/autotile.json from the terrain atlas
@@ -131,17 +131,7 @@ aok-engine/src/
 │   ├── ruin.rs           # resolve_ruin()
 │   ├── building.rs       # placement_valid(), training_offer(), refresh_market_offer()
 │   └── scoring.rs        # compute_score()
-├── ai/                   # planned (§14); reads state, never writes it
-│   ├── mod.rs            # AiPlayer: the per-player controller
-│   ├── belief.rs         # belief_state(): the AI's fog- and PRNG-honest copy of the state
-│   ├── features.rs       # Features, extract_features()
-│   ├── eval.rs           # Evaluator trait, LinearEvaluator
-│   ├── weights.rs        # AiWeights, AiSearch: loaded from data/ai/*.ron
-│   ├── influence.rs      # threat and control grids
-│   ├── strategy.rs       # per-turn goals and budget split
-│   ├── operations.rs     # unit tasks: armies, builders, scouts, monks
-│   ├── tactics.rs        # candidate generation, pre-scoring, beam search
-│   └── log.rs            # DecisionRecord, for later learning
+├── ai/                   # the AI (§14): reads state, never writes it; see §14.1
 ├── command/
 │   └── mod.rs            # Command enum, RelicSource, CommandError
 ├── query/
@@ -1319,6 +1309,10 @@ func save_match() -> PackedByteArray            # the ActionLog (§10)
 # Command submission
 func submit_command(command_json: String) -> String   # {ok: bool, error: String, events: [...]}
 
+# AI seats (§14.2): one command per call, once per frame while is_ai_turn()
+func is_ai_turn() -> bool
+func ai_step() -> String                         # {ok: bool, error: String, events: [...], ended: bool}
+
 # Views (JSON)
 func get_terrain() -> String                     # width, height, terrain per tile
 func get_view(viewer: int) -> String             # what the viewer's team sees: visibility, units and
@@ -1350,198 +1344,193 @@ Terrain is drawn from the atlas `Assets/Tiles/Tileset_Map.png`: water (with gras
 
 ## 14. AI Module
 
-Planned; nothing here is implemented yet. The AI aims for strength only. It does not reproduce the original's AI (REQUIREMENTS.md §13.3, DIVERGENCE §18 #26): it may research anything, TREAD_CRANE included, and it chooses hero powers on their merits.
+The AI aims for strength only. It does not reproduce the original's AI (REQUIREMENTS.md §13.3, DIVERGENCE §18 #26): it may research anything, TREAD_CRANE included, and it chooses hero powers on their merits.
 
 ### 14.1 Design Overview
 
 A hand-written AI in two halves:
 
-- **Utility layers** decide what to do: strategy once per turn (§14.5), then operations, which give every unit a task (§14.6).
-- **Simulate and score** decides how to do it: the tactical layer copies the AI's view of the state, applies candidate commands with `apply_command`, and scores the results with an evaluation function (§14.7).
+- **Rules and utilities** decide what to do: the strategy layer once per turn (§14.5), and the economy, which gives Villagers their build tasks and buildings their training (§14.6).
+- **Simulate and score** decides how each other unit moves and acts: candidates are applied to the AI's view of the state with `apply_command_undoable` (§6.3b), scored by an evaluation over a feature vector, and undone (§14.7).
 
-Every tunable number lives in data (`AiWeights`, §14.8), and the evaluation reads a fixed feature vector (§14.7), so the weights can be tuned by self-play later without code changes (§14.10).
+Every tunable number lives in data (`data/ai/*.ron`, §14.8), and the evaluation is a trait over a fixed feature vector, so weights can be tuned by self-play later without code changes (§14.10).
 
-The AI lives in `aok-engine/src/ai/`. It reads `GameState` and changes only its own copies; the match advances only through the commands it returns. Only the host runs it (§12.1), so its code need not be deterministic across machines.
+The AI lives in `aok-engine/src/ai/`. It reads `GameState` and writes only its own copies; the match advances only through the commands it returns. Only the host runs it (§12.1), so it may use floating point (the module allows `clippy::float_arithmetic`) and need not be deterministic across machines. On one machine it is: its randomness comes from its own PRNG, seeded per turn.
+
+```
+ai/
+├── mod.rs        # AiPlayer: phases, the turn plan, refusals
+├── belief.rs     # belief_state(), EnemyMemory (§14.3)
+├── strategy.rs   # Plan: posture, objective, search targets, Villager target, reserve (§14.5)
+├── economy.rs    # build tasks, Villager commands, training, research, Age Up, trading (§14.6)
+├── tactics.rs    # per-unit candidates, simulation and scoring (§14.7)
+├── features.rs   # Feature, Features, extract_features()
+├── eval.rs       # Evaluator, LinearEvaluator
+├── influence.rs  # Threat grids
+├── paths.rs      # DistanceField per unit kind, FieldCache
+├── values.rs     # unit and building worth
+└── weights.rs    # AiData, AiWeights, StrategyWeights, AiSearch
+```
 
 ### 14.2 AiPlayer
 
-One stateful controller per AI player, held by whoever runs the match (`GameEngine` §13.1, `MatchServer` §12.1, `aok-sim` §14.9):
+One stateful controller per AI seat, held by whoever runs the match (`Frontend` §13.1, `MatchServer` §12.1, `aok-sim` §14.9):
 
 ```rust
-pub struct AiPlayer {
-    player:   PlayerId,
-    weights:  Arc<AiWeights>,       // personality (§14.8)
-    search:   AiSearch,             // difficulty (§14.8)
-    eval:     Box<dyn Evaluator>,   // §14.7
-    prng:     PrngState,            // the AI's own; never the game's (§14.3)
-    memory:   EnemyMemory,          // last-seen enemy units and buildings (§14.3)
-    turn:     Option<TurnPlan>,     // goals, tasks and remaining budget; dropped at EndTurn
-    log:      Option<Box<dyn FnMut(&DecisionRecord)>>,  // §14.10
-}
-
 impl AiPlayer {
-    pub fn new(player: PlayerId, config: &AiConfig, data: &GameData) -> Self
-    /// The next command for this player's turn; `EndTurn` once the turn is done.
+    pub fn new(player: PlayerId, match_id: u64, personality: AiPersonality, difficulty: Difficulty, ai: &AiData) -> Self
+    pub fn for_seat(state: &GameState, player: PlayerId, ai: &AiData) -> Option<Self>  // None for a human seat
+    /// The next command for this player's turn; EndTurn once the turn is done.
     pub fn next_command(&mut self, state: &GameState, data: &GameData) -> Command
+    /// The engine refused `cmd`: Hidden (the AI's view allowed it) or Bug.
+    pub fn refused(&mut self, state: &GameState, data: &GameData, cmd: &Command) -> Refusal
+    pub fn set_evaluator(&mut self, eval: Box<dyn Evaluator>)
 }
 ```
 
-The caller submits each command through its `GameSession` and calls again, until it submits the `EndTurn`. `AiPlayer` is not saved; on load it is rebuilt and replans from the state (its enemy memory starts empty).
+The caller submits each command and calls again until it submits the `EndTurn`. `AiPlayer` is not saved; a loaded match gets fresh AIs (their enemy memory starts empty).
 
-Each call does bounded work, so a frontend can call it once per frame without freezing (§14.11):
+**Each call** updates the AI's memory of enemy buildings, builds its belief state (§14.3), and does a bounded amount of work: one start-of-turn command, one unit's decision, or one building's training. What the previous command revealed (an ambush, a Ruin's outcome) is therefore in the next decision's view, with no separate replanning step.
 
-- The first call of a turn runs the strategy and operations passes (§14.5, §14.6) and stores a `TurnPlan`.
-- Each later call takes the next step of the plan: one unit's tactical search, or one production command.
-- After each command the AI checks the real result against what it simulated. A difference (a conversion roll, a Ruin, a hidden enemy revealed by a move) invalidates the tasks it touches, and those are replanned on the next call.
+**A turn** runs in phases, the first call also running the strategy layer and listing the build tasks:
 
-Order within a turn: hero powers, then unit actions (each unit moves and acts in the order the tactical search picks), then construction, then training (spawn tiles are free once units have moved off), then research, age advance and trading, then `EndTurn`.
+1. **Start:** Age Up if possible and affordable, else a research, else a trade, one per call (at most 8).
+2. **Units**, in order: heroes, ranged, melee, Monks, Villagers; within a class, units on own buildings first, to free spawn tiles. A Villager takes a build task (§14.6); any other unit is decided by the tactics (§14.7). A decision of a move and an action returns the move, then the action on the next call if it is still valid.
+3. **Production:** each own building in turn may train one unit (§14.6).
+4. `EndTurn`.
 
-`AiPlayer` seeds its PRNG at the start of each turn from `match_id`, `round_number` and `player_id`, so a match between AIs is reproducible from its seed. Its randomness (tie-breaks, Easy's noise) never touches the game PRNG.
+Every command is validated on the belief state before it is returned. If the engine still refuses it (something hidden was in the way), the AI is told through `refused`, which classifies it and, for a building site, blocks the site for the rest of the match; the AI then moves on, so a refusal never stalls a turn.
+
+**Reproducibility:** the AI's PRNG is reseeded at the start of each turn from `match_id`, `round_number` and the seat (splitmix64), so an AI-vs-AI match replays the same from its seed (tested in `aok-sim`).
 
 ### 14.3 Honesty: Fog of War and the PRNG
 
-The AI plays by what a human of its team could know. This is enforced by discipline, with one entry point that makes it easy: all AI reasoning reads a **belief state**, never the raw `GameState`.
+The AI plays by what a human of its team could know, by construction: all its reasoning reads a **belief state**, never the raw `GameState`.
 
 ```rust
-/// A copy of `state` as `player` may know it.
-pub fn belief_state(state: &GameState, player: PlayerId, memory: &EnemyMemory, prng: &mut PrngState) -> GameState
+pub fn belief_state(state: &GameState, data: &GameData, player: PlayerId, memory: &EnemyMemory, prng: &mut PrngState) -> GameState
 ```
 
-It copies the state (about 50 µs on the worst-case map, §25.4) and then:
+It copies the state (about 50 µs on the worst-case map, §25.4) and:
 
-- removes every enemy unit and building on a tile not `Visible` to the player's team, and adds back the enemy buildings `memory` last saw there (a human remembers them; the engine does not store them);
-- replaces `state.prng` with a draw from the AI's own PRNG. The game PRNG holds the outcome of every future conversion roll, Ruin, random event and Market refresh; simulating with it would let the AI see them in advance;
-- keeps what a human of the team is shown: its own and allied players' state in full, enemy scores, and enemy ages and researched techs only where the frontend shows them (the views of `aok-gdext`, §13.2, are the reference).
+- removes every enemy unit on a tile not `Visible` to the player's team;
+- removes every enemy building not in sight and adds back the ones `EnemyMemory` last saw (a human remembers them; the engine does not store them). The memory updates every call: buildings in sight are remembered as they are, and remembered ones whose tiles are in sight but which are gone are forgotten;
+- replaces `state.prng` with a draw from the AI's own PRNG, so simulations cannot see future conversion rolls, Ruins, random events or Market offers.
 
-Simulations run on belief states, so a move into fog may meet a hidden enemy only when it is really submitted. That is the replanning case of §14.2.
+`AiPlayer` then runs `refresh_visibility` on the copy, so the enemy teams' sight indexes (§8.2) match the units the copy kept; otherwise every simulated command would re-flood them.
 
-The runner checks the discipline (§14.9): with `--fog-check` it re-decides a sample of turns on a state whose hidden enemy objects and PRNG have been scrambled, and reports any command that changes.
+The belief keeps enemy players' resources and techs, which the AI does not read: its features (§14.7) use only its own player's figures and what is on the map.
 
 ### 14.4 Simulation and Branching
 
-The tactical search explores branches by copying a belief state and applying commands to the copy. Each branch owns its copy; nothing is undone.
-
-The search works on one belief state per decision (§14.3) and explores branches by applying commands to it and undoing them (§6.3b), instead of copying the state per branch. On the worst-case benchmark state (§25.4) one step costs about 31 µs (apply, then undo) against 87 µs (copy, then apply): a copy is about 47 µs, mostly the dense tile grids, visibility and the unit table.
-
-To keep the number of steps down:
-
-- candidates are pre-scored with pure functions (battle preview §8.3, reachable tiles §8.1, influence grids §14.6) at microsecond cost, and only the best `AiSearch::simulate_top` per unit are simulated.
+The tactics explore candidates by applying them to the belief state with `apply_command_undoable` and undoing them (§6.3b), never copying the state per branch. On the worst-case benchmark state one step costs about 31 µs (apply, then undo) against 87 µs (copy, then apply). Candidates are pre-filtered by cheap tests before any simulation (§14.7).
 
 ### 14.5 Strategy Layer
 
-Runs once per turn on the belief state. Inputs: the feature vector (§14.7), the personality weights, the enemy composition the AI has seen, and the threat grid (§14.6). Outputs a `TurnPlan` with:
+`strategy::make_plan`, once per turn on the belief state, produces a `Plan`:
 
-- **Posture:** expand, build up, attack or defend, from the military balance, the threats to its towns and the personality.
-- **Budget split** of food and gold between villagers and buildings, army, research and age advance. Each item is scored as value per cost under the personality weights; it is spent in score order, keeping a reserve for an age advance or a needed counter-unit.
-- **Army mix:** units chosen to counter the seen enemy composition through the type-advantage matchup (§7.3), at the effective cost after modifiers (§7.4), within the unit cap.
-- **Expansion targets:** town sites to claim with a Town Center, mines and farms to build, Markets for trade.
+- **Posture.** `Defend` when enemy combat units are within 8 tiles of home and the AI's army is not worth `attack_ratio` times theirs; `Attack` when its army is worth at least `attack_ratio` times the enemy army it knows of and it has `min_attack_units` combat units; otherwise `Build`, gathering at home. A player at its unit cap with more than 6000 food and gold banked attacks whatever its caution: it has nothing better to spend on.
+- **Home:** its first Town Center, else its first unit's tile.
+- **Objective:** the nearest known enemy Town Center or Castle, else building, else combat unit.
+- **Search targets** for when no enemy is known: home mirrored through the map's centre (maps put starts opposite each other), then never-seen tiles far from home and from each other (up to 6, at least 8 apart), then half-remembered ones.
+- **Villagers wanted:** `villagers_per_town` per Town Center, at most `max_villagers` and at most a third of the unit cap: as the cap fills, Villagers make room for the army.
+- **Reserve:** food and gold held back once an Age Up is one tech away (`age_up_reserve_pct` of its cost).
+- **Town sites:** the 12 best tiles for a new Town Center: explored, allowed terrain, not on a resource or relic, at the spacing from every known TC and white flag, scored by nearby wheat and gold and closeness to home.
 
-Personalities differ only in weights (§14.8): Attila values army and enemy losses, Turtle values defensive buildings and its own safety, Ave sits between them.
+### 14.6 Economy
 
-### 14.6 Operations Layer
+**Build tasks** (`economy::build_tasks`, once per turn) list every worthwhile (kind, tile, priority), each site checked with the engine's own `site_valid` (`systems/building.rs`: placement minus the builder checks, so the AI never plans what the engine would refuse, caps included):
 
-Also once per turn. It builds two influence grids (dense, one value per tile, like `TileGrid`):
+| Priority | Task |
+|---|---|
+| 100 | The first Town Center, at the best town sites |
+| 80 / 58 | A Mill on wheat near an own TC (the first / more) |
+| 78 / 62 | A Mine on gold near an own TC (the first / more) |
+| 55 | Farms on the cardinals of own completed Mills |
+| 50 | More Town Centers, up to `towns_wanted`, or whenever rich (2000 food, 1500 gold) |
+| 25–60, +10 per current-age tech, +20 when rich | One of each town building (Barracks, Archery Range, Stable, Blacksmith, Market, University, Siege Workshop, Church), on the cardinals of own completed TCs |
+| 35 | Towers on TC diagonals, up to `towers_per_town` |
 
-- **threat:** for each tile, the damage enemies seen or remembered could deal there next turn (their reach from movement range plus attack range);
-- **control:** the same for the AI's own side.
+Income raises the unit cap (REQUIREMENTS.md §5.7), so every Mill, Mine and Farm near a town is worth building. A building that offers techs of the current age gains priority, since those techs gate the next Age Up.
 
-It then assigns every unit a task: an army group with a target (attack an enemy building or army, defend a town, hold a choke point), a builder with a site, a scout with an area to reveal, a monk with a relic, a heal target or a conversion target, a hero with an army to support. Groups move together: a unit's tactical candidates are biased toward its group's target and away from tiles where threat exceeds control.
+**Villagers** (`villager_commands`): a Villager on an own unfinished building stays, so it completes at the next turn start. One whose tile is in danger (risk over 0.5, §14.7) retreats toward home. Otherwise it takes the best affordable unclaimed task by priority and distance, claiming the tile (and, for one-of-a-kind buildings and Town Centers, the kind) for the turn. It builds where it stands, moves there and builds if the site is in reach, or walks toward it. The first Town Center may be walked to before it is affordable.
+
+**Training** (`training_command`): a building trains only if its spawn tile is free and the player is below its cap. A Church offers a dead hero first; a Town Center trains Villagers up to the wanted number. Military buildings train once some economy stands (a completed TC and two Villagers) or when defending, within a per-turn military budget (`army_share_pct` of what is spendable after the reserve). The unit is the best value for its cost against the enemy mix the AI has seen: √(ATK × DEF), more for range and speed, adjusted by the type table both ways (§7.3), and by the buildings matchup when attacking. At most one Monk.
+
+**Research and Age Up** (`turn_start_command`): Age Up as soon as it is allowed and affordable. Otherwise the best affordable tech (300 of each resource kept besides the reserve) by worth: +6 if it counts toward the next Age Up, plus per effect (income +5, unit stats +2.5, cost and move +2, …), minus cost / 400.
+
+**Trading:** whenever one resource exceeds the other by 800 plus the price, buy 100 of the poorer.
 
 ### 14.7 Features, Evaluation and Tactics
 
 ```rust
-/// A fixed-length, named vector describing a state from one player's side.
-pub struct Features { pub values: Vec<f32> }
-pub const FEATURE_NAMES: &[&str] = &[ /* own_army_value, enemy_army_value, food_income, ... */ ];
+pub enum Feature { OwnArmy, OwnVillagers, OwnSupport, EnemyArmy, EnemyCivilians, OwnBuildings, EnemyBuildings,
+    OwnAnchors, EnemyAnchors, FoodIncome, GoldIncome, Food, Gold, Techs, Age, PendingResearch, PendingAgeUp,
+    UnitCapRoom, Exposure, EnemyExposure, Explored, InSight, Relics, EnemiesDefeated, Defeated }
+pub fn extract_features(belief: &GameState, data: &GameData, player: PlayerId) -> Features  // [f32; Feature::COUNT]
 
-pub fn extract_features(belief: &GameState, data: &GameData, player: PlayerId, grids: &Influence) -> Features
-
-pub trait Evaluator: Send {
-    fn evaluate(&self, features: &Features) -> f32;
-}
-
-/// The hand-written evaluation: a weighted sum of features.
-pub struct LinearEvaluator { pub weights: Vec<f32> }  // from AiWeights, one per feature
+pub trait Evaluator: Send + Sync { fn evaluate(&self, features: &Features) -> f32; }
+pub struct LinearEvaluator { pub weights: [f32; Feature::COUNT] }  // from AiWeights::eval
 ```
 
-Features cover material (unit value: effective cost × HP), income, unit cap headroom, age and techs, buildings by kind (Town Centers, Castles, Towers), town sites held, relics, wonder timer, the score categories, own value under threat, enemy value in reach, and each task's progress (distance of a group to its target). The AI may use floating point: it is not game logic (§1).
+Worths are cost × HP / 100 in hundreds (heroes at their Castle Age respawn cost; Town Centers and Castles double). `Exposure` and `EnemyExposure` use **threat grids** (`influence.rs`), recomputed on each scored state, so a simulated kill also removes the danger the victim posed: each unit spreads its effective ATK × HP to every tile within half its move points plus its range, and a unit's risk on a tile is `threat / (threat + 2 × DEF)`. `Explored` and `InSight` count the team's seen and visible tiles; they make units scout, which is how an AI finds its enemy (without them, an AI with random noise beat a deterministic one 2 to 1, by wandering).
 
-**Tactics.** For each unit, in an order chosen per §14.2:
+**Tactics** (`Tactics::decide`), for one non-Villager unit:
 
-1. Generate candidates from the `query` functions (§13.2): moves (reachable tiles, filtered toward the unit's task), attacks, heals, conversions, merges, hero powers, builds.
-2. Pre-score each with pure functions: battle preview for attacks, threat and control at the destination, task progress.
-3. Simulate the top `simulate_top` on a copy of the belief state and evaluate the result.
-4. On Medium and Hard, run a beam search of width `beam_width` over the next `beam_depth` units' commands, so that, for example, an archer softens a target before the knight attacks it.
+1. **Goal:** the objective when attacking (or one of the search targets, spread by unit id, while no enemy is known); home when gathering or defending and more than 4 tiles away; the fastest combat unit scouts the search targets while the AI is building up.
+2. **End tiles:** where it stands; the `simulate_top` reachable tiles with the most progress toward the goal less risk; and every reachable tile within range (+1) of something to act on: enemies, wounded friends and relics for a Monk, own Churches for a relic carrier.
+3. **Candidates:** for each end tile, the move alone and the move plus each plausible action there (attack, heal, convert, take or give a relic); a hero's powers where it stands. Pre-scored by safety and options, capped at 4 × `simulate_top`.
+4. **Scoring:** each candidate is applied undoably to the belief state; the score is the evaluation's change, plus a kill bonus (`kill_bonus` × the target's worth), plus the worth of ATK/DEF buffs a hero power gave (which the features do not see), plus `progress` × the unit's worth × move points gained toward the goal, plus noise (`noise_pct`). A refused candidate is dropped.
+5. The best candidate wins if it beats staying put (score 0 plus noise).
 
-The search stops when its node budget runs out (§14.11) and takes the best command found.
+**Distance fields** (`paths.rs`) measure progress: Dijkstra from the goal with the engine's own move costs for the unit's kind (`tile_move_cost`), a tile costing more than the unit's move points being impassable (a unit moves once a turn, so it could never enter it). Fields are cached per turn by (kind, speed, goal). A generic field sent units against mountain ranges they could not cross.
 
 ### 14.8 Weights and Difficulty
 
 ```rust
-pub struct AiWeights {            // one per personality: data/ai/personalities.ron
-    pub eval:     Vec<f32>,       // one per feature (§14.7)
-    pub strategy: StrategyWeights,  // budget priorities, posture thresholds, reserve sizes
-}
-
-pub struct AiSearch {             // one per difficulty: data/ai/difficulties.ron
-    pub budget_scale:  u32,       // percent of the node budget (§14.11): Easy 25, Medium 50, Hard 100
-    pub simulate_top:  u8,
-    pub beam_width:    u8,
-    pub beam_depth:    u8,        // 0 on Easy
-    pub noise_pct:     u8,        // random noise on candidate scores, for a weaker player
-}
-
-pub struct AiConfig { pub personality: AiPersonality, pub difficulty: Difficulty }
+pub struct AiWeights { pub eval: BTreeMap<Feature, f32>, pub strategy: StrategyWeights }   // data/ai/personalities.ron
+pub struct StrategyWeights { villagers_per_town, max_villagers, towns_wanted, army_share_pct, attack_ratio,
+    min_attack_units, towers_per_town, age_up_reserve_pct, progress, kill_bonus }
+pub struct AiSearch { pub simulate_top: u16, pub noise_pct: u8, pub effort_pct: u8 }           // data/ai/difficulties.ron
 ```
 
-The files are loaded with the rest of `GameData` (§4.1) and can be replaced at run time: `aok-sim` takes `--weights FILE` to play tuned or experimental weights against the shipped ones. No AI decision uses a constant written in code.
+`AiData::load` reads the shipped files (`include_str!`); `AiData::from_sources` takes any text, and `aok-sim` takes `--personalities FILE` and `--difficulties FILE`. No AI decision uses a tunable constant written in code; the constants left in code are structural (radii, the number of search targets).
 
-Difficulty changes how much and how well the AI searches, never the rules. Optional cheats are separate and set per player in the match setup (§14.12).
+Personalities differ only in weights: Attila values enemy losses more, minds danger less, wants fewer Villagers and towns and attacks at a lower ratio; Turtle builds Towers, more Villagers and towns, minds danger more and attacks late; Ave sits between them.
+
+Difficulty never changes the rules (cheats are separate, §14.11). It sets how widely the tactics search (`simulate_top` 3 / 6 / 12), how much random noise blurs their choices (40 / 10 / 0 %), and how diligent the economy is (`effort_pct` 60 / 85 / 100: the chance each Villager task, each building's training and the turn's research is taken up). Measured with `aok-sim` on arabia, Ave against Ave, 80 matches each with seats swapped: Hard beats Medium 43–26, Medium beats Easy 53–13, Hard beats Easy 52–20. Without `effort_pct`, Medium and Easy were level: the economy decides more games than the tactics.
 
 ### 14.9 Headless Runner
 
-`aok-sim`, a binary crate, plays AI-vs-AI matches with no Godot and no network:
+`aok-sim` (a library and a binary) plays AI-vs-AI matches with no Godot and no network:
 
 ```
-aok-sim play     --map arabia|random:<style> --players attila:hard,ave:medium [--cheats 1:100:5]
-                 --seeds 1..200 --threads N [--weights FILE] [--max-rounds R] [--fog-check] --out results.jsonl
-aok-sim fairness --style <style> --maps 100 --players ave:hard,ave:hard --out fairness.jsonl
+aok-sim play --map NAME|random:STYLE[:SIDE] --players attila:hard,ave:medium[:civ] [--seeds A..B] [--threads N]
+             [--max-rounds R] [--age AGE] [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out results.jsonl]
+             [--personalities FILE] [--difficulties FILE] [--trace on]
 ```
 
-Matches run in parallel, one per thread, each from its seed. A `results.jsonl` line per match records the seed, map, players, winner, ranking, rounds played, final scores and the AI's time and node counts per turn. The runner fails a match, and reports it, when:
+Matches run in parallel from their seeds, every seat an AI; with no human, a match ends only when one team is left (REQUIREMENTS.md §13.6). Each match writes a JSON line: seed, map, seats, winner, ranking, rounds, and per seat the score, units, buildings, age, Ruins explored, commands and AI time per turn (mean and max). The summary prints wins per seat. `--trace on` prints every command and each player's holdings each turn.
 
-- `apply_command` rejects a command the AI returned (an AI bug, never a game event);
-- a turn exceeds a command limit (a stall), or the match exceeds `--max-rounds` (recorded as a draw, not a failure);
-- `--fog-check` finds a decision that depends on hidden information (§14.3).
+A match **fails** when the engine refuses a command the AI's own view allowed not (`Refusal::Bug`), when a turn passes 600 commands (a stall), or on a setup error; refusals caused by hidden information are counted separately (`hidden_refusals`), not failures. The binary exits with 1 on any failure.
 
 Uses:
 
-- **CI smoke test:** a few short matches on a small map with every personality; no failures allowed.
-- **Strength regression (manual or nightly, too slow for CI):** Hard beats Medium and Medium beats Easy in at least 75% of 200 seeds, with matching personalities and starts swapped.
-- **Map fairness** (TODO.txt §5): each start of each generated map is played from both sides; no start may win significantly more often.
-- **Tuning** (§14.10).
+- **CI smoke test** (`aok-sim` unit tests, part of `cargo test`): short matches with every personality on a shipped map and two generated ones, no failure allowed; and a same-seed replay check.
+- **Strength regression** (manual): the difficulty table of §14.8.
+- **Map fairness** (TODO.txt §5): each start played from both sides.
+- **Tuning** (§14.10). A 60-round match on a small map takes a fraction of a second.
 
 ### 14.10 Learning Scaffolding
 
-The hand-written AI ships first; these hooks make tuning possible later without rework:
+The hand-written AI ships first; these make tuning possible without rework:
 
-- **Weights as data** (§14.8) and a **swappable `Evaluator`** (§14.7): a tuned weight file or a learned evaluator drops in.
-- **Decision records:** with logging on, `AiPlayer` emits per decision a `DecisionRecord { seed, round, player, features, candidates: Vec<(Command, f32)>, chosen }`, and the runner appends the match result. Written as `.jsonl`, they are training data for a learned evaluator.
-- **Tuning loop (later):** an evolutionary optimiser (CMA-ES) proposes weight vectors; the runner scores each by its win rate against the current best over a fixed set of seeds; the best becomes the new weights file. This needs only the runner, run on many cores, so the cost of a game sets the cost of a run: on the order of 10⁴–10⁵ games per tuning run.
+- **Weights as data** (§14.8) and a **swappable `Evaluator`** (`AiPlayer::set_evaluator`): a tuned weight file or a learned evaluator drops in.
+- **The runner** scores any weight file against another over fixed seeds, which is all an evolutionary optimiser (CMA-ES) needs; on the order of 10⁴ games per tuning run, minutes to hours on a desktop at current speeds.
+- Not built yet: per-decision records of features, candidates and choice, for a learned evaluator.
 
-### 14.11 Time Budget
+### 14.11 AI Cheats
 
-The AI's search is limited by a **node budget** (simulated commands), not by wall-clock time, so the same match plays the same on any machine:
-
-```
-nodes_per_turn = (base + per_own × own_objects + per_enemy × visible_enemy_objects) × budget_scale / 100
-```
-
-`own_objects` counts the AI's units and buildings; `visible_enemy_objects` the enemy units and buildings in its belief state. `base`, `per_own` and `per_enemy` are in `difficulties.ron`. The strategy and operations passes are not counted; they run once per turn and are linear in the object count.
-
-The wall-clock cost is a performance contract (§16): the `ai/turn` benchmark plays a Hard AI turn on the worst-case benchmark state, and each `next_command` call must stay within the per-call target, so a frontend can spread a turn over frames.
-
-### 14.12 AI Cheats
 
 Optional per-player bonuses that are part of the rules, so they live in `PlayerConfig` and are saved with the state (§18.1). They reproduce the original's `SetAICheatsCommand`:
 
@@ -1591,10 +1580,10 @@ From REQUIREMENTS.md §16.2:
 | Vision recompute           | < 5 ms per team   | Sight BFS with flat bitset visibility accumulator; early exit at budget exhaustion    |
 | State serialization (full) | < 5 ms            | `bincode` on `GameState`; pre-allocated buffer                                        |
 | State copy                 | < 0.2 ms          | Terrain shared through an `Arc` (§5.4); dense tile grids                              |
-| AI turn, Hard (§14.11)     | < 100 ms + 10 ms per own unit or building + 1 ms per visible enemy object | Node budget scales with the same counts; candidates pre-scored before simulation (§14.4) |
+| AI turn, Hard (§14.2)      | < 100 ms + 10 ms per own unit or building + 1 ms per visible enemy object | At most 4 × `simulate_top` simulated candidates per unit, pre-filtered by cheap tests; undo instead of copies (§14.4). Measured with `aok-sim`: 2–17 ms mean, 165 ms worst, on 40×40 two-player maps |
 | One `AiPlayer::next_command` call | < 50 ms    | One unit's search, or the per-turn strategy pass, per call (§14.2)                  |
 
-The engine is single-threaded with no async I/O. The AI targets are for a native release build; the web build is slower and spreads the AI's calls over frames (§14.2). Easy and Medium spend 25% and 50% of Hard's node budget.
+The engine is single-threaded with no async I/O. The AI targets are for a native release build; the web build is slower and spreads the AI's calls over frames (§14.2). Easy and Medium simulate fewer candidates (§14.8).
 
 ---
 
@@ -1645,7 +1634,7 @@ pub struct PlayerConfig {
     pub is_ai:       bool,
     pub personality: Option<AiPersonality>,
     pub difficulty:  Option<Difficulty>,
-    pub ai_cheats:   AiCheats,  // §14.12; zero unless set for an AI player
+    pub ai_cheats:   AiCheats,  // §14.11; zero unless set for an AI player
     pub team:        u8,   // 0 = FFA; shared value = allied
 }
 

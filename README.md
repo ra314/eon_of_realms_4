@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine, passing the turn between players. There is no AI yet, and campaigns wait on mission data.
+> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine against other people or the AI (three personalities, three difficulties, optional cheats), passing the turn between human players. Campaigns wait on mission data.
 
 This is an unofficial fan project, not affiliated with or endorsed by Microsoft, Backbone Entertainment or Majesco. *Age of Empires* and *The Age of Kings* are trademarks of their owners.
 
@@ -35,10 +35,19 @@ workspace/
 ├── aok-engine/     # pure Rust game logic (no Godot dependencies)
 │   └── data/       # game data, one RON file per table
 ├── aok-gdext/      # GDExtension bridge: the GameEngine class Godot scripts call
+├── aok-sim/        # headless AI-vs-AI matches: regression checks, map fairness, tuning
 └── tools/          # csv_to_ron.py (data bootstrap), autotile.py (terrain tile table)
 ```
 
 Build and test the Rust crates with `cargo test` from the repository root.
+
+To watch the AI play itself headlessly, for example 40 matches of Hard Attila against Medium Turtle on generated maps:
+
+```
+cargo run --release -p aok-sim -- play --map random:continental:40 --players attila:hard,turtle:medium --seeds 1..41 --max-rounds 120
+```
+
+See ARCHITECTURE.md §14.9 for the options and the JSON it writes.
 
 ## Running the game
 
@@ -86,7 +95,7 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 2. ✅ Architecture document (v1.45)
 3. ✅ Backend implementation in Rust, correctness first (data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and every command, ruins, random events, scoring and the Conquest, Wonder and Time Limit victories, the frontend query API, host/client networking and benchmarks done; campaign missions wait on mission data)
 4. Front-end integration: Godot rendering, input and audio hooks (in progress: hotseat play, unit animations and random maps work)
-5. AI system
+5. ✅ AI system (playing; self-play tuning next)
 6. End-to-end test suite
 7. Automated validation against the original game
 

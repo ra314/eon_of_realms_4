@@ -11,7 +11,7 @@ use crate::state::{AttackTarget, BuildingId, GameState, UnitId};
 use crate::systems::building::{train_cost, training_offer};
 use crate::systems::hero::{HeroPowerError, can_activate, hero_civ};
 use crate::systems::movement::{can_move, reachable_paths};
-use crate::systems::{manhattan, target_tiles};
+use crate::systems::target_tiles;
 
 fn ok(state: &GameState, data: &GameData, cmd: &Command) -> bool {
     validate_command(state, data, cmd).is_ok()
@@ -30,6 +30,34 @@ pub fn attack_targets(state: &GameState, data: &GameData, unit: UnitId) -> Vec<A
                 &Command::Attack {
                     attacker_id: unit,
                     target: *t,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Every enemy unit the building may fire at now (building attacks option).
+pub fn building_attack_targets(
+    state: &GameState,
+    data: &GameData,
+    building: BuildingId,
+) -> Vec<UnitId> {
+    if !state.config.building_attacks
+        || data.buildings[&state.buildings[&building].kind].attack_stat == 0
+    {
+        return Vec::new();
+    }
+    state
+        .units
+        .keys()
+        .copied()
+        .filter(|t| {
+            ok(
+                state,
+                data,
+                &Command::BuildingAttack {
+                    building_id: building,
+                    target_id: *t,
                 },
             )
         })
@@ -160,7 +188,7 @@ pub fn legal_commands(state: &GameState, data: &GameData) -> Vec<Command> {
         {
             if target_tiles(state, data, t)
                 .iter()
-                .any(|p| manhattan(*p, pos) <= 8)
+                .any(|p| state.map.manhattan(*p, pos) <= 8)
             {
                 push(Command::Attack {
                     attacker_id: id,
@@ -170,7 +198,7 @@ pub fn legal_commands(state: &GameState, data: &GameData) -> Vec<Command> {
         }
         for (other, o) in &state.units {
             let Some(opos) = o.pos else { continue };
-            let d = manhattan(pos, opos);
+            let d = state.map.manhattan(pos, opos);
             if d <= 1 {
                 push(Command::Heal {
                     healer_id: id,
@@ -246,6 +274,13 @@ pub fn legal_commands(state: &GameState, data: &GameData) -> Vec<Command> {
                 kind,
             });
         }
+        for target in building_attack_targets(state, data, id) {
+            push(Command::BuildingAttack {
+                building_id: id,
+                target_id: target,
+            });
+        }
+        push(Command::UpgradeWalls { building_id: id });
         let kind = state.buildings[&id].kind;
         for tech in data.techs.values().filter(|t| t.building == kind) {
             push(Command::StartResearch {

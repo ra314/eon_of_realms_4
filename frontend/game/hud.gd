@@ -367,11 +367,25 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 		stats.append(["Food_Income", int(b.food_income)])
 	if int(b.gold_income) > 0:
 		stats.append(["Gold_Income", int(b.gold_income)])
+	if b.get("attack") != null:
+		stats.append(["Attack", int(b.attack)])
+		stats.append(["Range", int(b.attack_range)])
 	_stats(stats)
 	_hint("On " + game.pretty(terrain))
+	if int(b.get("walls", 0)) > 0:
+		_hint("Walls: level %d of %d" % [int(b.walls), int(b.max_walls)])
 	_library_link(LibraryView.building_page(b.kind))
 	if not acts.has("train"):
 		return
+	if b.get("attack") != null:
+		if b.has_fired:
+			_hint("Has fired this turn")
+		elif not acts.fires.is_empty():
+			_hint("Click a red tile to fire at an enemy unit.")
+	if not acts.others.is_empty():
+		_section("Actions")
+		for o in acts.others:
+			_action_button("%s — %s" % [o.label, Ui.cost_text(o.cost)], o, LibraryView.wrap_text(o.tooltip))
 	if not acts.train.is_empty():
 		_section("Train")
 		for t in acts.train:

@@ -11,6 +11,7 @@ use crate::data::terrain::{TerrainRecord, TerrainSpecial};
 use crate::data::unit::{Ability, UnitRecord, UnitType};
 use crate::data::{Age, GameData};
 use crate::state::{AttackTarget, BuildingInstance, GameState, PlayerId, UnitId, UnitInstance};
+use crate::systems::building::wall_def_pct;
 
 const CHARGE_PCT: i32 = 33;
 const SCARES_HORSES_PCT: i32 = 33;
@@ -376,6 +377,12 @@ pub fn def_modifiers(
                     pct: TOWER_PCT * i32::from(count),
                 },
             );
+            push(
+                &mut out,
+                ModifierSource::Walls {
+                    pct: wall_def_pct(state, b),
+                },
+            );
         }
     }
     out
@@ -576,7 +583,9 @@ fn adjacent_towers(state: &GameState, b: &BuildingInstance) -> u8 {
         .buildings
         .values()
         .filter(|tc| {
-            tc.kind == BuildingKind::TownCenter && tc.hp > 0 && chebyshev(tc.pos, b.pos) <= 1
+            tc.kind == BuildingKind::TownCenter
+                && tc.hp > 0
+                && state.map.chebyshev(tc.pos, b.pos) <= 1
         })
         .map(|tc| tc.pos)
         .collect();
@@ -584,14 +593,10 @@ fn adjacent_towers(state: &GameState, b: &BuildingInstance) -> u8 {
         .map
         .cardinal_neighbours(b.pos)
         .into_iter()
-        .filter(|t| complexes.iter().any(|tc| chebyshev(*tc, *t) <= 1))
+        .filter(|t| complexes.iter().any(|tc| state.map.chebyshev(*tc, *t) <= 1))
         .filter_map(|t| state.building_at(t))
         .filter(|n| n.kind == BuildingKind::Tower && n.is_working())
         .count() as u8
-}
-
-fn chebyshev(a: TilePos, b: TilePos) -> u16 {
-    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
 
 /// Adds a term unless it is 0, so breakdowns list only what applies.

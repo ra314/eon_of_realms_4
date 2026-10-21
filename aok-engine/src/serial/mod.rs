@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 
 /// Bumped whenever a serialized type changes shape. Migration is to be defined before the first
 /// public release (ARCHITECTURE.md §10.1).
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {

@@ -91,12 +91,10 @@ pub fn ring(state: &GameState, pos: TilePos, r: u32) -> Vec<TilePos> {
             vec![-rest, rest]
         };
         for dx in dxs {
-            let (x, y) = (i32::from(pos.x) + dx, i32::from(pos.y) + dy);
-            if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
-                let p = TilePos::new(x, y);
-                if state.map.in_bounds(p) {
-                    out.push(p);
-                }
+            if let Some(p) = state.map.offset(pos, dx, dy)
+                && !out.contains(&p)
+            {
+                out.push(p);
             }
         }
     }

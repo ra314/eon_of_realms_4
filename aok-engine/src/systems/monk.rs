@@ -1,6 +1,6 @@
 //! Healing, conversion, relics and merging (REQUIREMENTS.md §7.9, §10).
 
-use super::{manhattan, visible_to};
+use super::visible_to;
 use crate::data::building::BuildingKind;
 use crate::data::tech::{StatKind, TechEffect};
 use crate::data::unit::{Ability, UnitRecord};
@@ -119,7 +119,7 @@ pub fn can_heal(
     let (Some(a), Some(b)) = (h.pos, t.pos) else {
         return Err(MonkError::InvalidTarget);
     };
-    if manhattan(a, b) > 1 {
+    if state.map.manhattan(a, b) > 1 {
         return Err(MonkError::OutOfRange);
     }
     if t.hp >= crate::data::unit::MAX_HP {
@@ -140,7 +140,7 @@ pub fn convert_chance(
         tech_pct(state, data, monk, StatKind::Convert),
     );
     if let (Some(a), Some(b)) = (monk.pos, target.pos)
-        && manhattan(a, b) <= 1
+        && state.map.manhattan(a, b) <= 1
     {
         chance += CONVERT_ADJACENT_BONUS;
     }
@@ -182,7 +182,7 @@ pub fn can_convert(
     if !visible_to(state, m.owner, b) {
         return Err(MonkError::NotVisible);
     }
-    if manhattan(a, b) > CONVERT_RANGE {
+    if state.map.manhattan(a, b) > CONVERT_RANGE {
         return Err(MonkError::OutOfRange);
     }
     Ok(convert_chance(state, data, m, t))
@@ -316,7 +316,7 @@ pub fn can_merge(
         return Err(MergeError::FullHp);
     }
     match (i.pos, t.pos) {
-        (Some(a), Some(b)) if manhattan(a, b) == 1 => {}
+        (Some(a), Some(b)) if state.map.manhattan(a, b) == 1 => {}
         _ => return Err(MergeError::NotAdjacent),
     }
     let weighted = u32::from(i.battles_entered) * i.hp + u32::from(t.battles_entered) * t.hp;

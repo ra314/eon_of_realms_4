@@ -29,6 +29,9 @@ pub struct MapState {
     pub white_flag_tiles: BTreeMap<TilePos, BTreeSet<BuildingId>>,
     /// Former Mill tile → its Farms still inactive.
     pub mill_flag_tiles: BTreeMap<TilePos, BTreeSet<BuildingId>>,
+    /// The map wraps east–west (`MatchConfig::wrap_map`, REQUIREMENTS.md §4.5): column 0 and
+    /// column `width - 1` are neighbours. All distances and neighbours below follow it.
+    pub wrap_x: bool,
 }
 
 impl MapState {
@@ -47,7 +50,47 @@ impl MapState {
             fish: map.fish.iter().copied().collect(),
             white_flag_tiles: BTreeMap::new(),
             mill_flag_tiles: BTreeMap::new(),
+            wrap_x: false,
         }
+    }
+
+    /// The shortest step from `from` to `to`: (dx, dy), across the wrap seam when that is shorter.
+    pub fn delta(&self, from: TilePos, to: TilePos) -> (i32, i32) {
+        let mut dx = i32::from(to.x) - i32::from(from.x);
+        let w = i32::from(self.width);
+        if self.wrap_x {
+            if dx > w / 2 {
+                dx -= w;
+            } else if dx < -(w - 1) / 2 {
+                dx += w;
+            }
+        }
+        (dx, i32::from(to.y) - i32::from(from.y))
+    }
+
+    /// `|dx| + |dy|`, the shorter way round on a wrapping map.
+    pub fn manhattan(&self, a: TilePos, b: TilePos) -> u32 {
+        let (dx, dy) = self.delta(a, b);
+        dx.unsigned_abs() + dy.unsigned_abs()
+    }
+
+    /// `max(|dx|, |dy|)`, the shorter way round on a wrapping map.
+    pub fn chebyshev(&self, a: TilePos, b: TilePos) -> u32 {
+        let (dx, dy) = self.delta(a, b);
+        dx.unsigned_abs().max(dy.unsigned_abs())
+    }
+
+    /// The tile `(dx, dy)` from `pos`, wrapping east–west on a wrapping map; `None` off the map.
+    pub fn offset(&self, pos: TilePos, dx: i32, dy: i32) -> Option<TilePos> {
+        let mut x = i32::from(pos.x) + dx;
+        if self.wrap_x {
+            x = x.rem_euclid(i32::from(self.width));
+        }
+        let p = TilePos::new(
+            u16::try_from(x).ok()?,
+            u16::try_from(i32::from(pos.y) + dy).ok()?,
+        );
+        self.in_bounds(p).then_some(p)
     }
 
     pub fn in_bounds(&self, pos: TilePos) -> bool {
@@ -85,24 +128,31 @@ impl MapState {
     }
 
     /// The tiles of a building anchored at `pos`: 2×2 buildings also cover the tiles to the
-    /// left, above and above-left (`buildings.csv` placement rule).
+    /// left, above and above-left (`buildings.csv` placement rule). A footprint never straddles
+    /// the wrap seam: a 2×2 anchored on column 0 is left short, so it cannot be placed there.
     pub fn footprint(&self, pos: TilePos, size: u8) -> Vec<TilePos> {
         if size == 2 {
-            self.offsets(pos, &[(0, 0), (-1, 0), (-1, -1), (0, -1)])
+            [(0, 0), (-1, 0), (-1, -1), (0, -1)]
+                .iter()
+                .filter_map(|(dx, dy)| {
+                    let x = u16::try_from(i32::from(pos.x) + dx).ok()?;
+                    let y = u16::try_from(i32::from(pos.y) + dy).ok()?;
+                    let p = TilePos::new(x, y);
+                    self.in_bounds(p).then_some(p)
+                })
+                .collect()
         } else {
             vec![pos]
         }
     }
 
     fn offsets(&self, pos: TilePos, deltas: &[(i32, i32)]) -> Vec<TilePos> {
+        // On a narrow wrapping map both ways round can reach the same tile, or `pos` itself.
+        let mut seen = BTreeSet::new();
         deltas
             .iter()
-            .filter_map(|(dx, dy)| {
-                let x = u16::try_from(i32::from(pos.x) + dx).ok()?;
-                let y = u16::try_from(i32::from(pos.y) + dy).ok()?;
-                let p = TilePos::new(x, y);
-                self.in_bounds(p).then_some(p)
-            })
+            .filter_map(|(dx, dy)| self.offset(pos, *dx, *dy))
+            .filter(|p| *p != pos && seen.insert(*p))
             .collect()
     }
 }

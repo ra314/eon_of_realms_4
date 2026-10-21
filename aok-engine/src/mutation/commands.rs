@@ -16,7 +16,7 @@ use crate::data::hero_power::HeroPowerRecord;
 use crate::data::map::PickupKind;
 use crate::data::map::TilePos;
 use crate::data::unit::{Ability, MAX_HP};
-use crate::events::{GameEvent, MessageKind};
+use crate::events::{AudioEvent, GameEvent, MessageKind};
 use crate::modifier::{CostKind, effective_cost, repair_cost};
 use crate::prng::PrngState;
 use crate::state::{AttackTarget, GameState, UnitId, UnitInstance};
@@ -24,9 +24,13 @@ use crate::state::{
     BuildingId, BuildingInstance, PendingKind, PendingResearch, VictoryCondition, WonderTimer,
 };
 use crate::systems::building::{
-    TRADE_RECEIVE, anchor_for, demolition, placement_valid, trade_price, train_cost, training_offer,
+    TRADE_RECEIVE, anchor_for, can_upgrade_walls, demolition, placement_valid, trade_price,
+    train_cost, training_offer,
 };
-use crate::systems::combat::{BattleResult, can_attack, resolve_battle};
+use crate::systems::combat::{
+    BattleResult, BuildingStrike, can_attack, can_building_attack, resolve_battle,
+    resolve_building_strike,
+};
 use crate::systems::hero::can_activate;
 use crate::systems::monk::{
     MergeResult, can_capture_from_church, can_capture_from_tile, can_convert, can_donate, can_heal,
@@ -66,6 +70,10 @@ pub(super) enum Checked {
     },
     Move,
     Attack(Box<BattleResult>),
+    BuildingAttack(Box<BuildingStrike>),
+    Walls {
+        cost: ResourceCost,
+    },
     Trade {
         give: u32,
     },
@@ -223,6 +231,26 @@ pub(super) fn check(
                 cost,
             })
         }
+        Command::BuildingAttack {
+            building_id,
+            target_id,
+        } => {
+            own_building(state, *building_id)?;
+            unit_exists(state, *target_id)?;
+            can_building_attack(state, data, *building_id, *target_id)?;
+            Ok(Checked::BuildingAttack(Box::new(resolve_building_strike(
+                state,
+                data,
+                *building_id,
+                *target_id,
+            ))))
+        }
+        Command::UpgradeWalls { building_id } => {
+            let b = own_building(state, *building_id)?;
+            let cost = can_upgrade_walls(state, b)?;
+            afford(state, cost)?;
+            Ok(Checked::Walls { cost })
+        }
         Command::StartResearch {
             building_id,
             tech_id,
@@ -320,6 +348,16 @@ pub(super) fn apply(
             refresh_visibility(state, data, events);
         }
         (Command::Attack { .. }, Checked::Attack(result)) => attack(state, data, &result, events),
+        (Command::BuildingAttack { .. }, Checked::BuildingAttack(strike)) => {
+            building_attack(state, data, &strike, events)
+        }
+        (Command::UpgradeWalls { building_id }, Checked::Walls { cost }) => {
+            pay(state, cost);
+            state
+                .building_mut(*building_id)
+                .expect("checked")
+                .wall_level += 1;
+        }
         (Command::TradeResources { receive }, Checked::Trade { give }) => {
             let player = state.active_player;
             let p = &mut state.players[player.index()];
@@ -567,6 +605,42 @@ fn attack(state: &mut GameState, data: &GameData, r: &BattleResult, events: &mut
     refresh_visibility(state, data, events);
 }
 
+/// Writes a building's shot back (REQUIREMENTS.md §9.6).
+fn building_attack(
+    state: &mut GameState,
+    data: &GameData,
+    s: &BuildingStrike,
+    events: &mut Vec<GameEvent>,
+) {
+    let b = state.building_mut(s.building).expect("checked");
+    b.has_fired = true;
+    let (owner, kind) = (b.owner, b.kind);
+    let defender_owner = state.units[&s.target].owner;
+    state.unit_mut(s.target).expect("checked").hp = s.target_new_hp;
+    state.players[owner.index()].damage_to_units += s.target_hp - s.target_new_hp;
+    events.push(GameEvent::Audio(AudioEvent::BuildingAttack {
+        building_kind: kind,
+    }));
+    message(
+        state,
+        events,
+        defender_owner,
+        MessageKind::AttackOnOwn {
+            attacker_owner: owner,
+            target: AttackTarget::Unit(s.target),
+            off_screen: false,
+        },
+    );
+    if s.target_killed {
+        events.push(GameEvent::Audio(AudioEvent::UnitDeath {
+            unit_kind: state.units[&s.target].kind,
+        }));
+        kill_unit(state, data, s.target, events);
+    }
+    check_elimination(state, events);
+    refresh_visibility(state, data, events);
+}
+
 fn own_building(state: &GameState, id: BuildingId) -> Result<&BuildingInstance, CommandError> {
     let b = state
         .buildings
@@ -651,6 +725,8 @@ fn build(
         is_complete: false,
         placed_this_turn: true,
         is_active: true,
+        has_fired: false,
+        wall_level: 0,
     });
     if let VictoryCondition::Wonder { rounds_required } = state.config.victory_condition
         && kind == BuildingKind::Wonder

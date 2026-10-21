@@ -88,6 +88,9 @@ pub fn config(civs: &[CivId]) -> MatchConfig {
         random_events: false,
         bonus_units: false,
         garrison_bonus: false,
+        building_attacks: false,
+        tc_walls: false,
+        wrap_map: false,
         experiments: ExperimentFlags::EMPTY,
     }
 }
@@ -166,6 +169,8 @@ impl Fixture {
                 is_complete: true,
                 placed_this_turn: false,
                 is_active: true,
+                has_fired: false,
+                wall_level: 0,
             },
         );
         id

@@ -286,7 +286,7 @@ pub fn check_path(
     let last = *path.last().ok_or(MoveError::EmptyPath)?;
     let mut cost = 0;
     for &next in path {
-        if !state.map.in_bounds(next) || super::manhattan(at, next) != 1 {
+        if !state.map.in_bounds(next) || state.map.manhattan(at, next) != 1 {
             return Err(MoveError::NotAdjacent(next));
         }
         cost += tile_move_cost(state, data, rec, next).ok_or(MoveError::Impassable(next))?;

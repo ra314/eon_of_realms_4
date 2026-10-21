@@ -171,5 +171,7 @@ pub fn place_building(
         is_complete: true,
         placed_this_turn: false,
         is_active: true,
+        has_fired: false,
+        wall_level: 0,
     });
 }

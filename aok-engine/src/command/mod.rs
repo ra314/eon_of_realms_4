@@ -6,8 +6,8 @@ use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::data::{TechId, UnitKind};
 use crate::state::{AttackTarget, BuildingId, UnitId};
-use crate::systems::building::PlacementError;
-use crate::systems::combat::AttackError;
+use crate::systems::building::{PlacementError, WallError};
+use crate::systems::combat::{AttackError, BuildingAttackError};
 use crate::systems::hero::HeroPowerError;
 use crate::systems::monk::{MergeError, MonkError};
 use crate::systems::movement::MoveError;
@@ -62,6 +62,17 @@ pub enum Command {
     TrainUnit {
         building_id: BuildingId,
         kind: UnitKind,
+    },
+    /// A Tower, Castle or Town Center fires at an enemy unit, once per turn (building attacks
+    /// option; REQUIREMENTS.md §9.6).
+    BuildingAttack {
+        building_id: BuildingId,
+        target_id: UnitId,
+    },
+    /// Buys a Town Center's next wall level ("Build Walls" / "Upgrade Walls"; walls option,
+    /// REQUIREMENTS.md §5.12).
+    UpgradeWalls {
+        building_id: BuildingId,
     },
     StartResearch {
         building_id: BuildingId,
@@ -127,6 +138,10 @@ pub enum CommandError {
     Move(#[from] MoveError),
     #[error(transparent)]
     Attack(#[from] AttackError),
+    #[error(transparent)]
+    BuildingAttack(#[from] BuildingAttackError),
+    #[error(transparent)]
+    Walls(#[from] WallError),
     #[error("not enough food or gold: costs {food} food / {gold} gold")]
     CannotAfford { food: u32, gold: u32 },
     #[error("trading needs an own completed Town Center or completed, active Market")]

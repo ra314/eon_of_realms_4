@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.16 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.17 | **Status:** Complete; revised as implementation finds gaps
 
 **Companion documents:** `ARCHITECTURE.md` v1.49, `BACKGROUND.md`
 
@@ -191,6 +191,14 @@ Visibility belongs to the **team**, as in the original: allies see everything an
 
 ### 4.4 Map Pickups
 Goats (+100 Food) and Coin Piles (+100 Gold) trigger when a unit **stops** on their tile — not when passing through. Same trigger mechanic as Ruins (§12.2).
+
+### 4.5 Wrapping Map (option)
+With the wrap-map match option (off by default; DIVERGENCE §18 #29) the map is a cylinder: column 0 and the last column are neighbours, so a unit leaving the left edge comes out on the right. Rows do not wrap.
+
+- Every distance is taken the shorter way round: movement, attack, heal, convert and building-fire range, sight, Town Center spacing, adjacency rules (merging, Tower and town-building placement, TC complexes, wall bonuses) and hero power areas.
+- A 2×2 footprint (Castle, Wonder) never straddles the seam: it cannot be anchored on column 0.
+- The front end draws the map repeated side by side, so the far edge shows past each edge and the camera pans round without end.
+- Maps are not changed for it: start fairness on shipped and generated maps assumes flat edges.
 
 ---
 
@@ -400,6 +408,21 @@ refund = floor(current_hp × build_cost / 300)
 - Demolishing any other anchor is an ordinary removal: a Mill's Farms become inactive under a Mill flag (§5.6), and a Church drops its relic.
 - Unfinished and inactive own buildings can be demolished; allied buildings cannot. Whether the original allows either was not traced.
 - The tutorial (lines 1153–1154): "You will recoup some of the building costs when you demolish a building, but not much."
+
+### 5.12 Town Center Walls (option)
+With the Town Center walls match option (off by default; DIVERGENCE §18 #28; the original's unfinished "Build Walls" / "Upgrade Walls", §18.1) an own completed Town Center can buy wall levels, as a player action that uses no unit:
+
+| Level | Button | Needs | Cost (F/G) |
+|-------|--------|-------|------------|
+| 1 | Build Walls | Feudal Age | 225 / 150 |
+| 2 | Upgrade Walls | Castle Age | 225 / 150 |
+| 3 | Upgrade Walls | Imperial Age | 225 / 150 |
+
+The price is flat (the ROM has one food and one gold price field, never filled in), the same as a Tower, and no civ discount applies. Several levels may be bought in one turn once the age allows. Walls stay with the TC until it is destroyed or demolished; repairs do not touch them.
+
+- **DEF:** +25% per level to the Town Center itself, and to every own building among the 8 neighbours of a walled TC's tile except Mills, Mines and Farms (as the ROM's wall-bonus hook: `TC vtable+0xa8` added in `Combat::GetDefenseBonusPct`, `ROM Findings/ALL.md` T2 term 8). Several walled TCs add up. §9.4.
+- **Range:** a walled Town Center (level ≥ 1) can be attacked only from a tile at distance 1, except by SIEGE units, which keep their full range (the ROM forced every attacker of a walled TC to range 1; siege is exempted here so Trebuchets and Onagers still have a use). §9.1.
+- The AI buys the next level when it is defending home, or otherwise when it has 600 food and gold to spare beyond its reserve.
 
 ---
 
@@ -766,7 +789,7 @@ The manual calls this "healing" a defeated hero at a Church. In the original it 
 
 ### 9.1 Attack Eligibility
 - A unit may attack if it has an unused action and is not in its inactive training period (§7.6). Each unit has one action per turn: attack, ability use, hero power, build, repair, or merge.
-- Buildings never attack or counterattack.
+- Buildings never counterattack, and attack only with the building-attacks option (§9.6).
 - A unit may move and then attack unless it has `NO_MOVE_AND_ATTACK`.
 - A unit can target a cell at Manhattan distance ≤ its effective range. Range 1 means cardinal targets only. As in the original (`Unit::GetAttackRange`):
   ```
@@ -776,6 +799,7 @@ The manual calls this "healing" a defeated hero at a Church. In the original it 
                       + 1 if the garrison option is on and it stands on a completed Tower or Castle (DIVERGENCE §18 #17)
   ```
   So melee units never gain range on Hills or Mountains nor lose it in Forest or Swamp.
+- A Town Center with walls (§5.12) can be targeted only from distance 1, except by SIEGE units.
 - `MIN_RANGE_2` units cannot target distance 1. Targets must be enemy, alive and on a tile visible to the striker's team (§4.3).
 - A melee (range 1) CAV or SIEGE unit cannot attack a unit on a tile it could not enter (e.g. CAV into Swamp). This does not stop it counterattacking.
 - **Naval targeting restriction:** Naval units may only be targeted by ranged units (range ≥ 2) or other naval units.
@@ -851,7 +875,8 @@ DEF % of the target:
 - 0 in total when the striker is not a combat unit: Villagers, Monks and Elite Monks (§19 #18);
 - otherwise: type advantage from the target's side, only when the striker is a unit (§9.5); ability bonuses (§7.4); research; veteran bonus; hero power DEF bonuses, only if positive; random-event omen;
 - units only, and only when the target's owner is **not** the player whose turn it is: the location bonus. This is the terrain DEF% of the target's tile, replaced by the DEF% of a completed, active building on that tile (any owner) when that value is above 0. An unfinished or inactive building leaves the terrain DEF in place (`ROM Findings/ALL.md` T1 claim 5). A unit of the active player that is countered gets no terrain or building DEF;
-- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6). (The original also adds a Town Center "wall bonus" that is always 0, §18.1.)
+- buildings only: +25 per completed Tower orthogonally adjacent to it (§5.6);
+- buildings only, with the walls option: +25 per wall level of the Town Center itself, or of each own TC among the 8 neighbours of a town building (§5.12). (In the original this "wall bonus" is always 0, §18.1.)
 
 ### 9.5 Attack Advantages & Matchup Modifiers
 
@@ -880,6 +905,23 @@ Naval units have no type-based bonus or penalty. Unlisted combinations default t
 | BOMBARDMENT    | Battleships    | BATTLESHIP vs BUILDING | +0.50               |
 
 `BALLISTICS` gives Onagers, Scorpions, Heavy Scorpions, Bombard Cannons and Trebuchets (and the bonus units Mons Meg and War Wolf, §5.2a) +25% ATK, additive with the type-advantage modifier.
+
+### 9.6 Building Attacks (option)
+With the building-attacks match option (off by default; DIVERGENCE §18 #27; the original's unreferenced `DefensiveBuilding::CanTarget` / `Strike`, §18.1) Towers, Castles and Town Centers fire at enemy units.
+
+| Building | ATK | Range |
+|----------|-----|-------|
+| Tower | 100 | 3 |
+| Castle | 150 | 3 |
+| Town Center | 75 | 3 |
+
+Range 3 is the ROM's `attack_range` for all three; the ROM stores no ATK (its `attack_bonus` is 0), so the values are our own, set below a same-age archer since the shot is free and never countered.
+
+- **Once per turn**, as an action of the building (the ROM's "fired" flag); it uses no unit and does not stop the building training or researching. The flag clears at the owner's turn start.
+- **Eligible:** the building is completed, active and above 0 HP. The target is an enemy **unit** (never a building), alive, on the map, on a tile visible to the building's team, within range of any footprint tile (Manhattan, terrain does not change it).
+- **Damage:** one strike, `max(1, ATK × building HP / (2 × DEF))` as §9.3, so a damaged building fires weaker. ATK gets no modifiers. DEF is the target's DEF against no striker: research, veteran, positive hero-power DEF, omen and the location bonus of its tile, but no type advantage or ability terms. No counterattack, no ribbon progress for the target. The damage counts toward the owner's damage-to-units score (§13.4) and the target's owner gets an "attacked" message.
+- A unit garrisoned on the building fires separately with its own attack (and the garrison bonus, if on).
+- The AI fires each building first in its turn, at the target losing the most worth (a kill counts double).
 
 ---
 
@@ -1088,7 +1130,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 - Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status and AI personalities. Hero respawn is never available in campaign missions (§8.4).
 
 ### 13.2 Single Scenario (Freeplay) Mode
-**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), bonus units (on/off, default off; §5.2a, DIVERGENCE §18 #21), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17). Campaign missions always play with the garrison bonus and bonus units off.
+**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), bonus units (on/off, default off; §5.2a, DIVERGENCE §18 #21), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17), building attacks (on/off, default off; §9.6, DIVERGENCE §18 #27), Town Center walls (on/off, default off; §5.12, DIVERGENCE §18 #28), wrapping map (on/off, default off; §4.5, DIVERGENCE §18 #29). Campaign missions always play with the garrison bonus and bonus units off.
 
 **`civ_specials = false`:** No civ techs are granted. This removes civ cost discounts/upcharges, the resource bonuses (§2.2) and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
 
@@ -1337,6 +1379,9 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 24 | Negative purchase costs | Unit, building and repair costs are not clamped (`WorldObj::GetFoodCost` / `GetGoldCost` subtract every discount); what a purchase at a negative price does is untraced | Each resource of the final cost is clamped at 0, like research costs | §6.4 |
 | 25 | Tower DEF bonus        | +25% DEF to every orthogonally adjacent building, whatever its kind | Only buildings in the Tower's town complex (the 3×3 around a live TC) | §5.6 |
 | 26 | AI                     | Project-based AI; never researches TREAD_CRANE; uses a hero's first usable power in file order (`HeroPower::AIChoosePower`) | Own AI, built for strength: any tech, powers chosen on their merits, fog of war honest; the original's cheats kept as an option | §13.3 |
+| 27 | Building attacks       | Towers, Castles and TCs store `attack_range = 3` and have targeting and strike code that nothing calls: buildings never fire (§18.1) | Optional match setting, off by default: once per turn each fires at an enemy unit within 3 tiles (ATK 100 / 150 / 75, our own values) | §9.6 |
+| 28 | Town Center walls      | Debug-only "Build Walls" / "Upgrade Walls" buttons, never offered; price and bonus fields never filled in (§18.1) | Optional match setting, off by default: three levels (Feudal / Castle / Imperial) at 225 / 150 each, +25% DEF per level to the TC and its town buildings; only siege attacks a walled TC from range | §5.12 |
+| 29 | Wrapping map           | Not present                                            | Optional match setting, off by default: the map wraps east–west | §4.5 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1346,9 +1391,10 @@ Present in the ROM but unreachable or inert in the shipped game. Not implemented
 |---|---|---|
 | Elite Light Cavalry | Unit record (Imperial, 150 / 150, cost 195 / 50). No building, Market list or promotion leads to it: Light Cavalry promotes to Knights. | Not implemented |
 | Garrison ATK bonus | A unit attacking from a completed Tower, Castle or TC gets ATK % = `floor((attack_bonus + stat7) × (100 + stat8) / 100)`. `attack_bonus` is 0 for all three and stats 7 / 8 appear in no data file, so it is always 0. It is the only wired part of an unfinished "attack building" feature, with the building range bonus (below) and unreferenced Tower / Castle shooting code. | Optional match setting, off by default, with our own values (§9.4, DIVERGENCE §18 #17) |
+| Building shots | `DefensiveBuilding::CanTarget` / `Strike` / `ComputeStrike` (built, idle, enemy target in range; one strike through the normal damage code, then a "fired" flag), in no vtable and never called. Tower, Castle and TC store `attack_range = 3`. | Optional match setting, off by default, with our own ATK values (§9.6, DIVERGENCE §18 #27) |
 | Building range bonus | Tower and Castle store `attack_range_bonus = 1` (TC 0); its only reader is a getter that nothing calls. Also dead: a walled TC forcing attackers to range 1 (TC walls, below). | Part of the optional garrison bonus (§9.1, DIVERGENCE §18 #17) |
 | "On a Church or Wonder" hero power condition | A power condition exists for a hero standing on an own Church or Wonder; none of the five heroes uses it. | Not implemented |
-| TC walls | Debug-only "Build Walls" / "Upgrade Walls" buttons that the UI never offers. Each purchase would add TC `+0x130` (never written) to the DEF % of the TC and its town buildings, and force attackers of a walled TC to range 1. Always 0 in the shipped game. | Not implemented |
+| TC walls | Debug-only "Build Walls" / "Upgrade Walls" buttons that the UI never offers. Each purchase would add TC `+0x130` (never written) to the DEF % of the TC and its town buildings, and force attackers of a walled TC to range 1. Always 0 in the shipped game. | Optional match setting, off by default, with our own price, bonus and age gates; siege exempt from the range rule (§5.12, DIVERGENCE §18 #28) |
 | Hero conversion | Heroes store `convert_rate = 45` and have conversion code, but no action or AI path reaches it. Heroes never convert. | Not implemented |
 | "Upgrade" command | An unlocalised menu action that promotes a unit for free, with no age check; looks like a debug command. | Not implemented |
 | Terrain `specials` key | Stored per terrain but never read; the terrain flag `0dce6960` is false on all 17 terrains. | Not implemented |

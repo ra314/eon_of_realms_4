@@ -68,8 +68,7 @@ pub fn precompute_hero_context(state: &GameState, data: &GameData, hero: UnitId)
         let Some(p) = u.pos else { continue };
         let own = u.owner == h.owner;
         let enemy = !state.are_friendly(u.owner, h.owner);
-        let (dx, dy) = (p.x.abs_diff(pos.x), p.y.abs_diff(pos.y));
-        let adj_diag = dx.max(dy) == 1;
+        let adj_diag = state.map.chebyshev(p, pos) == 1;
         if sight.contains(&p) {
             if enemy {
                 out.vis_en_units.push(u.id);
@@ -87,7 +86,7 @@ pub fn precompute_hero_context(state: &GameState, data: &GameData, hero: UnitId)
             }
             if own {
                 out.adj_diag_own_units.push(u.id);
-                if dx + dy == 1 {
+                if state.map.manhattan(p, pos) == 1 {
                     out.adj_own_units.push(u.id);
                 }
             }

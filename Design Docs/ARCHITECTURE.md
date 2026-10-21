@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.49 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.50 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.16, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.17, `BACKGROUND.md`
 
 ---
 
@@ -119,7 +119,7 @@ aok-engine/src/
 │   ├── stack.rs          # apply_pct(), atk_modifiers(), def_modifiers(), effective_atk/def/range()
 │   └── cost.rs           # CostKind, effective_cost(), repair_cost()
 ├── systems/
-│   ├── mod.rs            # manhattan(), visible_to(), target helpers
+│   ├── mod.rs            # visible_to(), target helpers (distances: MapState::manhattan etc.)
 │   ├── movement.rs       # tile_move_cost(), effective_speed(), reachable_tiles(), find_path(),
 │   │                     # check_path(), walk_path()
 │   ├── vision.rs         # sight_tiles(), unit_sight(), recompute_visibility()
@@ -295,6 +295,9 @@ pub struct BuildingRecord {
     pub garrison_atk_pct:  u8,     // Tower 25, Castle 25, TC 10, else 0; read only when
                                    // MatchConfig.garrison_bonus (DIVERGENCE §18 #17; ROM value 0)
     pub garrison_range_bonus: u8,  // Tower 1, Castle 1, else 0 (ROM attack_range_bonus); same flag
+    pub attack_stat:       u32,    // Tower 100, Castle 150, TC 75, else 0; read only when
+                                   // MatchConfig.building_attacks (DIVERGENCE §18 #27; no ROM value)
+    pub attack_range:      u8,     // ROM attack_range: 3 for Tower, Castle, TC; same flag
     pub footprint:         u8,     // 1 = 1×1, 2 = 2×2
     pub building_category: Option<BuildingCategory>,  // terrain flag needed: Farm, Mine, Castle or Other;
                                                       // None: no terrain check (Mill, Tower)
@@ -563,11 +566,14 @@ pub struct MapState {
     pub fish:             BTreeSet<TilePos>,                   // experimental
     pub white_flag_tiles: BTreeMap<TilePos, BTreeSet<BuildingId>>,  // former TC tile → its complex members still inactive (§19.2)
     pub mill_flag_tiles:  BTreeMap<TilePos, BTreeSet<BuildingId>>,  // former Mill tile → its Farms still inactive (§19.2)
+    pub wrap_x:           bool,                                // MatchConfig.wrap_map (REQUIREMENTS.md §4.5)
 }
 
 pub enum PickupKind       { Goat, Coin }
 pub enum ResourceTileKind { Wheat, GoldDeposit }
 ```
+
+**Geometry.** Every distance and neighbour goes through `MapState`: `delta(from, to)` (the shortest signed step, across the seam when `wrap_x`), `manhattan`, `chebyshev`, `offset(pos, dx, dy)`, `cardinal_neighbours`, `neighbours8`. Code never subtracts coordinates itself, so the wrapping map (REQUIREMENTS.md §4.5) needs no other special case. `footprint` alone does not wrap: a 2×2 never straddles the seam.
 
 `MapState.tiles` is the only terrain representation. All terrain queries go through `data.terrain[&map.tiles[pos]]`. Terrain never changes during a match, so the grid is an `Arc` that every copy of the state shares; the AI copies the state often (§14.4).
 
@@ -591,6 +597,8 @@ pub enum Command {
     BuildBuilding    { builder_id: UnitId, kind: BuildingKind, pos: TilePos },
     RepairBuilding   { builder_id: UnitId, target_id: BuildingId },
     DemolishBuilding { builder_id: UnitId, target_id: BuildingId },  // REQUIREMENTS.md §5.11
+    BuildingAttack   { building_id: BuildingId, target_id: UnitId }, // once per turn; building attacks option (§9.6)
+    UpgradeWalls     { building_id: BuildingId },                     // next TC wall level; walls option (§5.12)
     FinishBuilding   { builder_id: UnitId },  // completes the unfinished building under the builder
     TrainUnit        { building_id: BuildingId, kind: UnitKind },
     StartResearch    { building_id: BuildingId, tech_id: TechId },
@@ -732,6 +740,8 @@ pub enum ModifierSource {
     AdjacentTowers { count: u8, pct: i32 },       // buildings: +25 per orthogonally adjacent completed,
                                                   // active Tower, any owner, no cap; only inside the
                                                   // 3×3 complex of a live TC (DIVERGENCE §18 #25)
+    Walls          { pct: i32 },                  // buildings: +25 per wall level of the TC itself or of
+                                                  // own TCs among its 8 neighbours (REQUIREMENTS.md §5.12)
 }
 ```
 
@@ -766,7 +776,7 @@ pub fn effective_def(
     state:    &GameState,
     data:     &GameData,
     target:   AttackTarget,
-    striker:  Option<UnitId>,   // strikers are always units (buildings never attack)
+    striker:  Option<UnitId>,   // None: a building's shot (§9.6), or striker-free terms only
 ) -> u32
 
 /// §9.1: 1 for melee; otherwise base + hero RangeDelta + tile range_boost (+ garrison_range_bonus
@@ -1396,10 +1406,11 @@ The caller submits each command and calls again until it submits the `EndTurn`. 
 
 **A turn** runs in phases, the first call also running the strategy layer and listing the build tasks:
 
-1. **Start:** Age Up if possible and affordable, else a research, else a trade, one per call (at most 8).
-2. **Units**, in order: heroes, ranged, melee, Monks, Villagers; within a class, units on own buildings first, to free spawn tiles. A Villager takes a build task (§14.6); any other unit is decided by the tactics (§14.7). A decision of a move and an action returns the move, then the action on the next call if it is still valid.
-3. **Production:** each own building in turn may train one unit (§14.6).
-4. `EndTurn`.
+1. **Start:** Age Up if possible and affordable, else a research, else a Town Center wall level (walls option: when defending, or with 600 of each to spare), else a trade, one per call (at most 8).
+2. **Fire** (building attacks option): each own Tower, Castle and TC fires at the target that loses the most worth, a kill counting double (`tactics::building_fire`), before any unit moves.
+3. **Units**, in order: heroes, ranged, melee, Monks, Villagers; within a class, units on own buildings first, to free spawn tiles. A Villager takes a build task (§14.6); any other unit is decided by the tactics (§14.7). A decision of a move and an action returns the move, then the action on the next call if it is still valid.
+4. **Production:** each own building in turn may train one unit (§14.6).
+5. `EndTurn`.
 
 Every command is validated on the belief state before it is returned. If the engine still refuses it (something hidden was in the way), the AI is told through `refused`, which classifies it and, for a building site, blocks the site for the rest of the match; the AI then moves on, so a refusal never stalls a turn.
 
@@ -1514,6 +1525,7 @@ Difficulty never changes the rules (cheats are separate, §14.11). It sets how w
 aok-sim play --map NAME|random:STYLE[:SIDE] --players attila:hard,ave:medium[:civ] [--seeds A..B] [--threads N]
              [--max-rounds R] [--age AGE] [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out results.jsonl]
              [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]
+             [--options garrison,fire,walls,wrap]
 ```
 
 Matches run in parallel from their seeds, every seat an AI; with no human, a match ends only when one team is left (REQUIREMENTS.md §13.6). Each match writes a JSON line: seed, map, seats, winner, ranking, rounds, and per seat the score, units, buildings, age, Ruins explored, commands, AI time per turn (mean and max), and `uses`: Castles and Wonders placed, Market hires, Monks trained, relics donated and conversions tried. The summary prints wins and uses per seat.
@@ -1627,6 +1639,9 @@ pub struct MatchConfig {
     pub random_events:     bool,
     pub bonus_units:       bool,               // opt-in; always false in campaigns (REQUIREMENTS.md §18 #21)
     pub garrison_bonus:    bool,               // opt-in; always false in campaigns (REQUIREMENTS.md §18 #17)
+    pub building_attacks:  bool,               // opt-in: Towers, Castles, TCs fire (REQUIREMENTS.md §9.6)
+    pub tc_walls:          bool,               // opt-in: Town Center walls (REQUIREMENTS.md §5.12)
+    pub wrap_map:          bool,               // opt-in: east–west wrap (REQUIREMENTS.md §4.5)
     pub experiments:       ExperimentFlags,
 }
 
@@ -1789,6 +1804,8 @@ pub struct BuildingInstance {
     pub is_complete:     bool,                 // false = unfinished: no income, training or research (§6.4)
     pub placed_this_turn:bool,                 // blocks completion in the turn of placement
     pub is_active:       bool,                 // false = inactive after its anchor was destroyed (§19.2)
+    pub has_fired:       bool,                 // building attacks: fired this turn; cleared at its owner's turn start
+    pub wall_level:      u8,                   // TC walls, 0..=WALL_MAX_LEVEL (3)
 }
 
 pub struct MarketOffer {
@@ -1853,6 +1870,10 @@ Flags are removed (REQUIREMENTS.md §5.6, DIVERGENCE §18 #19): a building leave
 `RepairBuilding` requires `BUILD` and the builder standing on a completed, active own building below 100 HP (REQUIREMENTS.md §5.10), consumes the unit's action, sets the building to 100 HP, and charges `floor(effective_cost(Build(kind)) × (100 − hp) / 100)` per resource, including any active `PurchaseCostDelta` (REQUIREMENTS.md §5.10).
 
 `DemolishBuilding` requires `BUILD` and the builder standing on an own building (REQUIREMENTS.md §5.11). It consumes the action, adds `floor(hp × effective_cost(Build(kind)) / 300)` per resource for every building it removes, and removes them through `destroy_building`: for a TC first the own buildings whose `anchor_id` is that TC, then the TC (`systems::building::demolition` lists them, for the command and the UI alike).
+
+`BuildingAttack` (building attacks option, REQUIREMENTS.md §9.6) needs an own completed, active building with `attack_stat > 0` that has not fired this turn, and an enemy unit in range and in sight (`systems::combat::can_building_attack`). `resolve_building_strike` predicts the one strike, for the command, the UI and the AI alike; the apply step writes the target's HP, sets `has_fired`, scores the damage and kills the target at 0 HP. `query::building_attack_targets` lists what a building may fire at.
+
+`UpgradeWalls` (walls option, REQUIREMENTS.md §5.12) needs an own completed Town Center below `WALL_MAX_LEVEL` and the age for the next level (`systems::building::can_upgrade_walls`); it pays `WALL_COST` and raises `wall_level`. `wall_def_pct` is the DEF term; `can_target` refuses a non-siege attacker beyond distance 1 of a walled TC (`AttackError::Walled`).
 
 `FinishBuilding` requires `BUILD` and an unfinished building under the builder (not placed this turn); it consumes the action, sets `is_complete`, and adds 50 HP (capped at 100). TCs and Mills then run `capture_dependents`.
 

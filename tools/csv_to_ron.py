@@ -55,6 +55,7 @@ BASE_HEAL = {"HEAL": 20, "IMPROVED_HEAL": 30}  # §10.1
 MILITARY_SCORE = {"CASTLE": 2, "BARRACKS": 1, "ARCHERY_RANGE": 1, "STABLE": 1,
                   "SIEGE_WORKSHOP": 1, "BLACKSMITH": 1}  # §13.4 (ROM Score::Update)
 GARRISON_ATK = {"TOWER": 25, "CASTLE": 25, "TOWN_CENTER": 10}  # §9.4, DIVERGENCE §18 #17
+BUILDING_ATK = {"TOWER": 100, "CASTLE": 150, "TOWN_CENTER": 75}  # §9.6, DIVERGENCE §18 #27
 CATEGORY_OF_BUILDING = {"FARM": "Farm", "MINE": "Mine", "CASTLE": "Castle"}
 # The ROM's placement rules for these name no terrain flag (buildings.csv; REQUIREMENTS.md §19 #20).
 NO_TERRAIN_CHECK = {"MILL", "TOWER"}
@@ -303,6 +304,8 @@ def buildings_ron(rows, units, names):
         military_score: {MILITARY_SCORE.get(kind, 0)},
         garrison_atk_pct: {garrison},{garrison_comment}
         garrison_range_bonus: {r['attack_range_bonus'] or 0},
+        attack_stat: {BUILDING_ATK.get(kind, 0)},
+        attack_range: {r['attack_range'] or 0},
         footprint: {r['footprint'][0]},
         building_category: {category},
         unit_roster: {roster_text},

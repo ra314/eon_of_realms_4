@@ -211,6 +211,9 @@ fn play(map_name: &str, civs: &[CivId], seed: u64, rounds: u32) {
     cfg.random_events = true;
     cfg.bonus_units = seed.is_multiple_of(2);
     cfg.garrison_bonus = seed.is_multiple_of(3);
+    cfg.building_attacks = seed.is_multiple_of(2);
+    cfg.tc_walls = !seed.is_multiple_of(3);
+    cfg.wrap_map = seed % 5 == 1;
     cfg.blackmap = !seed.is_multiple_of(4);
     cfg.starting_age = [Age::Dark, Age::Feudal, Age::Castle, Age::Imperial][(seed % 4) as usize];
     let (mut state, _) = setup_match(cfg, &map, data()).unwrap();

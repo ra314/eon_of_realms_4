@@ -23,6 +23,8 @@ var width := 0
 var height := 0
 var visibility := ""
 var blanked := false
+## The map wraps east–west (set by the game): corners at the seam join both edges.
+var wrap_x := false
 var atlas: Texture2D
 var cell := 128
 ## Corner mask → atlas cell. The two diagonal masks are drawn as two single-tile pieces.
@@ -60,7 +62,8 @@ func _draw() -> void:
 	# Fog shading over everything unseen first, then Blackmap over what was never seen.
 	for layer in [["FB", fog_tint], ["B", Color.WHITE]]:
 		for vy in height + 1:
-			for vx in width + 1:
+			# On a wrapping map corner `width` is corner 0 of the next copy.
+			for vx in (width if wrap_x else width + 1):
 				var mask := _corner(vx, vy, layer[0])
 				if mask != 0:
 					_corner_piece(vx, vy, mask, layer[1])
@@ -71,7 +74,7 @@ func _draw() -> void:
 func _corner(vx: int, vy: int, states: String) -> int:
 	var m := 0
 	for c in [[TL, vx - 1, vy - 1], [TR, vx, vy - 1], [BL, vx - 1, vy], [BR, vx, vy]]:
-		var x: int = clampi(c[1], 0, width - 1)
+		var x: int = posmod(c[1], width) if wrap_x else clampi(c[1], 0, width - 1)
 		var y: int = clampi(c[2], 0, height - 1)
 		if states.contains(visibility[y * width + x]):
 			m |= c[0]

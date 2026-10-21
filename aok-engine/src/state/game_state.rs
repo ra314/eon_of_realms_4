@@ -74,6 +74,17 @@ pub struct MatchConfig {
     pub bonus_units: bool,
     /// Opt-in; always false in campaigns (REQUIREMENTS.md §18 #17).
     pub garrison_bonus: bool,
+    /// Opt-in: Towers, Castles and Town Centers fire at enemy units (REQUIREMENTS.md §9.6,
+    /// DIVERGENCE §18 #27).
+    #[serde(default)]
+    pub building_attacks: bool,
+    /// Opt-in: Town Centers can buy wall levels (REQUIREMENTS.md §5.12, DIVERGENCE §18 #28).
+    #[serde(default)]
+    pub tc_walls: bool,
+    /// Opt-in: the map wraps east–west; leaving the left edge enters at the right
+    /// (REQUIREMENTS.md §4.5, DIVERGENCE §18 #29).
+    #[serde(default)]
+    pub wrap_map: bool,
     pub experiments: ExperimentFlags,
 }
 
@@ -202,7 +213,8 @@ impl GameState {
                 score_history: Vec::new(),
             });
         }
-        let map_state = MapState::from_file(map);
+        let mut map_state = MapState::from_file(map);
+        map_state.wrap_x = config.wrap_map;
         let mut state = GameState {
             prng: PrngState::from_seed(config.seed),
             config,

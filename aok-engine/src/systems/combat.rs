@@ -3,7 +3,7 @@
 //! exactly what the apply step will write.
 
 use super::movement::tile_move_cost;
-use super::{manhattan, target_hp, target_owner, target_tiles, visible_to};
+use super::{target_hp, target_owner, target_tiles, visible_to};
 use crate::data::GameData;
 use crate::data::unit::{Ability, MAX_HP, UnitType};
 use crate::events::AudioEvent;
@@ -11,7 +11,7 @@ use crate::modifier::{
     ModifierSource, atk_modifiers, def_modifiers, effective_atk, effective_def, effective_range,
     ribbons,
 };
-use crate::state::{AttackTarget, GameState, UnitId};
+use crate::state::{AttackTarget, BuildingId, GameState, UnitId};
 use serde::{Deserialize, Serialize};
 
 const ZEAL_HEAL: u32 = 15;
@@ -45,6 +45,8 @@ pub enum AttackError {
     BuildingsOnly,
     #[error("this unit cannot attack onto terrain it cannot enter")]
     Terrain,
+    #[error("walls: only siege can attack this Town Center from beyond an adjacent tile")]
+    Walled,
 }
 
 /// Whether `attacker` may start an attack on `target` now (REQUIREMENTS.md §9.1). Ownership and
@@ -103,11 +105,19 @@ pub fn can_target(
     // A 2×2 building is in range when any of its tiles is.
     let dist = tiles
         .iter()
-        .map(|t| manhattan(pos, *t))
+        .map(|t| state.map.manhattan(pos, *t))
         .min()
         .unwrap_or(u32::MAX);
     if dist > effective_range(state, data, unit) {
         return Err(AttackError::OutOfRange);
+    }
+    // Town Center walls force all but siege to close in (REQUIREMENTS.md §5.12).
+    if dist > 1
+        && rec.unit_type != UnitType::Siege
+        && let AttackTarget::Building(b) = target
+        && state.buildings[&b].wall_level > 0
+    {
+        return Err(AttackError::Walled);
     }
     if rec.abilities.contains(Ability::MinRange2) && dist < 2 {
         return Err(AttackError::TooClose);
@@ -458,5 +468,115 @@ impl BattleResult {
     /// The attacker's predicted HP change.
     pub fn attacker_hp_delta(&self) -> i32 {
         self.attacker_new_hp as i32 - self.breakdown.attacker.current_hp as i32
+    }
+}
+
+/// Why a building cannot fire at a unit (REQUIREMENTS.md §9.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum BuildingAttackError {
+    #[error("building attacks are off in this match")]
+    Disabled,
+    #[error("this building has no attack")]
+    NoAttack,
+    #[error("the building must be completed and active")]
+    NotWorking,
+    #[error("the building has already fired this turn")]
+    AlreadyFired,
+    #[error("the target is friendly")]
+    Friendly,
+    #[error("the target is not on the map")]
+    NotOnMap,
+    #[error("the target is not visible")]
+    NotVisible,
+    #[error("the target is out of range")]
+    OutOfRange,
+}
+
+/// The ROM's unused `DefensiveBuilding::CanTarget`: whether `building` may fire at `target` now.
+/// Ownership and turn order are the command layer's checks.
+pub fn can_building_attack(
+    state: &GameState,
+    data: &GameData,
+    building: BuildingId,
+    target: UnitId,
+) -> Result<(), BuildingAttackError> {
+    if !state.config.building_attacks {
+        return Err(BuildingAttackError::Disabled);
+    }
+    let b = &state.buildings[&building];
+    let rec = &data.buildings[&b.kind];
+    if rec.attack_stat == 0 || rec.attack_range == 0 {
+        return Err(BuildingAttackError::NoAttack);
+    }
+    if !b.is_working() || b.hp == 0 {
+        return Err(BuildingAttackError::NotWorking);
+    }
+    if b.has_fired {
+        return Err(BuildingAttackError::AlreadyFired);
+    }
+    let t = &state.units[&target];
+    if state.are_friendly(b.owner, t.owner) {
+        return Err(BuildingAttackError::Friendly);
+    }
+    let Some(pos) = t.pos else {
+        return Err(BuildingAttackError::NotOnMap);
+    };
+    if t.hp == 0 {
+        return Err(BuildingAttackError::NotOnMap);
+    }
+    if !visible_to(state, b.owner, pos) {
+        return Err(BuildingAttackError::NotVisible);
+    }
+    let dist = target_tiles(state, data, AttackTarget::Building(building))
+        .into_iter()
+        .map(|p| state.map.manhattan(p, pos))
+        .min()
+        .unwrap_or(u32::MAX);
+    if dist > u32::from(rec.attack_range) {
+        return Err(BuildingAttackError::OutOfRange);
+    }
+    Ok(())
+}
+
+/// A building's shot: one strike, never countered (the ROM's `DefensiveBuilding::ComputeStrike`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BuildingStrike {
+    pub building: BuildingId,
+    pub target: UnitId,
+    /// The building's ATK; like a unit's, the damage scales with the building's HP.
+    pub atk: u32,
+    pub def: u32,
+    pub def_modifiers: Vec<ModifierSource>,
+    pub damage: u32,
+    pub target_hp: u32,
+    pub target_new_hp: u32,
+    pub target_killed: bool,
+}
+
+/// What `building` firing at `target` would do now. Does not check that it may
+/// (`can_building_attack`).
+pub fn resolve_building_strike(
+    state: &GameState,
+    data: &GameData,
+    building: BuildingId,
+    target: UnitId,
+) -> BuildingStrike {
+    let b = &state.buildings[&building];
+    let atk = data.buildings[&b.kind].attack_stat;
+    let def_mods = def_modifiers(state, data, AttackTarget::Unit(target), None);
+    let def = effective_def(state, data, AttackTarget::Unit(target), None);
+    let hp = state.units[&target].hp;
+    let dmg = damage(atk, b.hp, def);
+    let new_hp = hp.saturating_sub(dmg);
+    BuildingStrike {
+        building,
+        target,
+        atk,
+        def,
+        def_modifiers: def_mods,
+        damage: dmg,
+        target_hp: hp,
+        target_new_hp: new_hp,
+        target_killed: new_hp == 0,
     }
 }

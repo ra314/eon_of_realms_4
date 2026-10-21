@@ -65,6 +65,8 @@ pub enum Refusal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Start,
+    /// Towers, Castles and Town Centers fire before the units move (building attacks option).
+    Fire,
     Units,
     Production,
     Done,
@@ -173,9 +175,26 @@ impl AiPlayer {
                     match cmd {
                         Some(c) if valid(&belief, data, &c) => return c,
                         _ => {
-                            turn.phase = Phase::Units;
-                            turn.queue = unit_order(&belief, data, self.player);
+                            turn.phase = Phase::Fire;
+                            turn.buildings = belief
+                                .buildings
+                                .values()
+                                .filter(|b| b.owner == self.player)
+                                .map(|b| b.id)
+                                .collect();
                         }
+                    }
+                }
+                Phase::Fire => {
+                    let Some(b) = turn.buildings.pop_front() else {
+                        turn.phase = Phase::Units;
+                        turn.queue = unit_order(&belief, data, self.player);
+                        continue;
+                    };
+                    if belief.buildings.contains_key(&b)
+                        && let Some(cmd) = tactics::building_fire(&belief, data, b)
+                    {
+                        return cmd;
                     }
                 }
                 Phase::Units => {

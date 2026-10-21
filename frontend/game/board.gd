@@ -131,6 +131,9 @@ func _building(b: Dictionary, font: Font) -> void:
 	if tex != null:
 		draw_texture_rect(tex, rect, false, mod)
 	draw_rect(rect.grow(-1), color, false, 2.0)
+	# Town Center walls: one stone ring per level.
+	for i in int(b.get("walls", 0)):
+		draw_rect(rect.grow(-3 - 3 * i), Color("b8b0a0"), false, 2.0)
 	# HP bar along the bottom.
 	var bar := Rect2(rect.position + Vector2(4, rect.size.y - 8), Vector2(rect.size.x - 8, 5))
 	draw_rect(bar, Color(0, 0, 0, 0.6))

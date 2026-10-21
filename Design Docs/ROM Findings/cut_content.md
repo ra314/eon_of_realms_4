@@ -185,6 +185,10 @@ not AI code. So the menu is the **only** place that could issue them. **[verifie
 **Verdict:** a partly built TC fortification upgrade with levels. The UI and command plumbing exist; the unlock flag,
 prices and bonus values were removed, and the two button conditions contradict each other. **[verified]**
 
+**In Eon of Realms:** restored as the optional "Town Center walls" match setting (REQUIREMENTS.md §5.12, DIVERGENCE §18 #28):
+three levels gated by Feudal / Castle / Imperial, 225 food / 150 gold each, +25% DEF per level to the TC and its town
+buildings; a walled TC can be attacked only from an adjacent tile, siege excepted.
+
 #### 4a.2 Towers, Castles and Town Centers that fight
 - **Class.** Tower, Castle and TownCenter all derive from `DefensiveBuilding` (RTTI string 0x021a07d0; the vtables
   share `DefensiveBuilding::LoadProps` 0x020d9bdc).
@@ -212,6 +216,10 @@ prices and bonus values were removed, and the two button conditions contradict e
 
 **Verdict:** Towers, Castles and TCs were going to attack enemies within 3 tiles, and garrisons would get +1 range (and
 possibly ATK). The data survived, but the attack logic was disconnected. Garrisons keep only the DEF bonus. **[verified]**
+
+**In Eon of Realms:** two optional match settings. "Garrison bonus" (DIVERGENCE §18 #17) gives the garrison ATK % and
++1 range; "Buildings attack" (REQUIREMENTS.md §9.6, DIVERGENCE §18 #27) lets each Tower, Castle and TC fire once a turn
+at an enemy unit within the ROM's range 3, with our own ATK values (100 / 150 / 75), never countered.
 
 #### 4a.3 Hero conversion: designed for Joan of Arc only
 - `Hero` is a **subclass of Monk**. `Hero::LoadProps` 0x020d8f74 calls `Monk::LoadProps`, and the Hero vtable 0x021b0808

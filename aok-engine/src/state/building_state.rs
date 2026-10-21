@@ -26,6 +26,10 @@ pub struct BuildingInstance {
     pub placed_this_turn: bool,
     /// False after its anchor was destroyed (REQUIREMENTS.md §5.6).
     pub is_active: bool,
+    /// Fired its shot this turn (building attacks option, REQUIREMENTS.md §9.6).
+    pub has_fired: bool,
+    /// Town Center wall levels bought, 0..=`WALL_MAX_LEVEL` (REQUIREMENTS.md §5.12).
+    pub wall_level: u8,
 }
 
 impl BuildingInstance {

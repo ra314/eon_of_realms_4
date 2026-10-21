@@ -12,7 +12,7 @@ use crate::data::tech::{MatchupTarget, TechEffect, TechRecord};
 use crate::data::unit::{Ability, UnitType};
 use crate::data::{GameData, ResourceCost, UnitKind};
 use crate::modifier::cost::{CostKind, effective_cost};
-use crate::state::{BuildingId, GameState, PlayerId, UnitId};
+use crate::state::{BuildingId, GameState, PlayerId, UnitId, VictoryCondition};
 use crate::systems::building::{site_valid, trade_price, train_cost, training_offer};
 use crate::systems::manhattan;
 use crate::systems::movement::{effective_speed, reachable_paths};
@@ -201,14 +201,17 @@ pub fn build_tasks(
         .collect();
     let tcs = count(BuildingKind::TownCenter);
     let mut tasks = Vec::new();
+    // Adds the task if the site is valid; says whether it did.
     let mut add = |kind: BuildingKind, tile: TilePos, priority: i32| {
-        if site_valid(belief, data, player, kind, tile, None).is_ok() {
+        let ok = site_valid(belief, data, player, kind, tile, None).is_ok();
+        if ok {
             tasks.push(Task {
                 kind,
                 tile,
                 priority,
             });
         }
+        ok
     };
     let available = |k: BuildingKind| data.buildings.get(&k).is_some_and(|r| r.min_age <= p.age);
 
@@ -236,10 +239,10 @@ pub fn build_tasks(
         }
         match kind {
             ResourceTileKind::Wheat => {
-                add(BuildingKind::Mill, tile, if mills == 0 { 80 } else { 58 })
+                add(BuildingKind::Mill, tile, if mills == 0 { 80 } else { 58 });
             }
             ResourceTileKind::GoldDeposit => {
-                add(BuildingKind::Mine, tile, if mines == 0 { 78 } else { 62 })
+                add(BuildingKind::Mine, tile, if mines == 0 { 78 } else { 62 });
             }
         }
     }
@@ -280,6 +283,24 @@ pub fn build_tasks(
             }
         }
     }
+    // Another Church when a carried relic has nowhere to go: a Church holds one.
+    let carried = belief
+        .units
+        .values()
+        .filter(|u| u.owner == player && u.carried_relic)
+        .count() as u32;
+    let free_churches = own
+        .iter()
+        .filter(|b| b.kind == BuildingKind::Church && !b.has_relic)
+        .count() as u32;
+    if available(BuildingKind::Church) && count(BuildingKind::Church) > 0 && carried > free_churches
+    {
+        for c in &working_tcs {
+            for n in belief.map.cardinal_neighbours(*c) {
+                add(BuildingKind::Church, n, RELIC_CHURCH_PRIORITY);
+            }
+        }
+    }
     // Towers on the diagonals.
     if available(BuildingKind::Tower)
         && count(BuildingKind::Tower) < u32::from(w.towers_per_town) * working_tcs.len() as u32
@@ -296,8 +317,93 @@ pub fn build_tasks(
             }
         }
     }
+    // Castles (2×2), up to the cap of one per completed TC: near a town, on the side the
+    // enemy is on when it is known.
+    let castles = count(BuildingKind::Castle);
+    if w.castle_priority > 0
+        && available(BuildingKind::Castle)
+        && castles < working_tcs.len() as u32
+    {
+        let mut anchors: Vec<(u32, TilePos)> = Vec::new();
+        for c in &working_tcs {
+            for t in ring_around(belief, *c, CASTLE_NEAR, CASTLE_FAR) {
+                let toward = plan.objective.map_or(manhattan(*c, t), |o| manhattan(o, t));
+                anchors.push((toward, t));
+            }
+        }
+        anchors.sort();
+        let priority = i32::from(w.castle_priority) - 10 * castles as i32;
+        let mut n = 0;
+        for (_, t) in anchors {
+            if n == CASTLE_SITES {
+                break;
+            }
+            n += usize::from(add(BuildingKind::Castle, t, priority));
+        }
+    }
+    // A Wonder: what wins a Wonder match, once in the Imperial Age; otherwise income for the
+    // very rich.
+    let wonder_wins = matches!(
+        belief.config.victory_condition,
+        VictoryCondition::Wonder { .. }
+    );
+    if w.wonder_priority > 0
+        && available(BuildingKind::Wonder)
+        && count(BuildingKind::Wonder) == 0
+        && (wonder_wins || (p.food >= 4000 && p.gold >= 3000))
+    {
+        let priority = if wonder_wins {
+            i32::from(w.wonder_priority)
+        } else {
+            i32::from(w.wonder_priority) / 3
+        };
+        let mut n = 0;
+        for c in &working_tcs {
+            for t in ring_around(belief, *c, 2, CASTLE_FAR) {
+                if n == CASTLE_SITES {
+                    break;
+                }
+                n += usize::from(add(BuildingKind::Wonder, t, priority));
+            }
+        }
+    }
     tasks.sort_by_key(|t| (std::cmp::Reverse(t.priority), t.tile));
     tasks
+}
+
+/// A Church for a relic in hand: it pays 200 gold a turn once in.
+const RELIC_CHURCH_PRIORITY: i32 = 70;
+
+/// Castle anchors are this many tiles from a Town Center, and this many are planned at once.
+const CASTLE_NEAR: u32 = 2;
+const CASTLE_FAR: u32 = 4;
+const CASTLE_SITES: usize = 3;
+
+/// The tiles at Manhattan distance `near..=far` from `c`, on the map, row-major.
+fn ring_around(belief: &GameState, c: TilePos, near: u32, far: u32) -> Vec<TilePos> {
+    let f = far as i32;
+    let mut out = Vec::new();
+    for dy in -f..=f {
+        for dx in -f..=f {
+            let d = (dx.abs() + dy.abs()) as u32;
+            let (x, y) = (i32::from(c.x) + dx, i32::from(c.y) + dy);
+            if d < near || d > far || x < 0 || y < 0 {
+                continue;
+            }
+            let t = TilePos::new(x as u16, y as u16);
+            if belief.map.in_bounds(t) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// The tiles a task's building would cover.
+fn task_tiles(belief: &GameState, data: &GameData, t: &Task) -> Vec<TilePos> {
+    belief
+        .map
+        .footprint(t.tile, data.buildings[&t.kind].footprint)
 }
 
 /// Enough banked to expand beyond the wanted towns.
@@ -342,10 +448,14 @@ pub fn villager_commands(
         .any(|b| b.owner == player && b.kind == BuildingKind::TownCenter);
     let mut best: Option<(i64, &Task)> = None;
     for t in tasks {
-        if claims.tiles.contains(&t.tile) || claims.kinds.contains(&t.kind) {
+        let tiles = task_tiles(belief, data, t);
+        if tiles.iter().any(|x| claims.tiles.contains(x)) || claims.kinds.contains(&t.kind) {
             continue;
         }
-        if belief.unit_at(t.tile).is_some_and(|o| o.id != unit) {
+        if tiles
+            .iter()
+            .any(|x| belief.unit_at(*x).is_some_and(|o| o.id != unit))
+        {
             continue;
         }
         // The first TC may be walked to before it is affordable; it is the whole economy.
@@ -369,7 +479,8 @@ pub fn villager_commands(
             _ => Vec::new(),
         };
     };
-    claims.tiles.insert(task.tile);
+    let tiles = task_tiles(belief, data, task);
+    claims.tiles.extend(tiles.iter().copied());
     if !repeatable(task.kind) {
         claims.kinds.insert(task.kind);
     }
@@ -378,11 +489,12 @@ pub fn villager_commands(
         kind: task.kind,
         pos: task.tile,
     };
-    if pos == task.tile {
+    // The builder stands on the site: any tile of a 2×2 footprint (REQUIREMENTS.md §5.4).
+    if tiles.contains(&pos) {
         return vec![build];
     }
     let paths = reachable_paths(belief, data, unit);
-    if let Some(path) = paths.get(&task.tile) {
+    if let Some(path) = tiles.iter().find_map(|t| paths.get(t)) {
         return vec![
             Command::MoveUnit {
                 unit_id: unit,
@@ -489,6 +601,7 @@ pub fn training_command(
     player: PlayerId,
     building: BuildingId,
     plan: &Plan,
+    w: &StrategyWeights,
     military_left: &mut u32,
 ) -> Option<Command> {
     let b = &belief.buildings[&building];
@@ -542,6 +655,17 @@ pub fn training_command(
         .iter()
         .filter(|u| data.units[&u.kind].heal_amount > 0)
         .count();
+    let monks_wanted = if belief.map.relics.is_empty() {
+        1
+    } else {
+        usize::from(w.max_monks)
+    };
+    // While relics wait and a Church could train Monks, soldiers leave it a slot under the cap.
+    let church = belief
+        .buildings
+        .values()
+        .any(|x| x.owner == player && x.kind == BuildingKind::Church && x.is_working());
+    let keep_slot = church && monks < monks_wanted && !belief.map.relics.is_empty();
     let mix = enemy_mix(belief, data, player);
     let mut best: Option<(f32, UnitKind, u32)> = None;
     for kind in offer {
@@ -549,7 +673,17 @@ pub fn training_command(
         if rec.is_hero || rec.abilities.contains(Ability::Build) {
             continue;
         }
-        if rec.heal_amount > 0 && monks >= 1 {
+        if rec.heal_amount > 0 && monks >= monks_wanted {
+            continue;
+        }
+        // Relics on the map are worth more than a soldier: a Monk first.
+        if rec.heal_amount > 0
+            && !belief.map.relics.is_empty()
+            && covers(have, train_cost(belief, data, b, &kind))
+        {
+            return Some(cmd(kind));
+        }
+        if rec.heal_amount == 0 && keep_slot && own_units.len() as u32 + 1 >= p.unit_cap {
             continue;
         }
         let cost = train_cost(belief, data, b, &kind);

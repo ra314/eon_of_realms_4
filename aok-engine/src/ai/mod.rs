@@ -248,6 +248,7 @@ impl AiPlayer {
                         self.player,
                         b,
                         &turn.plan,
+                        &self.weights.strategy,
                         &mut turn.military_left,
                     ) && valid(&belief, data, &cmd)
                     {

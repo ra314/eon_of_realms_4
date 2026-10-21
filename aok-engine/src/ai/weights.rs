@@ -32,6 +32,14 @@ pub struct StrategyWeights {
     pub towers_per_town: u8,
     /// Food and gold kept back for an Age Up once it is in reach, in percent of its cost.
     pub age_up_reserve_pct: u8,
+    /// Monks kept while relics lie on the map (one otherwise, to heal).
+    pub max_monks: u8,
+    /// Priority of a Castle as a build task (0: never). A Castle trains the civilization's
+    /// unique units, is the strongest building, and keeps its owner in the game.
+    pub castle_priority: u8,
+    /// Priority of a Wonder when it wins the match (Wonder victory) and, at a third of it, as
+    /// an income building when very rich (0: never).
+    pub wonder_priority: u8,
     /// Tactical bonus per tile of progress toward a unit's objective, per 100 of its worth.
     pub progress: f32,
     /// Worth bonus for a battle that kills its target, per 100 of the target's worth.

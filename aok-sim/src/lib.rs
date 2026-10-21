@@ -63,9 +63,61 @@ pub struct SeatReport {
     pub age: String,
     pub ruins: u8,
     pub commands: u32,
+    /// How often the AI did things worth tracking: Castles and Wonders placed, Market hires,
+    /// Monks trained, relics donated, conversions tried.
+    pub uses: Uses,
     /// The AI's thinking time per turn, in milliseconds.
     pub mean_turn_ms: f64,
     pub max_turn_ms: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Uses {
+    pub castles: u32,
+    pub wonders: u32,
+    pub market_hires: u32,
+    pub monks: u32,
+    pub relics_donated: u32,
+    pub conversions: u32,
+}
+
+impl Uses {
+    fn count(&mut self, s: &aok_engine::state::GameState, data: &GameData, cmd: &Command) {
+        use aok_engine::data::building::BuildingKind;
+        match cmd {
+            Command::BuildBuilding {
+                kind: BuildingKind::Castle,
+                ..
+            } => self.castles += 1,
+            Command::BuildBuilding {
+                kind: BuildingKind::Wonder,
+                ..
+            } => self.wonders += 1,
+            Command::TrainUnit { building_id, kind } => {
+                if s.buildings
+                    .get(building_id)
+                    .is_some_and(|b| b.kind == BuildingKind::Market)
+                {
+                    self.market_hires += 1;
+                }
+                if data.units[kind].heal_amount > 0 {
+                    self.monks += 1;
+                }
+            }
+            Command::DonateRelic { .. } => self.relics_donated += 1,
+            Command::Convert { .. } => self.conversions += 1,
+            _ => {}
+        }
+    }
+
+    pub fn add(&mut self, o: &Uses) {
+        self.castles += o.castles;
+        self.wonders += o.wonders;
+        self.market_hires += o.market_hires;
+        self.monks += o.monks;
+        self.relics_donated += o.relics_donated;
+        self.conversions += o.conversions;
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -179,16 +231,21 @@ pub fn play_match(spec: &MatchSpec, map: &MapFile, data: &GameData, ai: &AiData)
             if spec.trace && !ends {
                 eprintln!("  r{round} p{seat}: {}", describe(&session.state, &cmd));
             }
-            if let Err(e) = session.submit(data, cmd.clone()) {
-                // A refused command changes nothing, so this is the state the AI chose it for.
-                match players[seat].refused(&session.state, data, &cmd) {
-                    Refusal::Hidden => report.hidden_refusals += 1,
-                    Refusal::Bug => report
-                        .failures
-                        .push(format!("round {round} seat {seat}: refused {cmd:?}: {e}")),
-                }
-                if ends {
-                    break;
+            let mut uses = Uses::default();
+            uses.count(&session.state, data, &cmd);
+            match session.submit(data, cmd.clone()) {
+                Ok(_) => report.per_seat[seat].uses.add(&uses),
+                Err(e) => {
+                    // A refused command changes nothing: this is the state the AI chose it for.
+                    match players[seat].refused(&session.state, data, &cmd) {
+                        Refusal::Hidden => report.hidden_refusals += 1,
+                        Refusal::Bug => report
+                            .failures
+                            .push(format!("round {round} seat {seat}: refused {cmd:?}: {e}")),
+                    }
+                    if ends {
+                        break;
+                    }
                 }
             }
             if ends || session.state.outcome.is_some() {

@@ -196,6 +196,15 @@ fn summarise(reports: &[MatchReport], seats: usize) {
             ))
         );
     }
+    let mut uses = vec![aok_sim::Uses::default(); seats];
+    for r in reports {
+        for (i, s) in r.per_seat.iter().enumerate() {
+            uses[i].add(&s.uses);
+        }
+    }
+    for (i, u) in uses.iter().enumerate() {
+        println!("seat {i} uses: {u:?}");
+    }
     for r in reports.iter().filter(|r| !r.failures.is_empty()) {
         println!("seed {} failures:", r.seed);
         for f in r.failures.iter().take(5) {

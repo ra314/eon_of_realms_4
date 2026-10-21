@@ -15,12 +15,13 @@ use crate::command::{Command, RelicSource};
 use crate::data::GameData;
 use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
-use crate::mutation::{apply_command_undoable, undo};
+use crate::mutation::{apply_command_undoable, undo, validate_command};
 use crate::prng::PrngState;
 use crate::query::hero_powers;
 use crate::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId};
 use crate::systems::hero::hero_civ;
 use crate::systems::manhattan;
+use crate::systems::monk::convert_chance;
 use crate::systems::movement::reachable_paths;
 
 /// Units within this many tiles of home count as home when gathering.
@@ -107,7 +108,20 @@ impl Tactics<'_> {
         let mut ok = true;
         let mut killed_bonus = 0.0;
         let mods_before: Vec<_> = self.own_stat_mods(belief);
+        let mut expected = 0.0;
         for c in cmds {
+            // A conversion is a dice roll the AI cannot see (§14.3): score it by its expected
+            // gain, the target's worth moving from the enemy to the AI, instead of one outcome.
+            if let Command::Convert { monk_id, target_id } = c {
+                if validate_command(belief, self.data, c).is_err() {
+                    ok = false;
+                    break;
+                }
+                let (m, t) = (&belief.units[monk_id], &belief.units[target_id]);
+                let p = convert_chance(belief, self.data, m, t).clamp(0, 100) as f32 / 100.0;
+                expected += p * 2.0 * unit_value(belief, self.data, t) / 100.0;
+                continue;
+            }
             let before_hp = attack_target_worth(belief, self.data, c);
             match apply_command_undoable(belief, self.data, c) {
                 Ok((_, u)) => {
@@ -124,8 +138,9 @@ impl Tactics<'_> {
                 }
             }
         }
-        let s =
-            ok.then(|| self.score(belief) + killed_bonus + self.buff_bonus(belief, &mods_before));
+        let s = ok.then(|| {
+            self.score(belief) + killed_bonus + expected + self.buff_bonus(belief, &mods_before)
+        });
         for u in undos.into_iter().rev() {
             undo(belief, u);
         }
@@ -169,6 +184,9 @@ impl Tactics<'_> {
     /// Where the unit should head: the objective when attacking (or, with no enemy known, one
     /// of the places to search, spread by unit), else home; the scout searches meanwhile.
     fn goal(&self, belief: &GameState, unit: UnitId, pos: TilePos) -> Option<TilePos> {
+        if let Some(g) = self.relic_goal(belief, unit, pos) {
+            return Some(g);
+        }
         let search = || {
             let n = self.plan.explore.len();
             (n > 0).then(|| self.plan.explore[unit.0 as usize % n])
@@ -187,6 +205,36 @@ impl Tactics<'_> {
                 (manhattan(pos, home) > HOME_RADIUS).then_some(home)
             }
         }
+    }
+
+    /// A Monk's own errand: a carried relic goes to the nearest own working Church with room
+    /// (home if none); otherwise the nearest relic lying on the map. A relic in a Church pays
+    /// gold every turn (REQUIREMENTS.md §10.2).
+    fn relic_goal(&self, belief: &GameState, unit: UnitId, pos: TilePos) -> Option<TilePos> {
+        let u = belief.units.get(&unit)?;
+        if self.data.units[&u.kind].heal_amount == 0 {
+            return None;
+        }
+        if u.carried_relic {
+            return belief
+                .buildings
+                .values()
+                .filter(|b| {
+                    b.owner == self.player
+                        && b.kind == BuildingKind::Church
+                        && b.is_working()
+                        && !b.has_relic
+                })
+                .map(|b| b.pos)
+                .min_by_key(|p| (manhattan(*p, pos), *p))
+                .or(self.plan.home);
+        }
+        belief
+            .map
+            .relics
+            .iter()
+            .copied()
+            .min_by_key(|p| (manhattan(*p, pos), *p))
     }
 
     /// (move, action) candidates, each a list of 1–2 commands, cheap-tested and capped.

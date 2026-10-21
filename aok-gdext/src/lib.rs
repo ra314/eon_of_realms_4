@@ -169,6 +169,30 @@ impl GameEngine {
         }
     }
 
+    /// Whether an AI seat is to act now (ARCHITECTURE.md §14.2).
+    #[func]
+    fn is_ai_turn(&self) -> bool {
+        self.inner.as_ref().is_some_and(Frontend::is_ai_turn)
+    }
+
+    /// Plays one command of the AI whose turn it is; call once per frame while `is_ai_turn`.
+    /// Returns `{"ok": bool, "error": String, "events": [...], "ended": bool}`: `ok` is false
+    /// when the engine refused the command (the AI moves on), `ended` once it ended its turn.
+    #[func]
+    fn ai_step(&mut self) -> GString {
+        let Some(step) = self.inner.as_mut().and_then(Frontend::ai_step) else {
+            return err_json("no AI turn");
+        };
+        let ended = step.command == aok_engine::command::Command::EndTurn && step.refused.is_none();
+        self.emit(&step.events);
+        gstr(json!({
+            "ok": step.refused.is_none(),
+            "error": step.refused,
+            "events": events_json(&step.events),
+            "ended": ended,
+        }))
+    }
+
     #[func]
     fn active_player(&self) -> i64 {
         self.inner

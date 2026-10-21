@@ -64,6 +64,11 @@ func submit(command) -> Dictionary:
 	return JSON.parse_string(engine.submit_command(JSON.stringify(command)))
 
 
+## Plays one command of the AI whose turn it is: {ok, error, events, ended}.
+func ai_step() -> Dictionary:
+	return JSON.parse_string(engine.ai_step())
+
+
 func view(viewer: int) -> Dictionary:
 	return JSON.parse_string(engine.get_view(viewer))
 

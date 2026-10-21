@@ -239,10 +239,18 @@ func _show_map(text: String) -> void:
 	_rebuild_players()
 
 
+## Seat controllers: a person, or the AI at a difficulty (REQUIREMENTS.md §13.3).
+const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"]]
+const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Attila"], ["Turtle (defensive)", "Turtle"]]
+## AI cheat presets: [label, income bonus, unit cap bonus] (REQUIREMENTS.md §13.3).
+const CHEATS := [["No cheats", 0, 0], ["Cheats: mild", 50, 2], ["Cheats: strong", 150, 5], ["Cheats: brutal", 300, 10]]
+
+
 func _rebuild_players() -> void:
 	var old := []
 	for row in player_rows.get_children():
-		old.append([row.get_child(1).selected, row.get_child(2).selected])
+		old.append([row.get_child(1).selected, row.get_child(2).selected,
+			row.get_child(3).selected, row.get_child(4).selected, row.get_child(5).selected])
 		row.queue_free()
 	for i in int(player_count.value):
 		var row := HBoxContainer.new()
@@ -262,7 +270,28 @@ func _rebuild_players() -> void:
 			team.add_item("Team %d" % t)
 		team.select(old[i][1] if i < old.size() else 0)
 		row.add_child(team)
+		# Seat 1 is a person by default, the others the AI.
+		var controller := _options(CONTROLLERS, old[i][2] if i < old.size() else (0 if i == 0 else 2))
+		row.add_child(controller)
+		var personality := _options(PERSONALITIES, old[i][3] if i < old.size() else 0)
+		row.add_child(personality)
+		var cheats := _options(CHEATS, old[i][4] if i < old.size() else 0)
+		row.add_child(cheats)
+		var ai_only := func(_index := 0):
+			var ai: bool = controller.selected != 0
+			personality.disabled = not ai
+			cheats.disabled = not ai
+		controller.item_selected.connect(ai_only)
+		ai_only.call()
 		player_rows.add_child(row)
+
+
+func _options(items: Array, selected: int) -> OptionButton:
+	var o := OptionButton.new()
+	for it in items:
+		o.add_item(it[0])
+	o.select(selected)
+	return o
 
 
 func _config() -> Dictionary:
@@ -270,11 +299,15 @@ func _config() -> Dictionary:
 	for row in player_rows.get_children():
 		if row.is_queued_for_deletion():
 			continue
+		var controller: int = row.get_child(3).selected
+		var ai := controller != 0
+		var cheats: Array = CHEATS[row.get_child(5).selected] if ai else CHEATS[0]
 		players.append({
 			"civ": Session.catalog.civs[row.get_child(1).selected].id,
-			"is_ai": false,
-			"personality": null,
-			"difficulty": null,
+			"is_ai": ai,
+			"personality": PERSONALITIES[row.get_child(4).selected][1] if ai else null,
+			"difficulty": CONTROLLERS[controller][1],
+			"ai_cheats": {"income_bonus": cheats[1], "unit_cap_bonus": cheats[2]},
 			"team": row.get_child(2).selected,
 		})
 	var seed := randi()

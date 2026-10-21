@@ -4,6 +4,7 @@
 //! `validate_command` and the engine's queries. Kept free of Godot types so it runs under
 //! `cargo test`.
 
+use aok_engine::ai::{AiData, AiPlayer};
 use aok_engine::command::{Command, CommandError, RelicSource, Resource};
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{MapFile, TilePos};
@@ -33,12 +34,25 @@ use aok_engine::systems::vision::unit_sight;
 use aok_engine::systems::{manhattan, target_tiles};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
-/// A live match and the data it runs on.
+/// The shipped AI weights (ARCHITECTURE.md §14.8).
+static AI: LazyLock<AiData> = LazyLock::new(AiData::shipped);
+
+/// A live match, the data it runs on, and an AI for each AI seat.
 pub struct Frontend {
     pub data: Arc<GameData>,
     pub session: GameSession,
+    pub ai: BTreeMap<PlayerId, AiPlayer>,
+}
+
+/// One AI command, as played by `Frontend::ai_step`.
+pub struct AiStep {
+    pub command: Command,
+    /// The engine refused it: something the AI could not see was in the way, or an AI bug.
+    pub refused: Option<String>,
+    pub events: Vec<GameEvent>,
 }
 
 impl Frontend {
@@ -53,7 +67,48 @@ impl Frontend {
             MapFile::from_json(MapId::new(map_id), map_text, &data).map_err(|e| e.to_string())?;
         let (state, events) = setup_match(config, &map, &data).map_err(|e| e.to_string())?;
         let session = GameSession::new(state, None);
-        Ok((Self { data, session }, events))
+        Ok((Self::with_ai(data, session), events))
+    }
+
+    fn with_ai(data: Arc<GameData>, session: GameSession) -> Self {
+        let ai = (0..session.state.players.len())
+            .map(|i| PlayerId(i as u8))
+            .filter_map(|p| AiPlayer::for_seat(&session.state, p, &AI).map(|a| (p, a)))
+            .collect();
+        Self { data, session, ai }
+    }
+
+    /// Whether the player to act now is an AI.
+    pub fn is_ai_turn(&self) -> bool {
+        self.session.state.outcome.is_none()
+            && self.ai.contains_key(&self.session.state.active_player)
+    }
+
+    /// Plays the AI's next command, if an AI is to act. Call once per frame while
+    /// `is_ai_turn` holds; the turn passes on with the AI's `EndTurn`. A refused command is
+    /// reported to the AI, which then moves on (ARCHITECTURE.md §14.2).
+    pub fn ai_step(&mut self) -> Option<AiStep> {
+        if !self.is_ai_turn() {
+            return None;
+        }
+        let player = self.session.state.active_player;
+        let ai = self.ai.get_mut(&player)?;
+        let command = ai.next_command(&self.session.state, &self.data);
+        match self.session.submit(&self.data, command.clone()) {
+            Ok(events) => Some(AiStep {
+                command,
+                refused: None,
+                events,
+            }),
+            Err(e) => {
+                ai.refused(&self.session.state, &self.data, &command);
+                Some(AiStep {
+                    command,
+                    refused: Some(e.to_string()),
+                    events: Vec::new(),
+                })
+            }
+        }
     }
 
     /// The whole action log: the save file (ARCHITECTURE.md §10).
@@ -64,7 +119,7 @@ impl Frontend {
     pub fn load(data: Arc<GameData>, bytes: &[u8]) -> Result<Self, String> {
         let log: ActionLog = serial::decode(bytes).map_err(|e| e.to_string())?;
         let session = GameSession::from_log(log, &data, None);
-        Ok(Self { data, session })
+        Ok(Self::with_ai(data, session))
     }
 
     pub fn submit(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
@@ -807,6 +862,57 @@ mod tests {
             garrison_bonus: false,
             experiments: ExperimentFlags::EMPTY,
         }
+    }
+
+    /// The menu's seat entries (frontend/menu/menu.gd `_config`) parse, cheats included.
+    #[test]
+    fn menu_ai_seats_parse() {
+        let mut v = serde_json::to_value(config()).unwrap();
+        v["player_configs"] = serde_json::json!([
+            {"ai_cheats": {"income_bonus": 0, "unit_cap_bonus": 0}, "civ": "BRITONS",
+             "difficulty": null, "is_ai": false, "personality": null, "team": 0},
+            {"ai_cheats": {"income_bonus": 150, "unit_cap_bonus": 5}, "civ": "FRANKS",
+             "difficulty": "Hard", "is_ai": true, "personality": "Turtle", "team": 0},
+        ]);
+        let cfg = parse_config(&v.to_string()).unwrap();
+        let ai = &cfg.player_configs[1];
+        assert!(ai.is_ai);
+        assert_eq!(ai.difficulty, Some(aok_engine::state::Difficulty::Hard));
+        assert_eq!(ai.ai_cheats.income_bonus, 150);
+    }
+
+    /// A human (seat 0) against an AI (seat 1): each human `EndTurn` hands the turn to the AI,
+    /// whose steps play out its turn and hand it back, with nothing refused.
+    #[test]
+    fn ai_seats_play_their_turns() {
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string("../Maps/arabia.txt").unwrap();
+        let mut cfg = config();
+        cfg.player_configs[1].is_ai = true;
+        cfg.player_configs[1].personality = Some(aok_engine::state::AiPersonality::Attila);
+        cfg.player_configs[1].difficulty = Some(aok_engine::state::Difficulty::Hard);
+        let mut f = Frontend::new_match(data, cfg, "arabia", &text).unwrap().0;
+        assert_eq!(f.ai.keys().copied().collect::<Vec<_>>(), [PlayerId(1)]);
+        for _ in 0..6 {
+            assert!(!f.is_ai_turn());
+            f.submit(Command::EndTurn).unwrap();
+            let mut steps = 0;
+            while f.is_ai_turn() {
+                let step = f.ai_step().expect("an AI turn");
+                assert!(
+                    step.refused.is_none(),
+                    "{:?}: {:?}",
+                    step.command,
+                    step.refused
+                );
+                steps += 1;
+                assert!(steps < 500, "the AI never ended its turn");
+            }
+            assert_eq!(f.session.state.active_player, PlayerId(0));
+        }
+        // A loaded save gets its AI back.
+        let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
+        assert!(loaded.ai.contains_key(&PlayerId(1)));
     }
 
     fn match_on(map: &str) -> Frontend {

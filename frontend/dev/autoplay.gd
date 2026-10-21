@@ -11,6 +11,8 @@ extends Node
 ##       [--preview]       open the battle preview for the first unit that can attack
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
+##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
+##                         turns play through the game screen as in a match
 ##       [--overview]      zoom out to the whole map before the screenshot
 ##       [--focus=X,Y]     centre the camera on tile (X, Y) before the screenshot
 ##       [--shot=out.png]  screenshot at the end
@@ -58,6 +60,8 @@ func _run() -> void:
 		"bonus_units": false, "garrison_bonus": false, "experiments": [],
 	}
 	var err := ""
+	if args.has("ai"):
+		_make_ai(config)
 	if args.has("random"):
 		var side := int(args.random)
 		var players := int(args.get("players", "2"))
@@ -65,6 +69,8 @@ func _run() -> void:
 		config.player_configs = []
 		for i in players:
 			config.player_configs.append({"civ": civs[i], "is_ai": false, "personality": null, "difficulty": null, "team": 0})
+		if args.has("ai"):
+			_make_ai(config)
 		var m := Session.generate_map(config.seed, side, side, players, args.get("style", "Continental"), true)
 		if not m.ok:
 			_fail("generate_map: " + str(m.error))
@@ -174,11 +180,26 @@ func _play_turn(game) -> void:
 	game._clear_selection()
 	game.end_turn()
 	await _frames(2)
+	var waited := 0
+	while game.ai_running and waited < 5000:
+		await _frames(1)
+		waited += 1
+	if game.ai_running:
+		_fail("the AI did not finish its turn")
 	if game.hud.overlay != null and game.view.outcome == null:
 		game.hud.close_overlay()
 		game.begin_turn()
 	print("day %d, player %d to move" % [int(game.view.round), game.viewer + 1])
 	_check(game)
+
+
+## The last seat becomes the AI, from --ai=DIFFICULTY[:PERSONALITY].
+func _make_ai(config: Dictionary) -> void:
+	var parts: PackedStringArray = args.ai.split(":")
+	var seat: Dictionary = config.player_configs[-1]
+	seat.is_ai = true
+	seat.difficulty = parts[0] if parts[0] != "" else "Medium"
+	seat.personality = parts[1] if parts.size() > 1 else "Ave"
 
 
 ## The move ending closest to a visible enemy unit; a random one if none is visible.

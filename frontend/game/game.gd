@@ -1,6 +1,7 @@
 extends Node
 ## The match screen: renders the engine's view for the player whose turn it is, turns clicks into
-## the commands the engine offers, and passes the turn between hotseat players.
+## the commands the engine offers, and passes the turn between hotseat players. AI seats play
+## their turns one command per frame, seen through the last human player's eyes.
 
 const TerrainLayer := preload("res://frontend/game/terrain_layer.gd")
 const Board := preload("res://frontend/game/board.gd")
@@ -32,6 +33,8 @@ var player_actions: Dictionary = {}
 ## Whose eyes the map is shown through: the active player once they begin their turn.
 var viewer := 0
 var busy := false
+## True while an AI seat plays its turn.
+var ai_running := false
 
 ## The selection: {"unit": id} or {"building": id}, with the engine's actions for it.
 var selection := {}
@@ -67,9 +70,19 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(FogLayer.BLACKMAP)
 	viewer = Session.engine.active_player()
 	refresh()
-	_focus_on_own()
-	fog.set_hidden(true)
-	hud.show_handoff(viewer, int(view.round))
+	var humans := _humans()
+	if Session.engine.is_ai_turn():
+		if not humans.is_empty():
+			viewer = humans[0]
+		refresh()
+		_focus_on_own()
+		_start_ai()
+	elif humans.size() > 1:
+		_focus_on_own()
+		fog.set_hidden(true)
+		hud.show_handoff(viewer, int(view.round))
+	else:
+		begin_turn()
 
 
 # --- Engine round trips ----------------------------------------------------------------------
@@ -89,7 +102,7 @@ func refresh() -> void:
 
 ## Sends an action's `command` (from the engine) and redraws.
 func submit_action(action: Dictionary) -> bool:
-	if busy or action.get("command") == null:
+	if busy or ai_running or action.get("command") == null:
 		return false
 	var r := Session.submit(action.command)
 	if not r.ok:
@@ -120,24 +133,63 @@ func _after(events: Array) -> void:
 
 
 func end_turn() -> void:
-	if busy:
+	if busy or ai_running:
 		return
 	_clear_selection()
 	var r := Session.submit("EndTurn")
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
 		return
-	var next := Session.engine.active_player()
+	_turn_passed()
+
+
+## Someone ended their turn: an AI plays next, or a human (after a hand-off screen when the
+## seat changes between humans).
+func _turn_passed() -> void:
 	view = Session.view(viewer)
 	if view.outcome != null:
 		refresh()
 		return
-	if next != viewer:
+	if Session.engine.is_ai_turn():
+		_start_ai()
+		return
+	var next := Session.engine.active_player()
+	if next != viewer and _humans().size() > 1:
 		fog.set_hidden(true)
 		hud.show_handoff(next, int(view.round))
 		viewer = next
 	else:
+		viewer = next
+		begin_turn()
+
+
+func _start_ai() -> void:
+	ai_running = true
+	_clear_selection()
+	refresh()
+	hud.show_toast("%s is playing" % player_name(Session.engine.active_player()))
+
+
+## One AI command per frame, so the screen follows its turn.
+func _process(_delta: float) -> void:
+	if not ai_running or busy:
+		return
+	var r := Session.ai_step()
+	if r.ended or not Session.engine.is_ai_turn():
+		ai_running = false
+		_turn_passed()
+		return
+	if not r.events.is_empty():
 		_after(r.events)
+
+
+## Seats a person plays, in seat order.
+func _humans() -> Array:
+	var out := []
+	for p in view.get("players", []):
+		if not p.get("is_ai", false):
+			out.append(int(p.id))
+	return out
 
 
 ## The next hotseat player is ready: show their view.
@@ -412,7 +464,8 @@ func _select_next_ready_unit() -> void:
 func player_name(p: int) -> String:
 	for pl in view.get("players", []):
 		if int(pl.id) == p:
-			return "Player %d (%s)" % [p + 1, pl.civ_name]
+			var who := ", AI" if pl.get("is_ai", false) else ""
+			return "Player %d (%s%s)" % [p + 1, pl.civ_name, who]
 	return "Player %d" % (p + 1)
 
 

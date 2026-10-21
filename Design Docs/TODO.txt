@@ -166,8 +166,8 @@ Design: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3. In order:
   [x] Incremental vision: per-tile sighting counts updated from the sight
       sources that changed (§8.2); content kinds as enums (§4.2). A long move
       is now ~37 us.
-  [ ] Undo journal for the AI's search (§14.4), with a random-play test that
-      apply-then-undo restores the identical state.
+  [x] Undo journal for the AI's search (§6.3b, §14.4), with a random-play test
+      that apply-then-undo restores the identical state. A search step is ~31 us.
   [ ] AI cheats in the engine: PlayerConfig.ai_cheats, income and unit cap
       (§14.12), the setup menu options, tests.
   [ ] ai/ foundations: belief_state() (§14.3), EnemyMemory, influence grids,

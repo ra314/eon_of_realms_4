@@ -2,7 +2,7 @@
 ## Requirements Document
 **Version:** 1.15 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.47, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.48, `BACKGROUND.md`
 
 ---
 

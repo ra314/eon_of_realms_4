@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.47 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.48 | **Status:** Complete; revised as implementation finds gaps
 
 **Companion documents:** `REQUIREMENTS.md` v1.15, `BACKGROUND.md`
 
@@ -44,7 +44,7 @@
 
 **Pure functions over state.** Combat, pathfinding, income, and cost computation take `&GameState` + `&GameData` and return results. They never mutate state.
 
-**Single mutation path.** All state changes go through `apply_command`. Nothing outside `mutation/` may write to `GameState`.
+**Single mutation path.** All state changes go through `apply_command` (or its undoable twin, §6.3b). Nothing outside `mutation/` may write to `GameState`, and inside it units, buildings, the tile grids and map features are written only through `GameState`'s recording accessors.
 
 **Determinism.** No floating-point arithmetic in game logic, except the float32 effective-stat step (§7.2), which reproduces the original exactly and uses only deterministic IEEE-754 operations. The PRNG state is part of `GameState`. Same initial state + same command sequence = byte-identical result on any machine. Every map or set in serialized state is a `BTreeMap`/`BTreeSet`.
 
@@ -108,6 +108,7 @@ aok-engine/src/
 ├── state/
 │   ├── mod.rs            # UnitId, BuildingId, PlayerId, TeamId, AttackTarget
 │   ├── game_state.rs     # GameState (root), MatchConfig, PlayerConfig, WonderTimer
+│   ├── journal.rs        # Journal, Change: the undo journal (§6.3b)
 │   ├── player_state.rs   # PlayerState: resources, age, techs, unit cap
 │   ├── map_state.rs      # MapState: 2D grid of TileState
 │   ├── unit_state.rs     # UnitInstance: id, kind, owner, hp, pos, ribbons, status
@@ -151,6 +152,7 @@ aok-engine/src/
 │   ├── commands.rs       # per-command check() (pure, shared with validate) and apply()
 │   ├── turn.rs           # start_of_turn(), end_turn()
 │   ├── setup.rs          # setup_match()
+│   ├── undo.rs           # apply_command_undoable(), undo(), Undo (§6.3b)
 │   ├── world.rs          # deaths, destruction, deactivate_dependents(), visibility, elimination
 │   ├── economy.rs        # construction, capture_dependents(), research, Market refresh
 │   └── units.rs          # activate_power(), convert(), merge()
@@ -671,6 +673,26 @@ impl GameSession {
 4. Returns the events.
 
 `GameEngine` (§13.1), `MatchServer` and each online client (§12.1) hold a `GameSession`. Tests and replays without recording call `apply_command` directly.
+
+### 6.3b Undo
+
+```rust
+// mutation/undo.rs
+pub fn apply_command_undoable(state: &mut GameState, data: &GameData, cmd: &Command)
+    -> Result<(Vec<GameEvent>, Undo), CommandError>
+pub fn undo(state: &mut GameState, undo: Undo)
+```
+
+The AI's search (§14.4) explores a branch by applying a command and taking it back, instead of copying the state. `apply_command_undoable` does what `apply_command` does and also returns an `Undo`; `undo` restores the state exactly, provided it is as that command left it. A branch of several commands is undone in reverse order.
+
+An `Undo` has two parts:
+
+- **A copy of the small parts**, taken before the command: the players (without their score histories, which only grow: their lengths are kept and the histories truncated back), `prng`, `round_number`, `active_player`, the id counters, `wonder_timers`, `outcome`, the message log's length, and the TC and Mill flag maps (§19.2). These are cheap to copy and written all over the mutation code.
+- **The journal** (`state/journal.rs`): while it records, every write to the large parts logs the value it replaced, as a `Change`. Units and buildings are logged per entity, the tile grids per slot, relics, Ruins and pickups per tile, and visibility per changed tile, sighting count and source list (§8.2). `undo` replays the changes backwards, then restores the copy.
+
+So that the journal sees every write, mutation code writes units, buildings, the tile grids and map features only through `GameState`'s accessors (`unit_mut`, `units_mut`, `insert_unit`, `remove_unit`, the building equivalents, `set_unit_tile`, `set_building_tile`, `set_relic`, `take_ruin`, `take_pickup`), never through the collections directly. The journal is `GameState.journal`, not saved and ignored by equality; it records only inside `apply_command_undoable`, so normal play pays a branch per write. `terrain`, `resource_tiles`, `fish` and `config` never change during a match.
+
+`random_play` enforces the rule: before every command it checks that the undoable path leaves the same state as `apply_command` and that `undo` restores the original, sight indexes included, and it unwinds each whole turn in reverse. A write that bypasses the accessors shows up there as a state that undo cannot restore.
 
 ### 6.4 Turn Lifecycle
 
@@ -1399,9 +1421,9 @@ The runner checks the discipline (§14.9): with `--fog-check` it re-decides a sa
 
 The tactical search explores branches by copying a belief state and applying commands to the copy. Each branch owns its copy; nothing is undone.
 
-On the worst-case benchmark state (§25.4) a copy costs about 50 µs and a simulated move about 37 µs, now that vision is incremental (§8.2): the copy is more than half of each search step. The copy is mostly the dense tile grids (~16 µs), visibility and the unit table. So branches will be undone instead of copied: an **undo journal** records the previous value of everything a command writes, and undoing replays it backwards (planned; TODO.txt §2). Its test: in random play, applying then undoing every command must give back the identical state.
+The search works on one belief state per decision (§14.3) and explores branches by applying commands to it and undoing them (§6.3b), instead of copying the state per branch. On the worst-case benchmark state (§25.4) one step costs about 31 µs (apply, then undo) against 87 µs (copy, then apply): a copy is about 47 µs, mostly the dense tile grids, visibility and the unit table.
 
-Until then, and alongside it:
+To keep the number of steps down:
 
 - candidates are pre-scored with pure functions (battle preview §8.3, reachable tiles §8.1, influence grids §14.6) at microsecond cost, and only the best `AiSearch::simulate_top` per unit are simulated.
 
@@ -2304,7 +2326,9 @@ In `aok-engine/tests/fixtures/`:
 | `state/clone` | < 0.2 ms | ~50 µs |
 | `command/end_turn` (EndTurn + the next StartOfTurn, through `GameSession::submit`) | < 16 ms | ~50 µs |
 | `command/long_move` (through `GameSession::submit`) | < 16 ms | ~45 µs |
-| `command/long_move_apply_only` (`apply_command` on a copy, as the AI simulates) | none | ~37 µs |
+| `command/long_move_apply_only` (`apply_command` on a fresh copy) | none | ~37 µs |
+| `search/copy_and_apply` (a search step by copying: copy, then apply the long move) | none | ~87 µs |
+| `search/apply_and_undo` (a search step by undo: apply the long move undoably, then undo, §6.3b) | none | ~31 µs |
 | `serialize/round_trip` (bincode encode + decode) | < 5 ms | ~2.4 ms |
 | `replay/backward_step_N_entries` (`replay_to` over a 20-round log) | none | ~1.1 ms per entry |
 

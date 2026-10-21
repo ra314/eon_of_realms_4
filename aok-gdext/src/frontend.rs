@@ -269,7 +269,7 @@ impl Frontend {
             "ribbons": ribbons(u, rec),
             "battles": u.battles_entered,
             "category": rec.category,
-            "abilities": rec.abilities.iter().map(|a| pretty(&enum_str(&a))).collect::<Vec<_>>(),
+            "abilities": rec.abilities.iter().map(|a| enum_str(&a)).collect::<Vec<_>>(),
             "has_moved": u.has_moved,
             "has_acted": u.has_acted,
             "newly_trained": u.is_newly_trained,
@@ -624,7 +624,8 @@ pub fn events_json(events: &[GameEvent]) -> Value {
     )
 }
 
-/// The static records the frontend shows: unit, building, terrain, tech and civ tables.
+/// The static records the frontend shows: unit, building, terrain, tech and civ tables, and the
+/// library text.
 pub fn catalog(data: &GameData) -> Value {
     json!({
         "units": data.units.values().collect::<Vec<_>>(),
@@ -633,6 +634,8 @@ pub fn catalog(data: &GameData) -> Value {
         "techs": data.techs.values().collect::<Vec<_>>(),
         "civs": data.civs.keys().map(|c| json!({"id": c.as_str(), "name": pretty(c.as_str())})).collect::<Vec<_>>(),
         "map_styles": MapStyle::ALL.iter().map(|s| json!({"id": enum_id(s), "name": s.name()})).collect::<Vec<_>>(),
+        "hero_powers": &data.hero_powers,
+        "library": &data.library,
     })
 }
 

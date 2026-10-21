@@ -9,6 +9,7 @@ extends Node
 ##       [--select=KIND]   select the viewer's first unit of KIND (e.g. VILLAGER) or building
 ##       [--build]         with --select=VILLAGER: open the first building with several spots
 ##       [--preview]       open the battle preview for the first unit that can attack
+##       [--library=PAGE]  open the Great Library at PAGE (e.g. KNIGHTS; "" for its opening)
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
 ##       [--overview]      zoom out to the whole map before the screenshot
@@ -97,6 +98,8 @@ func _run() -> void:
 					break
 	if args.has("preview"):
 		_preview(game)
+	if args.has("library"):
+		game.hud.show_library(args.library)
 	if args.has("focus"):
 		var xy: PackedStringArray = args.focus.split(",")
 		game.camera.bounds = Rect2()

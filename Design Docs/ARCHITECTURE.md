@@ -1888,6 +1888,7 @@ Static data lives in RON files under `aok-engine/data/`, one file per table, loa
 | `ruins.ron`         | `RuinTable`: outcome weights, rewards, follower per age (§12.2) | by hand             |
 | `events.ron`        | `EventTable`: chance, first round, events (§12.1)               | by hand             |
 | `scoring.ron`       | `ScoreWeights` (§13.4)                                          | by hand             |
+| `library.ron`       | `Library`: the original's encyclopedia and descriptive text (below) | generated       |
 
 Naval records (REQUIREMENTS.md §17) will live in the same files, tagged `experiment: Some(NAVAL)`, and are filtered out at load when `NAVAL` is off (§4.3).
 
@@ -1900,6 +1901,8 @@ Naval records (REQUIREMENTS.md §17) will live in the same files, tagged `experi
 - It checks its assumptions about the CSVs as it goes, for example that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one).
 
 From then on the RON files are the source: they are edited by hand and never regenerated over (the script refuses to overwrite them without `--force`). The script is kept for reference and is not run by the build or CI.
+
+**Library.** `library.ron` is display text only; no rule reads it. It holds the original's "Great Library" articles (by section: units, buildings, technologies, civilizations, heroes, ages, great conquests, miscellaneous essays) and which article each unit, building, tech, civ and age shows, plus each tech's effect line and blurb, each civ's bonus line, the Age Up quotes, hero power descriptions, special ability names with descriptions, and match setting descriptions. `tools/library_to_ron.py` wrote the first draft from `Design Docs/ROM Findings/game_text.md`: the ROM stores articles untitled and unordered, so the script maps paragraphs to the ROM's index of titles by hand. The ROM has no ability descriptions (ours, from REQUIREMENTS.md §7.4) and no article for Spearmen, Faith or Sanctity. Load validation checks every key and article reference; the catalog sends the library to the frontend (`frontend/library_view.gd`), which shows it as a browsable library, as tooltips (techs, abilities, hero powers, civs, match settings) and as "Library" / "?" buttons beside the selection and its train and research options.
 
 **Divergences.** A value that differs from the ROM carries a `// DIVERGENCE §18 #n` comment in the RON (REQUIREMENTS.md §18).
 

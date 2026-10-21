@@ -8,6 +8,7 @@ pub mod building;
 pub mod civ;
 mod flags;
 pub mod hero_power;
+pub mod library;
 pub mod map;
 pub mod map_gen;
 pub mod random;

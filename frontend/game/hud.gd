@@ -53,11 +53,13 @@ func _build_top_bar() -> void:
 	h.add_theme_constant_override("separation", 18)
 	bar.add_child(h)
 	top_player = Ui.label("", 18)
+	top_player.mouse_filter = Control.MOUSE_FILTER_PASS
 	h.add_child(top_player)
 	top_day = Ui.label("", 18)
 	h.add_child(top_day)
 	var age := Ui.icon_label(Art.tex("res://Assets/Icons/UI_Icon_Popup_Age.png"), "", 18)
 	top_age = age.get_child(1)
+	top_age.mouse_filter = Control.MOUSE_FILTER_PASS
 	h.add_child(age)
 	var food := Ui.icon_label(Art.icon("Food_Income"), "", 18)
 	top_food = food.get_child(1)
@@ -100,8 +102,10 @@ func update_top(view: Dictionary, actions: Dictionary) -> void:
 	var me: Dictionary = view.players[int(view.viewer)]
 	top_player.text = "Player %d — %s" % [int(me.id) + 1, me.civ_name]
 	top_player.add_theme_color_override("font_color", Art.player_color(int(me.id)).lightened(0.3))
+	top_player.tooltip_text = LibraryView.wrap_text(LibraryView.civ_bonuses(me.civ))
 	top_day.text = "Day %d" % int(view.round)
 	top_age.text = "%s Age (%d techs)" % [me.age, int(me.techs_this_age)]
+	top_age.tooltip_text = LibraryView.wrap_text(LibraryView.age_quote(me.age))
 	var inc: Dictionary = me.income if me.income else {"food": 0, "gold": 0}
 	top_food.text = "%d  (+%d)" % [int(me.food), int(inc.food)]
 	top_gold.text = "%d  (+%d)" % [int(me.gold), int(inc.gold)]
@@ -205,16 +209,57 @@ func _section(title: String) -> void:
 	side_box.add_child(l)
 
 
-func _action_button(text: String, action: Dictionary, tooltip := "") -> Button:
+## A button that submits `action`. With a library `page`, a "?" beside it opens that page.
+func _action_button(text: String, action: Dictionary, tooltip := "", page := "") -> Button:
 	var b := Ui.button(text)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var err = action.get("error")
 	b.disabled = err != null
-	b.tooltip_text = tooltip if err == null else (tooltip + ("\n" if tooltip != "" else "") + str(err))
+	b.tooltip_text = tooltip if err == null else (tooltip + ("\n\n" if tooltip != "" else "") + str(err))
 	b.pressed.connect(func(): game.submit_action(action))
-	side_box.add_child(b)
+	if page == "":
+		side_box.add_child(b)
+		return b
+	var row := HBoxContainer.new()
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(b)
+	row.add_child(_library_button("?", page))
+	side_box.add_child(row)
 	return b
+
+
+func _library_button(text: String, page: String) -> Button:
+	var b := Ui.button(text)
+	b.custom_minimum_size.x = 36
+	b.tooltip_text = "Read about it in the Great Library"
+	b.pressed.connect(show_library.bind(page))
+	return b
+
+
+## "Library: <title>" under the selection's stats, when it has a library page.
+func _library_link(page: String) -> void:
+	if page == "" or not LibraryView.pages().has(page):
+		return
+	var b := _library_button("Library: " + LibraryView.pages()[page].title, page)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.tooltip_text = LibraryView.page_excerpt(page)
+	side_box.add_child(b)
+
+
+## The unit's special abilities, each with its description as a tooltip.
+func _abilities(ids: Array) -> void:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_child(Ui.label("Abilities:", 13))
+	for id in ids:
+		var l := Ui.label(LibraryView.ability_name(id), 13)
+		l.add_theme_color_override("font_color", Ui.PANEL_BORDER)
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.mouse_default_cursor_shape = Control.CURSOR_HELP
+		l.tooltip_text = LibraryView.wrap_text(LibraryView.ability_text(id))
+		flow.add_child(l)
+	side_box.add_child(flow)
 
 
 func _hint(text: String) -> void:
@@ -245,7 +290,8 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	extra.append("%s on %s" % [str(u.category), game.pretty(terrain)])
 	_hint(", ".join(extra))
 	if not u.abilities.is_empty():
-		_hint("Abilities: " + ", ".join(PackedStringArray(u.abilities)))
+		_abilities(u.abilities)
+	_library_link(LibraryView.unit_page(u.kind))
 	if not acts.has("moves"):
 		return
 	var hints := PackedStringArray()
@@ -264,7 +310,9 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	if not acts.powers.is_empty():
 		_section("Hero Powers")
 		for p in acts.powers:
-			var tip := "Affects %d unit(s)" % p.affected.size() if p.error == null else ""
+			var tip := LibraryView.wrap_text(LibraryView.hero_power_text(p.name))
+			if p.error == null:
+				tip += "\n\nAffects %d unit(s)" % p.affected.size()
 			_action_button(p.name, p, tip)
 	if not acts.others.is_empty():
 		_section("Actions")
@@ -295,12 +343,14 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 		stats.append(["Gold_Income", int(b.gold_income)])
 	_stats(stats)
 	_hint("On " + game.pretty(terrain))
+	_library_link(LibraryView.building_page(b.kind))
 	if not acts.has("train"):
 		return
 	if not acts.train.is_empty():
 		_section("Train")
 		for t in acts.train:
-			var btn := _action_button("%s — %s" % [t.name, Ui.cost_text(t.cost)], t)
+			var page := LibraryView.unit_page(t.kind)
+			var btn := _action_button("%s — %s" % [t.name, Ui.cost_text(t.cost)], t, LibraryView.page_excerpt(page), page)
 			btn.icon = Art.unit_texture(t.kind, b.civ)
 			btn.expand_icon = true
 			btn.custom_minimum_size = Vector2(0, 44)
@@ -311,7 +361,8 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 			var label := "%s — %s" % [r.name, Ui.cost_text(r.cost)]
 			if r.pending:
 				label = r.name + " (in progress)"
-			_action_button(label, r, "%s Age" % r.age)
+			var tip := "%s Age\n%s" % [r.age, LibraryView.tech_tooltip(r.tech)]
+			_action_button(label, r, tip, LibraryView.tech_page(r.tech))
 	var done: Array = acts.research.filter(func(r): return r.researched)
 	if not done.is_empty():
 		_hint("Researched: " + ", ".join(PackedStringArray(done.map(func(r): return r.name))))
@@ -534,7 +585,19 @@ func show_game_menu() -> void:
 			if err != "":
 				show_toast(err, true))
 		v.add_child(load_button)
+	var library := Ui.button("Great Library")
+	library.pressed.connect(show_library.bind(""))
+	v.add_child(library)
 	var quit := Ui.button("Quit to Main Menu")
 	quit.pressed.connect(Session.goto_menu)
 	v.add_child(quit)
 	resume.grab_focus.call_deferred()
+
+
+## The Great Library over the game, open at `page`; it replaces any other overlay.
+func show_library(page: String) -> void:
+	close_overlay()
+	var lib := LibraryView.make(page)
+	lib.closed.connect(func(): overlay = null)
+	overlay = lib
+	add_child(lib)

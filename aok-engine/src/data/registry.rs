@@ -4,6 +4,7 @@ use super::age::AgeAdvanceRecord;
 use super::building::{BuildingCategory, BuildingKind, BuildingRecord, MarketPool};
 use super::civ::{CivRecord, CostModifierTarget};
 use super::hero_power::{HeroPowerRecord, PowerEffect};
+use super::library::Library;
 use super::random::{EventTable, RandomEventEffect, RuinTable};
 use super::score::ScoreWeights;
 use super::tech::{
@@ -32,6 +33,7 @@ pub struct DataSources<'a> {
     pub ruins: &'a str,
     pub events: &'a str,
     pub scoring: &'a str,
+    pub library: &'a str,
 }
 
 impl DataSources<'static> {
@@ -48,6 +50,7 @@ impl DataSources<'static> {
         ruins: include_str!("../../data/ruins.ron"),
         events: include_str!("../../data/events.ron"),
         scoring: include_str!("../../data/scoring.ron"),
+        library: include_str!("../../data/library.ron"),
     };
 }
 
@@ -81,6 +84,8 @@ pub struct GameData {
     /// indices are stable (ARCHITECTURE.md §8.10).
     pub market_pools: [MarketPool; 4],
     pub score: ScoreWeights,
+    /// Display text only (`library.rs`).
+    pub library: Library,
 }
 
 impl GameData {
@@ -184,6 +189,7 @@ impl GameData {
             events: parse("events.ron", src.events)?,
             market_pools,
             score: parse("scoring.ron", src.scoring)?,
+            library: parse("library.ron", src.library)?,
         };
         data.validate(&mut problems);
         if problems.is_empty() {
@@ -209,6 +215,7 @@ impl GameData {
         self.validate_civs(p);
         self.validate_tables(p);
         self.validate_costs(p);
+        self.validate_library(p);
     }
 
     fn validate_terrain(&self, p: &mut Vec<String>) {
@@ -592,6 +599,67 @@ impl GameData {
             }
         }
         points
+    }
+
+    /// Every library key names a loaded record and every article reference exists.
+    fn validate_library(&self, p: &mut Vec<String>) {
+        let lib = &self.library;
+        let ctx = "library.ron";
+        let mut ids = BTreeSet::new();
+        for a in &lib.articles {
+            if !ids.insert(a.id.as_str()) {
+                p.push(format!("{ctx}: article {} listed twice", a.id));
+            }
+            if a.paragraphs.is_empty() {
+                p.push(format!("{ctx}: article {} is empty", a.id));
+            }
+        }
+        let mut check_article = |id: &str, what: &str| {
+            if !ids.contains(id) {
+                p.push(format!("{ctx}: {what}: missing article {id}"));
+            }
+        };
+        for (unit, article) in &lib.units {
+            check_article(article, unit.as_str());
+        }
+        for (kind, article) in &lib.buildings {
+            check_article(article, &format!("{kind:?}"));
+        }
+        for (tech, text) in &lib.techs {
+            if let Some(article) = &text.article {
+                check_article(article, tech.as_str());
+            }
+        }
+        for (civ, text) in &lib.civs {
+            check_article(&text.article, civ.as_str());
+        }
+        for (age, text) in &lib.ages {
+            check_article(&text.article, &format!("{age:?}"));
+        }
+        for unit in lib.units.keys() {
+            self.check_unit(unit, ctx, p);
+        }
+        let kinds: Vec<BuildingKind> = lib.buildings.keys().copied().collect();
+        self.check_buildings(&kinds, ctx, p);
+        for tech in lib.techs.keys() {
+            if !self.techs.contains_key(tech) {
+                p.push(format!("{ctx}: missing tech {tech}"));
+            }
+        }
+        for civ in lib.civs.keys() {
+            self.check_civ(civ, ctx, p);
+        }
+        let powers: BTreeSet<&str> = self
+            .hero_powers
+            .values()
+            .flatten()
+            .map(|h| h.name.as_str())
+            .collect();
+        for name in lib.hero_powers.keys() {
+            if !powers.contains(name.as_str()) {
+                p.push(format!("{ctx}: missing hero power {name}"));
+            }
+        }
     }
 
     fn check_unit(&self, kind: &UnitKind, ctx: &str, p: &mut Vec<String>) -> Option<&UnitRecord> {

@@ -3,12 +3,13 @@ extends Control
 ## Hotseat only for now: there is no AI yet (ARCHITECTURE.md §14).
 
 const AGES := ["Dark", "Feudal", "Castle", "Imperial"]
+## [label, config value, library setting key]
 const VICTORIES := [
-	["Conquest", {"Conquest": null}],
-	["Wonder (15 days)", {"Wonder": {"rounds_required": 15}}],
-	["Time Limit: 25 days", {"TimeLimit": {"rounds": 25}}],
-	["Time Limit: 35 days", {"TimeLimit": {"rounds": 35}}],
-	["Time Limit: 45 days", {"TimeLimit": {"rounds": 45}}],
+	["Conquest", {"Conquest": null}, "victory_Conquest"],
+	["Wonder (15 days)", {"Wonder": {"rounds_required": 15}}, "victory_Wonder"],
+	["Time Limit: 25 days", {"TimeLimit": {"rounds": 25}}, "victory_TimeLimit"],
+	["Time Limit: 35 days", {"TimeLimit": {"rounds": 35}}, "victory_TimeLimit"],
+	["Time Limit: 45 days", {"TimeLimit": {"rounds": 45}}, "victory_TimeLimit"],
 ]
 ## Sizes offered for random maps (the original's maps are at most 50 × 50).
 const RANDOM_SIZES := [["Small (32 × 32)", 32], ["Medium (50 × 50)", 50], ["Large (75 × 75)", 75], ["Huge (100 × 100)", 100]]
@@ -149,11 +150,13 @@ func _ready() -> void:
 	age_option = OptionButton.new()
 	for a in AGES:
 		age_option.add_item(a + " Age")
+	_describe_choices(age_option, AGES.map(func(a): return "age_" + a))
 	grid.add_child(age_option)
 	grid.add_child(Ui.label("Victory"))
 	victory_option = OptionButton.new()
 	for v in VICTORIES:
 		victory_option.add_item(v[0])
+	_describe_choices(victory_option, VICTORIES.map(func(v): return v[2]))
 	grid.add_child(victory_option)
 
 	var opts := GridContainer.new()
@@ -167,6 +170,7 @@ func _ready() -> void:
 		var c := CheckBox.new()
 		c.text = o[1]
 		c.button_pressed = o[2]
+		c.tooltip_text = LibraryView.wrap_text(LibraryView.setting_text(o[0]))
 		opts.add_child(c)
 		checks[o[0]] = c
 
@@ -188,6 +192,9 @@ func _ready() -> void:
 	load_button.add_child(load_menu)
 	load_button.pressed.connect(_on_load_pressed.bind(load_button))
 	buttons.add_child(load_button)
+	var library := Ui.button("Great Library")
+	library.pressed.connect(func(): add_child(LibraryView.make()))
+	buttons.add_child(library)
 	var quit := Ui.button("Quit")
 	quit.pressed.connect(func(): get_tree().quit())
 	buttons.add_child(quit)
@@ -195,6 +202,18 @@ func _ready() -> void:
 	random_seed = randi()
 	map_option.select(maps.find("arabia") + 1)
 	_on_map_selected(map_option.selected)
+
+
+## Tooltips from the library for an option list's items and for the button itself, which shows
+## the selected item's. `keys` are setting keys, or civ ids when `civs` is set.
+func _describe_choices(option: OptionButton, keys: Array, civs := false) -> void:
+	var text := func(i: int) -> String:
+		var t := LibraryView.civ_bonuses(keys[i]) if civs else LibraryView.setting_text(keys[i])
+		return LibraryView.wrap_text(t)
+	for i in keys.size():
+		option.set_item_tooltip(i, text.call(i))
+	option.item_selected.connect(func(i): option.tooltip_text = text.call(i))
+	option.tooltip_text = text.call(max(option.selected, 0))
 
 
 func _is_random() -> bool:
@@ -253,7 +272,9 @@ func _rebuild_players() -> void:
 		var civ := OptionButton.new()
 		for c in Session.catalog.civs:
 			civ.add_item(c.name)
+		_describe_choices(civ, Session.catalog.civs.map(func(c): return c.id), true)
 		civ.select(old[i][0] if i < old.size() else i % civ.item_count)
+		civ.item_selected.emit(civ.selected)
 		civ.custom_minimum_size = Vector2(180, 0)
 		row.add_child(civ)
 		var team := OptionButton.new()

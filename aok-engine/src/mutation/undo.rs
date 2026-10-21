@@ -99,14 +99,41 @@ pub fn apply_command_undoable(
     cmd: &Command,
 ) -> Result<(Vec<GameEvent>, Undo), CommandError> {
     let checked = commands::check(state, data, cmd)?;
+    Ok(recorded(state, |state, events| {
+        commands::apply(state, data, cmd, checked, events)
+    }))
+}
+
+/// `apply_command_undoable` for a `MoveUnit`, leaving out what the unit sees from its new tile:
+/// the map stays as it was until `reveal` (a player's move before they confirm it, REQUIREMENTS.md
+/// §7.8). Followed by `reveal`, the state is the one `apply_command` leaves.
+pub fn apply_move_unseen(
+    state: &mut GameState,
+    data: &GameData,
+    cmd: &Command,
+) -> Result<(Vec<GameEvent>, Undo), CommandError> {
+    let Command::MoveUnit { unit_id, path } = cmd else {
+        return apply_command_undoable(state, data, cmd);
+    };
+    commands::check(state, data, cmd)?;
+    Ok(recorded(state, |state, events| {
+        commands::move_unit_unseen(state, data, *unit_id, path, events)
+    }))
+}
+
+/// Runs `f` with the journal recording; returns its events and the `Undo` for it.
+fn recorded(
+    state: &mut GameState,
+    f: impl FnOnce(&mut GameState, &mut Vec<GameEvent>),
+) -> (Vec<GameEvent>, Undo) {
     let base = Base::take(state);
     state.journal.changes.clear();
     state.journal.recording = true;
     let mut events = Vec::new();
-    commands::apply(state, data, cmd, checked, &mut events);
+    f(state, &mut events);
     state.journal.recording = false;
     let changes = std::mem::take(&mut state.journal.changes);
-    Ok((events, Undo { base, changes }))
+    (events, Undo { base, changes })
 }
 
 /// Takes back the command `undo` came from. The state must be as that command left it.

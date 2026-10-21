@@ -26,6 +26,8 @@ var table: Dictionary
 var cell: int
 var width := 0
 var height := 0
+## The map wraps east–west: tiles off the left edge are those of the right edge.
+var wrap_x := false
 var tiles: Array = []
 ## [destination rect, atlas region] per draw, built once.
 var _draws: Array = []
@@ -37,6 +39,7 @@ func build(terrain: Dictionary) -> void:
 	cell = int(table.cell)
 	width = int(terrain.width)
 	height = int(terrain.height)
+	wrap_x = terrain.get("wrap_x", false)
 	tiles = terrain.tiles
 	_draws.clear()
 	for y in height:
@@ -50,6 +53,8 @@ func build(terrain: Dictionary) -> void:
 
 
 func terrain_at(p: Vector2i) -> String:
+	if wrap_x and width > 0:
+		p.x = posmod(p.x, width)
 	if p.x < 0 or p.y < 0 or p.x >= width or p.y >= height:
 		return ""
 	return tiles[p.y * width + p.x]

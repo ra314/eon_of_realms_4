@@ -14,6 +14,14 @@ var unit_nodes := {}
 var highlights := {}
 var selected_tile := Vector2i(-1, -1)
 var hover_tile := Vector2i(-1, -1)
+## [x, y] tiles shown for a moment, fading out: how far a unit that is done would reach.
+var flash_tiles: Array = []
+var flash_color := Color.WHITE
+var flash_alpha := 0.0:
+	set(a):
+		flash_alpha = a
+		queue_redraw()
+var _flash_tween: Tween
 
 
 static func key(x, y) -> String:
@@ -61,6 +69,16 @@ func set_highlights(h: Dictionary) -> void:
 	queue_redraw()
 
 
+func flash(tiles: Array, color: Color) -> void:
+	if _flash_tween:
+		_flash_tween.kill()
+	flash_tiles = tiles
+	flash_color = color
+	flash_alpha = 1.0
+	_flash_tween = create_tween()
+	_flash_tween.tween_property(self, "flash_alpha", 0.0, 0.9).set_delay(0.6)
+
+
 func _draw() -> void:
 	if view.is_empty():
 		return
@@ -83,6 +101,11 @@ func _draw() -> void:
 		var c: Color = highlights[k]
 		draw_rect(r, Color(c, 0.35))
 		draw_rect(r, Color(c, 0.9), false, 2.0)
+	if flash_alpha > 0.0:
+		for t in flash_tiles:
+			var r := Rect2(int(t[0]) * T, int(t[1]) * T, T, T).grow(-2)
+			draw_rect(r, Color(flash_color, 0.3 * flash_alpha))
+			draw_rect(r, Color(flash_color, 0.8 * flash_alpha), false, 2.0)
 	if hover_tile.x >= 0:
 		draw_rect(Rect2(hover_tile * T, Vector2(T, T)), Color(1, 1, 1, 0.5), false, 2.0)
 	if selected_tile.x >= 0:
@@ -108,6 +131,9 @@ func _building(b: Dictionary, font: Font) -> void:
 	if tex != null:
 		draw_texture_rect(tex, rect, false, mod)
 	draw_rect(rect.grow(-1), color, false, 2.0)
+	# Town Center walls: one stone ring per level.
+	for i in int(b.get("walls", 0)):
+		draw_rect(rect.grow(-3 - 3 * i), Color("b8b0a0"), false, 2.0)
 	# HP bar along the bottom.
 	var bar := Rect2(rect.position + Vector2(4, rect.size.y - 8), Vector2(rect.size.x - 8, 5))
 	draw_rect(bar, Color(0, 0, 0, 0.6))

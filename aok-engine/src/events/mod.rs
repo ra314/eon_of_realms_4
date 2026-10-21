@@ -58,12 +58,25 @@ pub enum GameEvent {
 /// Hooks for the frontend's audio (REQUIREMENTS.md §16.4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AudioEvent {
-    UnitAttack { attacker_kind: UnitKind },
-    UnitDeath { unit_kind: UnitKind },
-    BuildingDestroy { building_kind: BuildingKind },
+    UnitAttack {
+        attacker_kind: UnitKind,
+    },
+    UnitDeath {
+        unit_kind: UnitKind,
+    },
+    BuildingDestroy {
+        building_kind: BuildingKind,
+    },
+    /// A Tower, Castle or Town Center fires (building attacks option).
+    BuildingAttack {
+        building_kind: BuildingKind,
+    },
     AgeAdvance,
     ResearchComplete,
-    HeroPowerActivate { civ: CivId, power_index: u8 },
+    HeroPowerActivate {
+        civ: CivId,
+        power_index: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

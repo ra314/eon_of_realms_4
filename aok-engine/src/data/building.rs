@@ -61,6 +61,11 @@ pub struct BuildingRecord {
     pub garrison_atk_pct: u8,
     /// The ROM's `attack_range_bonus`; read only with `MatchConfig.garrison_bonus`.
     pub garrison_range_bonus: u8,
+    /// ATK of the building's own shot; read only with `MatchConfig.building_attacks`
+    /// (DIVERGENCE §18 #27). The ROM has no such value; 0 = the building never fires.
+    pub attack_stat: u32,
+    /// The ROM's `attack_range` (3 for Tower, Castle and Town Center).
+    pub attack_range: u8,
     /// 1 = 1×1, 2 = 2×2.
     pub footprint: u8,
     /// The terrain `buildings_allowed` flag it needs; `None`: no terrain check (Mill, Tower,

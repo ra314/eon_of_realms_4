@@ -1,16 +1,15 @@
 //! Building rules (REQUIREMENTS.md §5, ARCHITECTURE.md §8.9, §8.10, §19.1): placement, training
 //! offers and Market offers.
 
-use super::manhattan;
 use crate::data::building::{BuildingKind, BuildingRecord};
 use crate::data::map::{ResourceTileKind, TilePos};
 use crate::data::tech::TechEffect;
 use crate::data::unit::Ability;
-use crate::data::{GameData, UnitKind};
-use crate::modifier::{CostKind, effective_cost};
+use crate::data::{Age, GameData, ResourceCost, UnitKind};
+use crate::modifier::{CostKind, demolish_refund, effective_cost};
 use crate::prng::PrngState;
 use crate::state::{
-    BuildingInstance, GameState, MarketOffer, MatchMode, PlayerId, VisibilityState,
+    BuildingId, BuildingInstance, GameState, MarketOffer, MatchMode, PlayerId, VisibilityState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -167,7 +166,7 @@ pub fn site_valid(
         let diagonal = kind == BuildingKind::Tower;
         let beside = completed_tcs
             .iter()
-            .any(|tc| is_beside(tc.pos, pos, diagonal));
+            .any(|tc| is_beside(state, tc.pos, pos, diagonal));
         if !beside {
             return Err(PlacementError::NotBesideTownCenter);
         }
@@ -176,7 +175,7 @@ pub fn site_valid(
     match kind {
         BuildingKind::Farm => {
             let mill = state.buildings.values().filter(own).any(|b| {
-                b.kind == BuildingKind::Mill && b.is_complete && is_beside(b.pos, pos, false)
+                b.kind == BuildingKind::Mill && b.is_complete && is_beside(state, b.pos, pos, false)
             });
             if !mill {
                 return Err(PlacementError::NotBesideMill);
@@ -193,10 +192,12 @@ pub fn site_valid(
                 return Err(PlacementError::ResourceTile);
             }
             let near_tc = state.buildings.values().any(|b| {
-                b.kind == BuildingKind::TownCenter && b.hp > 0 && manhattan(b.pos, pos) < TC_SPACING
+                b.kind == BuildingKind::TownCenter
+                    && b.hp > 0
+                    && state.map.manhattan(b.pos, pos) < TC_SPACING
             });
             let near_flag = state.map.white_flag_tiles.keys().any(|f| {
-                let d = manhattan(*f, pos);
+                let d = state.map.manhattan(*f, pos);
                 d != 0 && d < TC_SPACING
             });
             if near_tc || near_flag {
@@ -215,8 +216,9 @@ fn footprint_tiles(state: &GameState, rec: &BuildingRecord, pos: TilePos) -> Opt
 }
 
 /// `b` is orthogonally (or, with `diagonal`, diagonally) next to `a`.
-fn is_beside(a: TilePos, b: TilePos, diagonal: bool) -> bool {
-    let (dx, dy) = (a.x.abs_diff(b.x), a.y.abs_diff(b.y));
+fn is_beside(state: &GameState, a: TilePos, b: TilePos, diagonal: bool) -> bool {
+    let (dx, dy) = state.map.delta(a, b);
+    let (dx, dy) = (dx.unsigned_abs(), dy.unsigned_abs());
     if diagonal {
         dx == 1 && dy == 1
     } else {
@@ -232,7 +234,7 @@ pub fn anchor_for(
     owner: PlayerId,
     kind: BuildingKind,
     pos: TilePos,
-) -> Option<crate::state::BuildingId> {
+) -> Option<BuildingId> {
     let (anchor_kind, diagonal) = if data.buildings[&kind].is_town_building {
         (BuildingKind::TownCenter, kind == BuildingKind::Tower)
     } else if kind == BuildingKind::Farm {
@@ -247,9 +249,35 @@ pub fn anchor_for(
             b.kind == anchor_kind
                 && b.owner == owner
                 && b.is_complete
-                && is_beside(b.pos, pos, diagonal)
+                && is_beside(state, b.pos, pos, diagonal)
         })
         .map(|b| b.id)
+}
+
+/// What demolishing `building` removes, the town buildings anchored to a Town Center first and
+/// the building last, and what they give back together (REQUIREMENTS.md §5.11).
+pub fn demolition(
+    state: &GameState,
+    data: &GameData,
+    building: BuildingId,
+) -> (Vec<BuildingId>, ResourceCost) {
+    let b = &state.buildings[&building];
+    let mut ids: Vec<_> = state
+        .buildings
+        .values()
+        .filter(|d| {
+            b.kind == BuildingKind::TownCenter && d.anchor_id == Some(b.id) && d.owner == b.owner
+        })
+        .map(|d| d.id)
+        .collect();
+    ids.push(building);
+    let mut refund = ResourceCost::default();
+    for id in &ids {
+        let r = demolish_refund(state, data, b.owner, *id);
+        refund.food += r.food;
+        refund.gold += r.gold;
+    }
+    (ids, refund)
 }
 
 /// Unlock points a player's researched techs give a unit (REQUIREMENTS.md §7.5).
@@ -385,4 +413,79 @@ pub fn trade_price(state: &GameState, data: &GameData, player: PlayerId) -> u32 
         .values()
         .any(|b| b.owner == player && b.kind == BuildingKind::Market && b.is_working());
     TRADE_BASE_GIVE.saturating_sub(TRADE_STEP * (techs + u32::from(market)))
+}
+
+/// Town Center wall levels (REQUIREMENTS.md §5.12, DIVERGENCE §18 #28). The ROM's prices and
+/// bonus were never filled in; these are our own.
+pub const WALL_MAX_LEVEL: u8 = 3;
+/// Price of each level, the same as a Tower.
+pub const WALL_COST: ResourceCost = ResourceCost {
+    food: 225,
+    gold: 150,
+};
+/// DEF % per level for the Town Center and the own town buildings around it.
+pub const WALL_DEF_PCT: i32 = 25;
+
+/// Why a Town Center cannot buy its next wall level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum WallError {
+    #[error("Town Center walls are off in this match")]
+    Disabled,
+    #[error("only a Town Center can build walls")]
+    NotTownCenter,
+    #[error("the Town Center must be completed")]
+    NotComplete,
+    #[error("the walls are at their highest level")]
+    MaxLevel,
+    #[error("the next wall level needs the {0:?} Age")]
+    WrongAge(Age),
+}
+
+/// The age the next wall level needs: level 1 Feudal, 2 Castle, 3 Imperial.
+pub fn wall_age(level: u8) -> Age {
+    Age::ALL[usize::from(level).min(Age::ALL.len() - 1)]
+}
+
+/// Whether `building` may buy its next wall level now; its price if so. Ownership and
+/// affordability are the command's checks.
+pub fn can_upgrade_walls(
+    state: &GameState,
+    building: &BuildingInstance,
+) -> Result<ResourceCost, WallError> {
+    if !state.config.tc_walls {
+        return Err(WallError::Disabled);
+    }
+    if building.kind != BuildingKind::TownCenter {
+        return Err(WallError::NotTownCenter);
+    }
+    if !building.is_complete || building.hp == 0 {
+        return Err(WallError::NotComplete);
+    }
+    if building.wall_level >= WALL_MAX_LEVEL {
+        return Err(WallError::MaxLevel);
+    }
+    let age = wall_age(building.wall_level + 1);
+    if state.player(building.owner).age < age {
+        return Err(WallError::WrongAge(age));
+    }
+    Ok(WALL_COST)
+}
+
+/// The DEF % a building gets from Town Center walls: a TC its own levels; a town building
+/// (not a Mill, Mine or Farm) the levels of every own TC among its 8 neighbours.
+pub fn wall_def_pct(state: &GameState, building: &BuildingInstance) -> i32 {
+    match building.kind {
+        BuildingKind::TownCenter => i32::from(building.wall_level) * WALL_DEF_PCT,
+        BuildingKind::Mill | BuildingKind::Mine | BuildingKind::Farm => 0,
+        _ => state
+            .map
+            .neighbours8(building.pos)
+            .into_iter()
+            .filter_map(|t| state.building_at(t))
+            .filter(|tc| {
+                tc.kind == BuildingKind::TownCenter && tc.owner == building.owner && tc.hp > 0
+            })
+            .map(|tc| i32::from(tc.wall_level) * WALL_DEF_PCT)
+            .sum(),
+    }
 }

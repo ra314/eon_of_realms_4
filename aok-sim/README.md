@@ -122,6 +122,7 @@ The game reads the weights at build time, so rebuild the extension (`cargo build
 | `--max-rounds` | `80` | Round limit per match. The match is a draw after it. |
 | `--age` | `dark` | The starting age. |
 | `--victory` | `conquest` | `conquest` or `wonder`. |
+| `--options` | none | Optional rules, as for `play`: any of `garrison,fire,walls,wrap`. Tune with the rules the game will be played with. |
 | `--threads` | all cores | Matches played in parallel. |
 | `--out` | `tune-out` | The output directory. |
 | `--resume` | off | `on` continues from `OUT/state.json`. The parameter set, population and seed come from the state file. Match options come from the command line, so keep them the same. |

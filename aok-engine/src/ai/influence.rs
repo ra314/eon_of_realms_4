@@ -46,11 +46,10 @@ impl Threat {
             for dy in -reach..=reach {
                 let span = reach - dy.abs();
                 for dx in -span..=span {
-                    let (x, y) = (i32::from(pos.x) + dx, i32::from(pos.y) + dy);
-                    if x < 0 || y < 0 || x >= i32::from(width) || y >= i32::from(height) {
+                    let Some(t) = belief.map.offset(pos, dx, dy) else {
                         continue;
-                    }
-                    tiles[y as usize * usize::from(width) + x as usize] += strength;
+                    };
+                    tiles[belief.map.index(t)] += strength;
                 }
             }
         }

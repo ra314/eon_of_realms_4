@@ -8,12 +8,18 @@ extends Node
 ##                         [--players=2..4]
 ##       [--select=KIND]   select the viewer's first unit of KIND (e.g. VILLAGER) or building
 ##       [--build]         with --select=VILLAGER: open the first building with several spots
+##       [--move]          with --select: move the unit to its last offered tile; the move stays
+##                         pending (Confirm / Undo Move)
+##       [--undo]          with --move: then take the move back
 ##       [--preview]       open the battle preview for the first unit that can attack
 ##       [--library=PAGE]  open the Great Library at PAGE (e.g. KNIGHTS; "" for its opening)
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
 ##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
 ##                         turns play through the game screen as in a match
+##       [--options=fire,walls,wrap,garrison]  switch on optional rules
+##       [--load=FILE]     start from a save file instead of a new match
+##       [--fire[=shoot]]  select the viewer's first building that can fire (and fire)
 ##       [--overview]      zoom out to the whole map before the screenshot
 ##       [--focus=X,Y]     centre the camera on tile (X, Y) before the screenshot
 ##       [--shot=out.png]  screenshot at the end
@@ -59,9 +65,18 @@ func _run() -> void:
 		"blackmap": not args.has("reveal"), "fog_of_war": not args.has("reveal"),
 		"heroes_enabled": true, "civ_specials": true, "random_events": true,
 		"bonus_units": false, "garrison_bonus": false, "experiments": [],
+		"building_attacks": false, "tc_walls": false, "wrap_map": false,
 	}
+	for o in args.get("options", "").split(",", false):
+		config[{"garrison": "garrison_bonus", "fire": "building_attacks", "walls": "tc_walls", "wrap": "wrap_map"}[o]] = true
 	var err := ""
-	if args.has("ai"):
+	if args.has("load"):
+		var r: Dictionary = JSON.parse_string(Session.engine.load_match(FileAccess.get_file_as_bytes(args.load)))
+		if r.ok:
+			get_tree().change_scene_to_file(Session.GAME_SCENE)
+		else:
+			err = "load: " + str(r.error)
+	elif args.has("ai"):
 		_make_ai(config)
 	if args.has("random"):
 		var side := int(args.random)
@@ -80,7 +95,7 @@ func _run() -> void:
 		config.map_id = null
 		config.map_seed = config.seed
 		err = Session.start_match(config, m.id, m.text)
-	else:
+	elif not args.has("load"):
 		err = Session.start_match(config, config.map_id)
 	if err != "":
 		_fail("start_match: " + err)
@@ -102,6 +117,21 @@ func _run() -> void:
 				if b.options.size() > 1:
 					game.choose_build(b)
 					break
+		if args.has("move"):
+			var unit: int = game.selection.unit
+			var start = game._view_unit(unit)
+			game._do_move(game.actions.moves[-1])
+			while game.busy:
+				await _frames(1)
+			if not game.actions.can_undo:
+				_fail("the move cannot be undone")
+			if args.has("undo"):
+				game.undo_move()
+				var back = game._view_unit(unit)
+				if back.x != start.x or back.y != start.y or back.has_moved:
+					_fail("undo left the unit at %s,%s" % [back.x, back.y])
+	if args.has("fire"):
+		await _fire(game)
 	if args.has("preview"):
 		_preview(game)
 	if args.has("library"):
@@ -119,6 +149,26 @@ func _run() -> void:
 		game.hud.clear_side()
 	await _frames(10)
 	_finish()
+
+
+## Selects the viewer's first building that can fire (building attacks option); with
+## --fire=shoot it also fires at the first target.
+func _fire(game) -> void:
+	for b in game.view.buildings:
+		if int(b.owner) != game.viewer:
+			continue
+		var acts := Session.building_actions(int(b.id))
+		if acts.get("fires", []).is_empty():
+			continue
+		game._select({"building": int(b.id)}, Vector2i(int(b.x), int(b.y)))
+		game.camera.focus(Vector2(b.x, b.y) * Art.TILE)
+		if args.fire == "shoot":
+			game.confirm_fire(acts.fires[0])
+			while game.busy:
+				await _frames(1)
+			game._select({"building": int(b.id)}, Vector2i(int(b.x), int(b.y)))
+		return
+	_fail("no building can fire")
 
 
 func _preview(game) -> void:

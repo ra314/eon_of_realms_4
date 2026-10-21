@@ -169,6 +169,33 @@ impl GameEngine {
         }
     }
 
+    /// Submits a player's `MoveUnit` (JSON), which `undo_move` can take back until their next
+    /// command. Returns what `submit_command` does.
+    #[func]
+    fn submit_move(&mut self, command_json: GString) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        let cmd = match parse_command(&command_json.to_string()) {
+            Ok(c) => c,
+            Err(e) => return err_json(&e),
+        };
+        match f.submit_move(cmd) {
+            Ok(events) => {
+                let out = ok_json(events_json(&events));
+                self.emit(&events);
+                out
+            }
+            Err(e) => err_json(&e.to_string()),
+        }
+    }
+
+    /// Takes back the move `submit_move` made, if it is still pending. Returns whether it did.
+    #[func]
+    fn undo_move(&mut self) -> bool {
+        self.inner.as_mut().is_some_and(Frontend::undo_move)
+    }
+
     /// Whether an AI seat is to act now (ARCHITECTURE.md §14.2).
     #[func]
     fn is_ai_turn(&self) -> bool {

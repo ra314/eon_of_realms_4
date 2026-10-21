@@ -5,6 +5,7 @@
 //!              [--seeds 1..100] [--threads N] [--max-rounds 60] [--age dark|feudal|castle|imperial]
 //!              [--cheats <seat>:<income>:<cap>] [--maps-dir Maps] [--out results.jsonl]
 //!              [--personalities FILE] [--difficulties FILE] [--trace on]
+//!              [--options garrison,fire,walls,wrap]
 //! ```
 //!
 //! Prints a summary (wins per seat, failures, AI time) and exits with status 1 if any match
@@ -17,6 +18,7 @@
 //!              [--victory conquest|wonder] [--threads N] [--out tune-out] [--resume on]
 //!              [--validate-every 5] [--validate-seeds 20] [--rng-seed 1]
 //!              [--personalities FILE] [--difficulties FILE] [--maps-dir Maps]
+//!              [--options garrison,fire,walls,wrap]
 //! ```
 //!
 //! Tunes one personality's weights by self-play (`tune.rs`, ARCHITECTURE.md §14.10).
@@ -26,7 +28,7 @@
 use aok_engine::ai::AiData;
 use aok_engine::data::{Age, CivId, GameData};
 use aok_engine::state::VictoryCondition;
-use aok_sim::{MatchReport, MatchSpec, load_map, parse_map, parse_seat, play_match};
+use aok_sim::{MatchOptions, MatchReport, MatchSpec, load_map, parse_map, parse_seat, play_match};
 use std::io::Write;
 use std::sync::Mutex;
 
@@ -42,7 +44,8 @@ fn usage() -> ! {
         "usage: aok-sim play --map NAME|random:STYLE[:SIDE] --players P[,P...] \
          [--seeds A..B] [--threads N] [--max-rounds R] [--age AGE] \
          [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out FILE] \
-         [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]\n\
+         [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder] \
+         [--options garrison,fire,walls,wrap]\n\
          \x20      aok-sim tune [--personality P] [--generations G] [--out DIR] [--resume on] ...\n\
          \x20      (see aok-sim/README.md)"
     );
@@ -117,6 +120,7 @@ fn main() {
         },
         _ => usage(),
     };
+    let options = MatchOptions::parse(get("options").unwrap_or("")).unwrap_or_else(|e| fail(&e));
     let maps_dir = get("maps-dir").unwrap_or("Maps").to_owned();
 
     let data = GameData::load_test();
@@ -159,6 +163,7 @@ fn main() {
                         starting_age: age,
                         victory,
                         trace: get("trace") == Some("on"),
+                        options,
                     };
                     let report = match load_map(&spec, &maps_dir, &data) {
                         Ok(m) => play_match(&spec, &m, &data, &ai),

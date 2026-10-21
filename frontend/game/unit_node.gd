@@ -100,8 +100,18 @@ func _shuffle() -> void:
 func walk(path: Array, done: Callable) -> void:
 	moving = true
 	var tw := create_tween()
+	var at := position / T
 	for p in path:
-		tw.tween_property(self, "position", Vector2(p[0], p[1]) * T, 0.09)
+		var to := Vector2(p[0], p[1])
+		# A step across the wrap seam: walk off this edge, then appear on the other, where the
+		# repeated map shows the same tile.
+		if absf(to.x - at.x) > 1.5:
+			var off := Vector2(at.x + signf(at.x - to.x), to.y)
+			tw.tween_property(self, "position", off * T, 0.09)
+			tw.tween_callback(func(): position = to * T)
+		else:
+			tw.tween_property(self, "position", to * T, 0.09)
+		at = to
 	tw.tween_callback(func():
 		moving = false
 		done.call())

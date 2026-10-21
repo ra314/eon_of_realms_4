@@ -49,6 +49,11 @@ pub enum ModifierSource {
         count: u8,
         pct: i32,
     },
+    /// Town Center walls: a TC's own levels, or those of own TCs next to a town building
+    /// (§5.12, DIVERGENCE §18 #28).
+    Walls {
+        pct: i32,
+    },
 }
 
 impl ModifierSource {
@@ -63,7 +68,8 @@ impl ModifierSource {
             | Self::EventOmen { pct }
             | Self::Terrain { pct }
             | Self::BuildingTile { pct }
-            | Self::AdjacentTowers { pct, .. } => *pct,
+            | Self::AdjacentTowers { pct, .. }
+            | Self::Walls { pct } => *pct,
         }
     }
 }

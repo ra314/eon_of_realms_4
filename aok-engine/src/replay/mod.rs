@@ -3,9 +3,9 @@
 use crate::command::{Command, CommandError};
 use crate::data::GameData;
 use crate::events::GameEvent;
-use crate::mutation::apply_command;
+use crate::mutation::{Undo, apply_command, apply_move_unseen, reveal, undo};
 use crate::prng::PrngState;
-use crate::state::{GameState, PlayerId};
+use crate::state::{GameState, PlayerId, UnitId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +35,8 @@ pub struct GameSession {
     pub state: GameState,
     pub log: ActionLog,
     on_entry: Option<OnEntry>,
+    /// A move the player can still take back: applied to `state`, not yet in `log`.
+    pending: Option<(ActionEntry, Undo)>,
 }
 
 impl GameSession {
@@ -46,6 +48,7 @@ impl GameSession {
             },
             state: seed_state,
             on_entry,
+            pending: None,
         }
     }
 
@@ -56,28 +59,97 @@ impl GameSession {
             state,
             log,
             on_entry,
+            pending: None,
         }
     }
 
-    /// Applies a command from the active player. On error nothing changes and nothing is logged.
+    /// Applies a command from the active player. A pending move is kept first, and the map shows
+    /// what it uncovered; on error nothing else changes and the command is not logged.
     pub fn submit(
         &mut self,
         data: &GameData,
         command: Command,
     ) -> Result<Vec<GameEvent>, CommandError> {
-        let entry = ActionEntry {
+        let mut events = self.commit_pending(data);
+        let entry = self.entry(command);
+        events.extend(apply_command(&mut self.state, data, &entry.command)?);
+        self.record(entry);
+        Ok(events)
+    }
+
+    /// Applies a player's `MoveUnit` so that they can take it back with `undo_move` until their
+    /// next command, which keeps it. Until then the map does not show what the unit sees from
+    /// its new tile (REQUIREMENTS.md §7.8). A move that met an ambush or drew a random roll (a
+    /// Ruin) is kept and revealed at once: taking it back would let the player try again knowing
+    /// the outcome.
+    pub fn submit_move(
+        &mut self,
+        data: &GameData,
+        command: Command,
+    ) -> Result<Vec<GameEvent>, CommandError> {
+        if !matches!(command, Command::MoveUnit { .. }) {
+            return self.submit(data, command);
+        }
+        let mut events = self.commit_pending(data);
+        let entry = self.entry(command);
+        let (moved, undo) = apply_move_unseen(&mut self.state, data, &entry.command)?;
+        let final_now = self.state.prng != entry.prng_snapshot
+            || moved
+                .iter()
+                .any(|e| matches!(e, GameEvent::AmbushStop { .. }));
+        events.extend(moved);
+        if final_now {
+            events.extend(reveal(&mut self.state, data));
+            self.record(entry);
+        } else {
+            self.pending = Some((entry, undo));
+        }
+        Ok(events)
+    }
+
+    /// The unit whose move `undo_move` would take back.
+    pub fn undoable_move(&self) -> Option<UnitId> {
+        match self.pending.as_ref()?.0.command {
+            Command::MoveUnit { unit_id, .. } => Some(unit_id),
+            _ => None,
+        }
+    }
+
+    /// Takes back the pending move. Returns whether there was one.
+    pub fn undo_move(&mut self) -> bool {
+        match self.pending.take() {
+            Some((_, u)) => {
+                undo(&mut self.state, u);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn entry(&self, command: Command) -> ActionEntry {
+        ActionEntry {
             sequence: self.log.entries.len() as u32,
             round: self.state.round_number,
             player: self.state.active_player,
             command,
             prng_snapshot: self.state.prng,
+        }
+    }
+
+    /// Keeps the pending move: logs it and reveals what it uncovered.
+    fn commit_pending(&mut self, data: &GameData) -> Vec<GameEvent> {
+        let Some((entry, _)) = self.pending.take() else {
+            return Vec::new();
         };
-        let events = apply_command(&mut self.state, data, &entry.command)?;
+        self.record(entry);
+        reveal(&mut self.state, data)
+    }
+
+    fn record(&mut self, entry: ActionEntry) {
         if let Some(f) = &mut self.on_entry {
             f(&entry);
         }
         self.log.entries.push(entry);
-        Ok(events)
     }
 }
 

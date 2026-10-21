@@ -24,14 +24,16 @@ use aok_engine::state::{
     AttackTarget, BuildingId, GameState, MatchConfig, PendingKind, PlayerId, UnitId,
     VisibilityState,
 };
-use aok_engine::systems::building::{TRADE_RECEIVE, trade_price};
-use aok_engine::systems::combat::preview_battle;
+use aok_engine::systems::building::{
+    TRADE_RECEIVE, WALL_COST, WALL_DEF_PCT, WALL_MAX_LEVEL, demolition, trade_price, wall_age,
+};
+use aok_engine::systems::combat::{preview_battle, resolve_building_strike};
 use aok_engine::systems::income::calculate_turn_income;
 use aok_engine::systems::monk::{can_convert, can_heal};
-use aok_engine::systems::movement::{can_move, effective_speed, reachable_paths};
+use aok_engine::systems::movement::{can_move, effective_speed, move_range, reachable_paths};
 use aok_engine::systems::research::{can_advance, techs_of_current_age};
+use aok_engine::systems::target_tiles;
 use aok_engine::systems::vision::unit_sight;
-use aok_engine::systems::{manhattan, target_tiles};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -126,6 +128,16 @@ impl Frontend {
         self.session.submit(&self.data, command)
     }
 
+    /// A player's move, which they can take back with `undo_move` until their next command
+    /// (`GameSession::submit_move`).
+    pub fn submit_move(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
+        self.session.submit_move(&self.data, command)
+    }
+
+    pub fn undo_move(&mut self) -> bool {
+        self.session.undo_move()
+    }
+
     fn state(&self) -> &GameState {
         &self.session.state
     }
@@ -137,6 +149,7 @@ impl Frontend {
             "width": m.width,
             "height": m.height,
             "tiles": m.tiles.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+            "wrap_x": m.wrap_x,
         })
     }
 
@@ -151,7 +164,7 @@ impl Frontend {
         let seen = |p: TilePos| at(p) != VisibilityState::Blackmap;
         let friendly = |owner: PlayerId| s.are_friendly(owner, viewer);
 
-        let visibility: String = vis
+        let mut visibility: Vec<char> = vis
             .tiles
             .iter()
             .map(|v| match v {
@@ -160,6 +173,12 @@ impl Frontend {
                 VisibilityState::Visible => 'V',
             })
             .collect();
+        // A move not yet confirmed reveals nothing, but its unit is seen where it stands.
+        let mover = self.session.undoable_move().and_then(|id| s.units.get(&id));
+        if let Some(p) = mover.filter(|u| friendly(u.owner)).and_then(|u| u.pos) {
+            visibility[s.map.index(p)] = 'V';
+        }
+        let visibility: String = visibility.into_iter().collect();
         let players: Vec<Value> = s
             .players
             .iter()
@@ -240,6 +259,7 @@ impl Frontend {
                             "complete": b.is_complete,
                             "active": b.is_active,
                             "relic": b.has_relic,
+                            "walls": b.wall_level,
                         })
                     })
             })
@@ -337,6 +357,17 @@ impl Frontend {
         };
         let ok = |cmd: &Command| validate_command(s, d, cmd).is_ok();
 
+        // Confirm ends a unit's turn once it has moved; until then the move can be undone.
+        let wait = Command::Wait { unit_id: id };
+        let confirm = (u.has_moved && ok(&wait)).then(|| cmd_json(&wait));
+        let can_undo = self.session.undoable_move() == Some(id);
+        // How far a unit that can no longer move would reach with its full speed.
+        let range = if can_move(s, id).is_err() {
+            tiles_json(&move_range(s, d, id))
+        } else {
+            Vec::new()
+        };
+
         let mut moves = Vec::new();
         if can_move(s, id).is_ok() {
             for (dest, path) in reachable_paths(s, d, id) {
@@ -383,7 +414,7 @@ impl Frontend {
         let mut merges = Vec::new();
         for (other, o) in &s.units {
             let Some(opos) = o.pos else { continue };
-            let dist = manhattan(pos, opos);
+            let dist = s.map.manhattan(pos, opos);
             let entry = |cmd: &Command, extra: Value| {
                 let mut v = json!({
                     "target": target_json(s, d, AttackTarget::Unit(*other)),
@@ -493,6 +524,28 @@ impl Frontend {
                     church_id: b,
                 },
             );
+            let demolish = Command::DemolishBuilding {
+                builder_id: id,
+                target_id: b,
+            };
+            if ok(&demolish) {
+                // Irreversible, so the front end asks first.
+                let (gone, refund) = demolition(s, d, b);
+                let name = pretty(&kind_str(s.buildings[&b].kind));
+                let what = match gone.len() - 1 {
+                    0 => format!("the {name}"),
+                    1 => format!("the {name} and the town building anchored to it"),
+                    n => format!("the {name} and the {n} town buildings anchored to it"),
+                };
+                others.push(json!({
+                    "label": format!("Demolish (+{} food, +{} gold)", refund.food, refund.gold),
+                    "command": cmd_json(&demolish),
+                    "confirm": format!(
+                        "Demolish {what}? You get back {} food and {} gold.",
+                        refund.food, refund.gold
+                    ),
+                }));
+            }
         }
 
         let powers: Vec<Value> = if rec.is_hero {
@@ -533,6 +586,9 @@ impl Frontend {
             "builds": builds,
             "others": others,
             "powers": powers,
+            "confirm": confirm,
+            "can_undo": can_undo,
+            "range": range,
         })
     }
 
@@ -558,6 +614,11 @@ impl Frontend {
             "complete": b.is_complete,
             "active": b.is_active,
             "relic": b.has_relic,
+            "walls": b.wall_level,
+            "max_walls": WALL_MAX_LEVEL,
+            "attack": s.config.building_attacks.then_some(rec.attack_stat).filter(|a| *a > 0),
+            "attack_range": rec.attack_range,
+            "has_fired": b.has_fired,
         });
         if b.owner != s.active_player || s.outcome.is_some() {
             return json!({"info": info});
@@ -602,7 +663,55 @@ impl Frontend {
                 })
             })
             .collect();
-        json!({"info": info, "train": train, "research": research})
+        let fires: Vec<Value> = query::building_attack_targets(s, d, id)
+            .into_iter()
+            .map(|t| {
+                let strike = resolve_building_strike(s, d, id, t);
+                let cmd = Command::BuildingAttack {
+                    building_id: id,
+                    target_id: t,
+                };
+                let target = AttackTarget::Unit(t);
+                json!({
+                    "target": target_json(s, d, target),
+                    "tiles": tiles_json(&target_tiles(s, d, target)),
+                    "damage": strike.damage,
+                    "defender_hp": strike.target_new_hp,
+                    "defender_killed": strike.target_killed,
+                    "command": cmd_json(&cmd),
+                })
+            })
+            .collect();
+        let mut others = Vec::new();
+        if s.config.tc_walls && b.kind == BuildingKind::TownCenter && b.wall_level < WALL_MAX_LEVEL
+        {
+            let cmd = Command::UpgradeWalls { building_id: id };
+            let verb = if b.wall_level == 0 {
+                "Build Walls"
+            } else {
+                "Upgrade Walls"
+            };
+            others.push(json!({
+                "label": verb,
+                "cost": WALL_COST,
+                "tooltip": format!(
+                    "Wall level {} of {WALL_MAX_LEVEL}: +{WALL_DEF_PCT}% DEF for this Town Center and the town buildings around it. \
+                     Walled, it can be attacked only from an adjacent tile, except by siege. \
+                     Needs the {:?} Age.",
+                    b.wall_level + 1,
+                    wall_age(b.wall_level + 1)
+                ),
+                "error": validate_command(s, d, &cmd).err().map(|e| e.to_string()),
+                "command": cmd_json(&cmd),
+            }));
+        }
+        json!({
+            "info": info,
+            "train": train,
+            "research": research,
+            "fires": fires,
+            "others": others,
+        })
     }
 
     /// The active player's own actions: Age Up, cancelling research, trading, ending the turn.
@@ -863,6 +972,9 @@ mod tests {
             random_events: false,
             bonus_units: false,
             garrison_bonus: false,
+            building_attacks: false,
+            tc_walls: false,
+            wrap_map: false,
             experiments: ExperimentFlags::EMPTY,
         }
     }
@@ -922,6 +1034,120 @@ mod tests {
         let data = Arc::new(GameData::load_test());
         let text = std::fs::read_to_string(format!("../Maps/{map}.txt")).unwrap();
         Frontend::new_match(data, config(), map, &text).unwrap().0
+    }
+
+    /// A Tower and Town Center of seat 0 next to its first unit, every tile visible.
+    fn with_tower_and_tc(f: &mut Frontend) -> (BuildingId, BuildingId) {
+        use aok_engine::state::BuildingInstance;
+        let s = &mut f.session.state;
+        s.config.building_attacks = true;
+        s.config.tc_walls = true;
+        s.players[0].age = Age::Feudal;
+        for v in s.visibility.values_mut() {
+            v.tiles.fill(VisibilityState::Visible);
+        }
+        let near = s
+            .units
+            .values()
+            .find(|u| u.owner == PlayerId(0))
+            .unwrap()
+            .pos
+            .unwrap();
+        let mut ids = Vec::new();
+        for kind in [BuildingKind::Tower, BuildingKind::TownCenter] {
+            let pos = (0..s.map.height)
+                .flat_map(|y| (0..s.map.width).map(move |x| TilePos::new(x, y)))
+                .filter(|p| s.map.buildings.get(p).is_none() && s.map.units.get(p).is_none())
+                .min_by_key(|p| s.map.manhattan(*p, near))
+                .unwrap();
+            let id = s.alloc_building_id();
+            s.set_building_tile(pos, Some(id));
+            s.insert_building(BuildingInstance {
+                id,
+                kind,
+                owner: PlayerId(0),
+                hp: 100,
+                pos,
+                has_relic: false,
+                market_offer: None,
+                anchor_id: None,
+                is_complete: true,
+                placed_this_turn: false,
+                is_active: true,
+                has_fired: false,
+                wall_level: 0,
+            });
+            ids.push(id);
+        }
+        (ids[0], ids[1])
+    }
+
+    #[test]
+    fn buildings_offer_fire_and_walls() {
+        let mut f = match_on("arabia");
+        let (tower, tc) = with_tower_and_tc(&mut f);
+        // An enemy unit right beside the Tower.
+        let tpos = f.session.state.buildings[&tower].pos;
+        let enemy = f
+            .session
+            .state
+            .units
+            .values()
+            .find(|u| u.owner == PlayerId(1))
+            .unwrap()
+            .id;
+        let spot = f
+            .session
+            .state
+            .map
+            .cardinal_neighbours(tpos)
+            .into_iter()
+            .find(|p| f.session.state.map.units.get(p).is_none())
+            .unwrap();
+        let s = &mut f.session.state;
+        let old = s.units[&enemy].pos.unwrap();
+        s.set_unit_tile(old, None);
+        s.set_unit_tile(spot, Some(enemy));
+        s.unit_mut(enemy).unwrap().pos = Some(spot);
+
+        let acts = f.building_actions(tower);
+        assert_eq!(acts["info"]["attack"], 100);
+        let fires = acts["fires"].as_array().unwrap();
+        assert_eq!(fires.len(), 1);
+        let cmd = parse_command(&fires[0]["command"].to_string()).unwrap();
+        f.submit(cmd).unwrap();
+        assert!(
+            f.building_actions(tower)["fires"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let walls = &f.building_actions(tc)["others"][0];
+        assert!(walls["error"].is_null(), "{walls}");
+        assert_eq!(walls["label"], "Build Walls");
+        let cmd = parse_command(&walls["command"].to_string()).unwrap();
+        f.submit(cmd).unwrap();
+        assert_eq!(f.building_actions(tc)["info"]["walls"], 1);
+        assert_eq!(
+            f.view(PlayerId(0))["buildings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|b| b["walls"] == 1)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn wrap_shows_in_the_terrain() {
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string("../Maps/arabia.txt").unwrap();
+        let mut cfg = config();
+        cfg.wrap_map = true;
+        let f = Frontend::new_match(data, cfg, "arabia", &text).unwrap().0;
+        assert_eq!(f.terrain()["wrap_x"], true);
     }
 
     #[test]

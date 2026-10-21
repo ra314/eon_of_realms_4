@@ -17,6 +17,8 @@
         military_score: 1,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {
@@ -39,6 +41,8 @@
         military_score: 1,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {
@@ -62,6 +66,8 @@
         military_score: 1,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {},
@@ -80,6 +86,8 @@
         military_score: 2,
         garrison_atk_pct: 25,  // DIVERGENCE §18 #17 (ROM value 0)
         garrison_range_bonus: 1,
+        attack_stat: 150,  // DIVERGENCE §18 #27 (no ROM value)
+        attack_range: 3,
         footprint: 2,
         building_category: Some(Castle),
         unit_roster: {
@@ -101,6 +109,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {
@@ -122,6 +132,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Farm),
         unit_roster: {},
@@ -140,6 +152,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {},
@@ -158,6 +172,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: None,
         unit_roster: {},
@@ -176,6 +192,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Mine),
         unit_roster: {},
@@ -194,6 +212,8 @@
         military_score: 1,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {
@@ -215,6 +235,8 @@
         military_score: 1,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {
@@ -238,6 +260,8 @@
         military_score: 0,
         garrison_atk_pct: 25,  // DIVERGENCE §18 #17 (ROM value 0)
         garrison_range_bonus: 1,
+        attack_stat: 100,  // DIVERGENCE §18 #27 (no ROM value)
+        attack_range: 3,
         footprint: 1,
         building_category: None,
         unit_roster: {},
@@ -256,6 +280,8 @@
         military_score: 0,
         garrison_atk_pct: 10,  // DIVERGENCE §18 #17 (ROM value 0)
         garrison_range_bonus: 0,
+        attack_stat: 75,  // DIVERGENCE §18 #27 (no ROM value)
+        attack_range: 3,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {
@@ -279,6 +305,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 1,
         building_category: Some(Other),
         unit_roster: {},
@@ -297,6 +325,8 @@
         military_score: 0,
         garrison_atk_pct: 0,
         garrison_range_bonus: 0,
+        attack_stat: 0,
+        attack_range: 0,
         footprint: 2,
         building_category: Some(Other),
         unit_roster: {},

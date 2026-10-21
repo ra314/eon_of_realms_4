@@ -13,8 +13,9 @@ use crate::data::unit::{Ability, UnitType};
 use crate::data::{GameData, ResourceCost, UnitKind};
 use crate::modifier::cost::{CostKind, effective_cost};
 use crate::state::{BuildingId, GameState, PlayerId, UnitId, VictoryCondition};
-use crate::systems::building::{site_valid, trade_price, train_cost, training_offer};
-use crate::systems::manhattan;
+use crate::systems::building::{
+    WALL_COST, can_upgrade_walls, site_valid, trade_price, train_cost, training_offer,
+};
 use crate::systems::movement::{effective_speed, reachable_paths};
 use crate::systems::research::{can_advance, can_research, techs_of_current_age};
 use std::collections::BTreeSet;
@@ -22,6 +23,8 @@ use std::rc::Rc;
 
 /// Kept after a research, on top of the Age Up reserve, so building and training go on.
 const RESEARCH_BUFFER: u32 = 300;
+/// Kept after buying a wall level outside a defence.
+const WALLS_BUFFER: u32 = 600;
 /// A trade happens when one resource exceeds the other by this much after paying.
 const TRADE_GAP: u32 = 800;
 /// Resource tiles this close to an own Town Center are worth building on.
@@ -88,7 +91,40 @@ pub fn turn_start_command(
     {
         return Some(cmd);
     }
+    if let Some(cmd) = walls_command(belief, player, plan) {
+        return Some(cmd);
+    }
     trade_command(belief, data, player)
+}
+
+/// The next wall level for an own Town Center (walls option): at once when defending home,
+/// otherwise only with plenty left over. The TC nearest the objective goes first.
+fn walls_command(belief: &GameState, player: PlayerId, plan: &Plan) -> Option<Command> {
+    let buffer = if plan.posture == Posture::Defend {
+        0
+    } else {
+        WALLS_BUFFER
+    };
+    let have = spendable(belief, player, plan.reserve);
+    let cost = ResourceCost {
+        food: WALL_COST.food + buffer,
+        gold: WALL_COST.gold + buffer,
+    };
+    if !covers(have, cost) {
+        return None;
+    }
+    belief
+        .buildings
+        .values()
+        .filter(|b| b.owner == player && can_upgrade_walls(belief, b).is_ok())
+        .min_by_key(|b| {
+            (
+                b.wall_level,
+                plan.objective.map_or(0, |o| belief.map.manhattan(o, b.pos)),
+                b.id,
+            )
+        })
+        .map(|b| Command::UpgradeWalls { building_id: b.id })
 }
 
 fn research_command(
@@ -228,7 +264,11 @@ pub fn build_tasks(
     if working_tcs.is_empty() {
         return tasks;
     }
-    let near_town = |t: TilePos| working_tcs.iter().any(|c| manhattan(*c, t) <= WORK_RADIUS);
+    let near_town = |t: TilePos| {
+        working_tcs
+            .iter()
+            .any(|c| belief.map.manhattan(*c, t) <= WORK_RADIUS)
+    };
 
     // Income raises the unit cap (REQUIREMENTS.md §5.7): every Mill, Mine and Farm near an own
     // town is worth building. The first Mill and Mine come before anything else.
@@ -307,12 +347,8 @@ pub fn build_tasks(
     {
         for c in &working_tcs {
             for d in [(-1i32, -1i32), (1, -1), (1, 1), (-1, 1)] {
-                let (x, y) = (i32::from(c.x) + d.0, i32::from(c.y) + d.1);
-                if x >= 0 && y >= 0 {
-                    let t = TilePos::new(x as u16, y as u16);
-                    if belief.map.in_bounds(t) {
-                        add(BuildingKind::Tower, t, 35);
-                    }
+                if let Some(t) = belief.map.offset(*c, d.0, d.1) {
+                    add(BuildingKind::Tower, t, 35);
                 }
             }
         }
@@ -327,7 +363,9 @@ pub fn build_tasks(
         let mut anchors: Vec<(u32, TilePos)> = Vec::new();
         for c in &working_tcs {
             for t in ring_around(belief, *c, CASTLE_NEAR, CASTLE_FAR) {
-                let toward = plan.objective.map_or(manhattan(*c, t), |o| manhattan(o, t));
+                let toward = plan
+                    .objective
+                    .map_or(belief.map.manhattan(*c, t), |o| belief.map.manhattan(o, t));
                 anchors.push((toward, t));
             }
         }
@@ -386,12 +424,12 @@ fn ring_around(belief: &GameState, c: TilePos, near: u32, far: u32) -> Vec<TileP
     for dy in -f..=f {
         for dx in -f..=f {
             let d = (dx.abs() + dy.abs()) as u32;
-            let (x, y) = (i32::from(c.x) + dx, i32::from(c.y) + dy);
-            if d < near || d > far || x < 0 || y < 0 {
+            if d < near || d > far {
                 continue;
             }
-            let t = TilePos::new(x as u16, y as u16);
-            if belief.map.in_bounds(t) {
+            if let Some(t) = belief.map.offset(c, dx, dy)
+                && !out.contains(&t)
+            {
                 out.push(t);
             }
         }
@@ -463,7 +501,7 @@ pub fn villager_commands(
         if !covers(have, cost) && !(first_tc && t.kind == BuildingKind::TownCenter) {
             continue;
         }
-        let score = i64::from(t.priority) * 10 - i64::from(manhattan(pos, t.tile)) * 3;
+        let score = i64::from(t.priority) * 10 - i64::from(belief.map.manhattan(pos, t.tile)) * 3;
         if best.is_none_or(|(s, _)| score > s) {
             best = Some((score, t));
         }
@@ -471,7 +509,7 @@ pub fn villager_commands(
     let Some((_, task)) = best else {
         // Nothing to build: drift back toward home.
         return match plan.home {
-            Some(h) if manhattan(pos, h) > WANDER_RADIUS => {
+            Some(h) if belief.map.manhattan(pos, h) > WANDER_RADIUS => {
                 move_toward(belief, data, unit, h, threat, fields)
                     .into_iter()
                     .collect()

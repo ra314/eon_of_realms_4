@@ -26,7 +26,7 @@ pub fn start_of_turn(
     player: PlayerId,
     events: &mut Vec<GameEvent>,
 ) {
-    // 1. Actions and moves.
+    // 1. Actions and moves; buildings may fire again.
     let ids: Vec<_> = state
         .units
         .values()
@@ -39,6 +39,15 @@ pub fn start_of_turn(
         u.has_moved = false;
         u.has_acted = false;
         u.move_points = speed;
+    }
+    let fired: Vec<_> = state
+        .buildings
+        .values()
+        .filter(|b| b.owner == player && b.has_fired)
+        .map(|b| b.id)
+        .collect();
+    for id in fired {
+        state.building_mut(id).expect("listed above").has_fired = false;
     }
     // 2. Construction: TCs and Mills that will capture wait until step 5.
     let deferred = complete_with_builders(state, data, player, events);

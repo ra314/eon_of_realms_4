@@ -17,10 +17,10 @@ use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::mutation::{apply_command_undoable, undo, validate_command};
 use crate::prng::PrngState;
-use crate::query::hero_powers;
-use crate::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId};
+use crate::query::{building_attack_targets, hero_powers};
+use crate::state::{AttackTarget, BuildingId, GameState, PlayerId, StatMod, UnitId};
+use crate::systems::combat::resolve_building_strike;
 use crate::systems::hero::hero_civ;
-use crate::systems::manhattan;
 use crate::systems::monk::convert_chance;
 use crate::systems::movement::reachable_paths;
 
@@ -195,14 +195,14 @@ impl Tactics<'_> {
             Posture::Attack => self.plan.objective.or_else(search),
             Posture::Defend => {
                 let home = self.plan.home?;
-                (manhattan(pos, home) > HOME_RADIUS).then_some(home)
+                (belief.map.manhattan(pos, home) > HOME_RADIUS).then_some(home)
             }
             Posture::Build => {
                 if self.plan.objective.is_none() && self.is_scout(belief, unit) {
                     return search();
                 }
                 let home = self.plan.home?;
-                (manhattan(pos, home) > HOME_RADIUS).then_some(home)
+                (belief.map.manhattan(pos, home) > HOME_RADIUS).then_some(home)
             }
         }
     }
@@ -226,7 +226,7 @@ impl Tactics<'_> {
                         && !b.has_relic
                 })
                 .map(|b| b.pos)
-                .min_by_key(|p| (manhattan(*p, pos), *p))
+                .min_by_key(|p| (belief.map.manhattan(*p, pos), *p))
                 .or(self.plan.home);
         }
         belief
@@ -234,7 +234,7 @@ impl Tactics<'_> {
             .relics
             .iter()
             .copied()
-            .min_by_key(|p| (manhattan(*p, pos), *p))
+            .min_by_key(|p| (belief.map.manhattan(*p, pos), *p))
     }
 
     /// (move, action) candidates, each a list of 1–2 commands, cheap-tested and capped.
@@ -273,7 +273,10 @@ impl Tactics<'_> {
         );
         let points: Vec<TilePos> = self.points_of_interest(belief, unit);
         for t in paths.keys() {
-            if points.iter().any(|p| manhattan(*p, *t) <= reach_slack) {
+            if points
+                .iter()
+                .any(|p| belief.map.manhattan(*p, *t) <= reach_slack)
+            {
                 tiles.push(*t);
             }
         }
@@ -364,7 +367,10 @@ impl Tactics<'_> {
         }
         if rec.attack_stat > 0 || rec.is_hero {
             for o in belief.units.values() {
-                if enemy(o.owner) && o.pos.is_some_and(|p| manhattan(p, tile) <= slack) {
+                if enemy(o.owner)
+                    && o.pos
+                        .is_some_and(|p| belief.map.manhattan(p, tile) <= slack)
+                {
                     out.push(Command::Attack {
                         attacker_id: unit,
                         target: AttackTarget::Unit(o.id),
@@ -372,7 +378,7 @@ impl Tactics<'_> {
                 }
             }
             for b in belief.buildings.values() {
-                if enemy(b.owner) && manhattan(b.pos, tile) <= slack + 1 {
+                if enemy(b.owner) && belief.map.manhattan(b.pos, tile) <= slack + 1 {
                     out.push(Command::Attack {
                         attacker_id: unit,
                         target: AttackTarget::Building(b.id),
@@ -383,13 +389,17 @@ impl Tactics<'_> {
         if rec.heal_amount > 0 {
             for o in belief.units.values() {
                 let Some(p) = o.pos else { continue };
-                if o.owner == self.player && o.hp < 100 && o.id != unit && manhattan(p, tile) <= 1 {
+                if o.owner == self.player
+                    && o.hp < 100
+                    && o.id != unit
+                    && belief.map.manhattan(p, tile) <= 1
+                {
                     out.push(Command::Heal {
                         healer_id: unit,
                         target_id: o.id,
                     });
                 }
-                if enemy(o.owner) && manhattan(p, tile) <= 2 {
+                if enemy(o.owner) && belief.map.manhattan(p, tile) <= 2 {
                     out.push(Command::Convert {
                         monk_id: unit,
                         target_id: o.id,
@@ -448,4 +458,27 @@ fn target_alive(belief: &GameState, target: AttackTarget) -> bool {
         AttackTarget::Unit(id) => belief.units.contains_key(&id),
         AttackTarget::Building(id) => belief.buildings.get(&id).is_some_and(|b| b.hp > 0),
     }
+}
+
+/// The shot for an own Tower, Castle or Town Center (building attacks option): the target losing
+/// the most worth, a kill counting its whole remaining worth twice.
+pub fn building_fire(belief: &GameState, data: &GameData, building: BuildingId) -> Option<Command> {
+    building_attack_targets(belief, data, building)
+        .into_iter()
+        .map(|t| {
+            let s = resolve_building_strike(belief, data, building, t);
+            let u = &belief.units[&t];
+            let worth = unit_value(belief, data, u);
+            let gain = if s.target_killed {
+                2.0 * worth
+            } else {
+                worth * (s.target_hp - s.target_new_hp) as f32 / u.hp.max(1) as f32
+            };
+            (gain, t)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
+        .map(|(_, t)| Command::BuildingAttack {
+            building_id: building,
+            target_id: t,
+        })
 }

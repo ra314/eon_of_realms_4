@@ -15,11 +15,6 @@ pub mod vision;
 use crate::data::map::TilePos;
 use crate::state::{AttackTarget, GameState, PlayerId, VisibilityState};
 
-/// `|dx| + |dy|`.
-pub fn manhattan(a: TilePos, b: TilePos) -> u32 {
-    u32::from(a.x.abs_diff(b.x)) + u32::from(a.y.abs_diff(b.y))
-}
-
 /// Whether `pos` is currently in sight of `player`'s team (REQUIREMENTS.md §4.3).
 pub fn visible_to(state: &GameState, player: PlayerId, pos: TilePos) -> bool {
     let team = state.team_of(player);

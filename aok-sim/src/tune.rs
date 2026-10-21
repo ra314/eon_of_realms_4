@@ -6,7 +6,7 @@
 //! similar scale whatever its units. The mean of the search distribution is the current best
 //! estimate; it is what `personalities.ron` in the output directory holds.
 
-use crate::{MapChoice, MatchSpec, Seat, load_map, parse_map, play_match_with};
+use crate::{MapChoice, MatchOptions, MatchSpec, Seat, load_map, parse_map, play_match_with};
 use aok_engine::ai::{AiData, AiWeights, StrategyWeights};
 use aok_engine::data::{Age, CivId, GameData};
 use aok_engine::state::game_state::VictoryCondition;
@@ -413,6 +413,8 @@ pub struct Arena {
     pub max_rounds: u32,
     pub starting_age: Age,
     pub victory: VictoryCondition,
+    /// Optional rules switched on (`--options`).
+    pub options: MatchOptions,
     pub threads: usize,
 }
 
@@ -540,6 +542,7 @@ impl Arena {
             starting_age: self.starting_age,
             victory: self.victory,
             trace: false,
+            options: self.options,
         };
         let mut t = Tally {
             games: 1,
@@ -670,6 +673,7 @@ pub fn run(opt: &BTreeMap<String, String>) -> Result<(), String> {
         max_rounds: num("max-rounds", 80)? as u32,
         starting_age,
         victory,
+        options: MatchOptions::parse(get("options").unwrap_or(""))?,
         threads,
     };
     let generations = num("generations", 40)? as u32;
@@ -959,6 +963,7 @@ mod tests {
             max_rounds: 6,
             starting_age: Age::Dark,
             victory: VictoryCondition::Conquest,
+            options: MatchOptions::default(),
             threads: 2,
         };
         let t = arena.evaluate(&[ai.clone(), ai.clone()], &ai, 5, &data);

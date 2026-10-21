@@ -45,11 +45,8 @@ fn flood(
         .saturating_add(1);
     let side = (2 * r + 1) as usize;
     let slot = |p: TilePos| {
-        let (dx, dy) = (
-            i32::from(p.x) - i32::from(from.x) + r,
-            i32::from(p.y) - i32::from(from.y) + r,
-        );
-        dy as usize * side + dx as usize
+        let (dx, dy) = state.map.delta(from, p);
+        (dy + r) as usize * side + (dx + r) as usize
     };
     // Best remaining budget + 1 per tile; 0 = not reached.
     let mut best = vec![0u32; side * side];

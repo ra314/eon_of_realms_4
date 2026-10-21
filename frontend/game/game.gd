@@ -47,14 +47,25 @@ var build_choice = null
 func _ready() -> void:
 	for r in Session.catalog.terrain:
 		terrain_records[r.kind] = r
+	terrain = Session.terrain()
 	var world := Node2D.new()
 	add_child(world)
+	# A map that wraps east–west is drawn repeated side by side, so the far edge shows past each
+	# edge and the camera can pan round without end.
+	var map_root: Node2D = world
+	if terrain.get("wrap_x", false):
+		var strip := Parallax2D.new()
+		strip.repeat_size = Vector2(int(terrain.width) * T, 0)
+		strip.repeat_times = 4
+		world.add_child(strip)
+		map_root = strip
 	terrain_layer = TerrainLayer.new()
-	world.add_child(terrain_layer)
+	map_root.add_child(terrain_layer)
 	board = Board.new()
-	world.add_child(board)
+	map_root.add_child(board)
 	fog = FogLayer.new()
-	world.add_child(fog)
+	fog.wrap_x = terrain.get("wrap_x", false)
+	map_root.add_child(fog)
 	camera = CameraRig.new()
 	world.add_child(camera)
 	hud = Hud.new()
@@ -63,9 +74,10 @@ func _ready() -> void:
 	sound.stream = load("res://Assets/notification.wav")
 	add_child(sound)
 
-	terrain = Session.terrain()
 	terrain_layer.build(terrain)
 	camera.bounds = Rect2(Vector2.ZERO, Vector2(terrain.width, terrain.height) * T)
+	if terrain.get("wrap_x", false):
+		camera.wrap_width = int(terrain.width) * T
 	camera.zoom = Vector2.ONE
 	RenderingServer.set_default_clear_color(FogLayer.BLACKMAP)
 	viewer = Session.engine.active_player()
@@ -232,16 +244,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		_click(_tile_at(event.position))
 	elif event.is_action_pressed("ui_cancel"):
 		if not selection.is_empty() or build_choice != null:
+			_leave_unit()
 			_clear_selection()
 		else:
 			hud.show_game_menu()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_TAB:
-		_select_next_ready_unit()
+		select_next_ready_unit()
 
 
 func _tile_at(screen: Vector2) -> Vector2i:
-	var world := board.get_canvas_transform().affine_inverse() * screen
+	# The board's own space: on a wrapping map the board sits in a shifted, repeated strip.
+	var world := board.get_global_transform_with_canvas().affine_inverse() * screen
 	var t := Vector2i(floori(world.x / T), floori(world.y / T))
+	if terrain.get("wrap_x", false):
+		t.x = posmod(t.x, int(terrain.width))
 	if t.x < 0 or t.y < 0 or t.x >= int(terrain.width) or t.y >= int(terrain.height):
 		return Vector2i(-1, -1)
 	return t
@@ -259,6 +275,8 @@ func _click(t: Vector2i) -> void:
 				_do_move(action)
 			"attack":
 				hud.show_battle_preview(actions.info, action)
+			"fire":
+				confirm_fire(action)
 			"build":
 				build_choice = null
 				submit_action(action)
@@ -276,6 +294,7 @@ func _click(t: Vector2i) -> void:
 	elif b != null:
 		_select({"building": int(b.id)}, t)
 	else:
+		_leave_unit()
 		_clear_selection()
 		board.selected_tile = t
 		var name: String = terrain_layer.terrain_at(t)
@@ -286,10 +305,42 @@ func _click(t: Vector2i) -> void:
 
 
 func _select(sel: Dictionary, t: Vector2i) -> void:
+	if sel != selection:
+		_leave_unit()
 	selection = sel
 	build_choice = null
 	board.selected_tile = t
 	_reselect()
+	# A unit that is done for the turn shows, for a moment, how far it would reach.
+	if not actions.get("range", []).is_empty():
+		board.flash(actions.range, MOVE_COLOR)
+
+
+## Deselecting a unit that has moved ends its turn: moving and acting are one order
+## (REQUIREMENTS.md §7.8), so it cannot come back to act later.
+func _leave_unit() -> void:
+	var confirm = actions.get("confirm")
+	if confirm == null or busy or ai_running:
+		return
+	selection = {}
+	actions = {}
+	var r := Session.submit(confirm)
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+	refresh()
+
+
+## The Confirm button: the selected unit's move stands and its turn is over.
+func confirm_unit() -> void:
+	if submit_action({"command": actions.get("confirm")}):
+		_clear_selection()
+
+
+## The Undo button: takes the selected unit's move back, so it can move again.
+func undo_move() -> void:
+	if busy or ai_running or not Session.undo_move():
+		return
+	refresh()
 
 
 func _reselect() -> void:
@@ -339,6 +390,12 @@ func _show_targets() -> void:
 					var k := Board.key(tile[0], tile[1])
 					targets[k] = [group[0].trim_suffix("s"), a]
 					h[k] = group[1]
+	elif actions.has("fires"):
+		for a in actions.fires:
+			for tile in a.tiles:
+				var k := Board.key(tile[0], tile[1])
+				targets[k] = ["fire", a]
+				h[k] = ATTACK_COLOR
 	board.set_highlights(h)
 
 
@@ -365,7 +422,7 @@ func choose_build(b: Dictionary) -> void:
 
 func _do_move(m: Dictionary) -> void:
 	var node: Node2D = board.unit_nodes.get(int(selection.unit))
-	var r := Session.submit(m.command)
+	var r := Session.submit_move(m.command)
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
 		refresh()
@@ -402,6 +459,23 @@ func confirm_attack(a: Dictionary) -> void:
 		await get_tree().create_timer(COUNTER_DELAY).timeout
 		length = maxf(length - COUNTER_DELAY, _strike(second, attacker, target_pos, attacker_pos, attacker_loss, defender_loss))
 	await get_tree().create_timer(maxf(length, 0.45)).timeout
+	busy = false
+	_after(r.events)
+
+
+## A Tower, Castle or Town Center fires: a spark on the target and its HP change. No counter.
+func confirm_fire(a: Dictionary) -> void:
+	var tile: Array = a.tiles[0]
+	var target_pos := Vector2(tile[0], tile[1]) * T
+	var r := Session.submit(a.command)
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+		refresh()
+		return
+	busy = true
+	_spark(target_pos)
+	_float_text(target_pos, int(a.defender_hp) - int(a.target.hp))
+	await get_tree().create_timer(0.45).timeout
 	busy = false
 	_after(r.events)
 
@@ -449,8 +523,11 @@ func _spark(at: Vector2) -> void:
 	tw.tween_callback(s.queue_free)
 
 
-func _select_next_ready_unit() -> void:
-	var own: Array = view.units.filter(func(u): return int(u.owner) == viewer and not u.has_acted and not u.newly_trained)
+## The Next Unit button (and Tab): selects the next own unit that has neither moved nor acted.
+func select_next_ready_unit() -> void:
+	if busy or ai_running or hud.overlay != null:
+		return
+	var own: Array = view.units.filter(func(u): return int(u.owner) == viewer and not u.has_moved and not u.has_acted and not u.newly_trained)
 	if own.is_empty():
 		return
 	var start := -1

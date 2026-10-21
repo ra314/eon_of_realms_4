@@ -16,6 +16,7 @@ var cancel_button: Button
 var age_button: Button
 var trade_button: MenuButton
 var end_turn_button: Button
+var next_unit_button: Button
 
 var side: PanelContainer
 var side_box: VBoxContainer
@@ -93,6 +94,10 @@ func _build_top_bar() -> void:
 	var menu := Ui.button("Menu")
 	menu.pressed.connect(show_game_menu)
 	h.add_child(menu)
+	next_unit_button = Ui.button("Next Unit")
+	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab)"
+	next_unit_button.pressed.connect(func(): game.select_next_ready_unit())
+	h.add_child(next_unit_button)
 	end_turn_button = Ui.button("  End Turn  ")
 	end_turn_button.pressed.connect(func(): game.end_turn())
 	h.add_child(end_turn_button)
@@ -114,6 +119,8 @@ func update_top(view: Dictionary, actions: Dictionary) -> void:
 	cancel_button.visible = actions.cancel.error == null
 	var my_turn := int(view.active_player) == int(view.viewer) and view.outcome == null
 	end_turn_button.disabled = not my_turn
+	next_unit_button.disabled = not my_turn or not view.units.any(func(u):
+		return int(u.owner) == int(view.viewer) and not u.has_moved and not u.has_acted and not u.newly_trained)
 	var age_up: Dictionary = actions.age_up
 	age_button.disabled = age_up.error != null or not my_turn
 	var req = actions.age_up_techs_required
@@ -294,6 +301,21 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	_library_link(LibraryView.unit_page(u.kind))
 	if not acts.has("moves"):
 		return
+	if acts.confirm != null or acts.can_undo:
+		var row := HBoxContainer.new()
+		if acts.confirm != null:
+			var ok := Ui.button("Confirm")
+			ok.tooltip_text = "Keep this move and end the unit's turn (also happens when you select something else)"
+			ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ok.pressed.connect(func(): game.confirm_unit())
+			row.add_child(ok)
+		if acts.can_undo:
+			var undo := Ui.button("Undo Move")
+			undo.tooltip_text = "Take the move back; the unit can move again"
+			undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			undo.pressed.connect(func(): game.undo_move())
+			row.add_child(undo)
+		side_box.add_child(row)
 	var hints := PackedStringArray()
 	if not acts.moves.is_empty():
 		hints.append("blue: move")
@@ -317,7 +339,11 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	if not acts.others.is_empty():
 		_section("Actions")
 		for o in acts.others:
-			_action_button(o.label, o)
+			var btn := _action_button(o.label, o)
+			if o.has("confirm"):
+				for c in btn.pressed.get_connections():
+					btn.pressed.disconnect(c.callable)
+				btn.pressed.connect(show_confirm.bind(o.confirm, o))
 	if not acts.builds.is_empty():
 		_section("Build")
 		for b in acts.builds:
@@ -341,11 +367,25 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 		stats.append(["Food_Income", int(b.food_income)])
 	if int(b.gold_income) > 0:
 		stats.append(["Gold_Income", int(b.gold_income)])
+	if b.get("attack") != null:
+		stats.append(["Attack", int(b.attack)])
+		stats.append(["Range", int(b.attack_range)])
 	_stats(stats)
 	_hint("On " + game.pretty(terrain))
+	if int(b.get("walls", 0)) > 0:
+		_hint("Walls: level %d of %d" % [int(b.walls), int(b.max_walls)])
 	_library_link(LibraryView.building_page(b.kind))
 	if not acts.has("train"):
 		return
+	if b.get("attack") != null:
+		if b.has_fired:
+			_hint("Has fired this turn")
+		elif not acts.fires.is_empty():
+			_hint("Click a red tile to fire at an enemy unit.")
+	if not acts.others.is_empty():
+		_section("Actions")
+		for o in acts.others:
+			_action_button("%s — %s" % [o.label, Ui.cost_text(o.cost)], o, LibraryView.wrap_text(o.tooltip))
 	if not acts.train.is_empty():
 		_section("Train")
 		for t in acts.train:
@@ -447,6 +487,27 @@ func _overlay(dim: float) -> VBoxContainer:
 	v.custom_minimum_size = Vector2(380, 0)
 	p.add_child(v)
 	return v
+
+
+## Asks before an action that cannot be taken back (Demolish), then submits it.
+func show_confirm(question: String, action: Dictionary) -> void:
+	var v := _overlay(0.35)
+	var q := Ui.label(question, 16)
+	q.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(q)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 16)
+	var go := Ui.button("  Yes  ")
+	go.pressed.connect(func():
+		close_overlay()
+		game.submit_action(action))
+	h.add_child(go)
+	var no := Ui.button("  Cancel  ")
+	no.pressed.connect(close_overlay)
+	h.add_child(no)
+	v.add_child(h)
+	no.grab_focus.call_deferred()
 
 
 ## Between hotseat turns: hides the map until the next player is ready.

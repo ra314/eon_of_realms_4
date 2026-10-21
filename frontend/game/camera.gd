@@ -6,6 +6,9 @@ const MIN_ZOOM := 0.3
 const MAX_ZOOM := 2.0
 
 var bounds := Rect2()
+## Width of a map that wraps east–west, in pixels; 0 = no wrap. The camera then pans freely
+## sideways and its x is kept within one map width.
+var wrap_width := 0.0
 var _dragging := false
 
 
@@ -48,5 +51,10 @@ func focus(world_pos: Vector2) -> void:
 
 
 func _clamp() -> void:
+	if wrap_width > 0.0:
+		position.x = fposmod(position.x, wrap_width)
+		if bounds.has_area():
+			position.y = clampf(position.y, bounds.position.y, bounds.end.y)
+		return
 	if bounds.has_area():
 		position = position.clamp(bounds.position, bounds.end)

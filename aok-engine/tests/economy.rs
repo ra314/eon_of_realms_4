@@ -487,3 +487,99 @@ fn markets_offer_three_hires_and_refresh_each_turn() {
     }
     assert!(offers.windows(2).any(|w| w[0] != w[1]));
 }
+
+fn demolish(s: &mut GameSession, v: UnitId, b: BuildingId) -> Result<(), CommandError> {
+    s.submit(
+        data(),
+        Command::DemolishBuilding {
+            builder_id: v,
+            target_id: b,
+        },
+    )
+    .map(|_| ())
+}
+
+fn build_cost(s: &GameSession, kind: BuildingKind) -> aok_engine::data::ResourceCost {
+    use aok_engine::modifier::{CostKind, effective_cost};
+    effective_cost(&s.state, data(), P0, &CostKind::Build(kind))
+}
+
+#[test]
+fn demolishing_gives_back_hp_times_the_cost_over_300() {
+    let mut f = Fixture::new(MAP);
+    let whole = f.building(BuildingKind::Barracks, P0, 3, 2);
+    let hurt = f.building(BuildingKind::Barracks, P0, 6, 2);
+    f.b(hurt).hp = 50;
+    let v = f.unit(UnitKind::Villager, P0, 3, 2);
+    let w = f.unit(UnitKind::Villager, P0, 6, 2);
+    let mut s = session(f);
+    let cost = build_cost(&s, BuildingKind::Barracks);
+    demolish(&mut s, v, whole).unwrap();
+    // A third back at full health.
+    let p = &s.state.players[0];
+    assert_eq!(
+        (p.food, p.gold),
+        (1500 + cost.food / 3, 1500 + cost.gold / 3)
+    );
+    assert!(!s.state.buildings.contains_key(&whole));
+    assert!(!s.state.map.buildings.contains_key(&t(3, 2)));
+    assert!(s.state.units[&v].has_acted);
+    // A sixth at 50 HP.
+    let (food, gold) = (s.state.players[0].food, s.state.players[0].gold);
+    demolish(&mut s, w, hurt).unwrap();
+    let p = &s.state.players[0];
+    assert_eq!(
+        (p.food, p.gold),
+        (food + 50 * cost.food / 300, gold + 50 * cost.gold / 300)
+    );
+}
+
+#[test]
+fn a_demolished_town_center_takes_its_town_buildings_along() {
+    let mut f = Fixture::new(MAP);
+    let tc = f.building(BuildingKind::TownCenter, P0, 2, 2);
+    let barracks = f.building(BuildingKind::Barracks, P0, 3, 2);
+    f.b(barracks).anchor_id = Some(tc);
+    f.b(barracks).hp = 60;
+    let other = f.building(BuildingKind::Barracks, P0, 7, 2);
+    let v = f.unit(UnitKind::Villager, P0, 2, 2);
+    let mut s = session(f);
+    let (tc_cost, b_cost) = (
+        build_cost(&s, BuildingKind::TownCenter),
+        build_cost(&s, BuildingKind::Barracks),
+    );
+    demolish(&mut s, v, tc).unwrap();
+    assert!(!s.state.buildings.contains_key(&tc));
+    assert!(!s.state.buildings.contains_key(&barracks));
+    assert!(s.state.buildings.contains_key(&other));
+    // Nothing is left to deactivate, so no white flag.
+    assert!(s.state.map.white_flag_tiles.is_empty());
+    let p = &s.state.players[0];
+    assert_eq!(
+        (p.food, p.gold),
+        (
+            1500 + tc_cost.food / 3 + 60 * b_cost.food / 300,
+            1500 + tc_cost.gold / 3 + 60 * b_cost.gold / 300
+        )
+    );
+}
+
+#[test]
+fn only_a_builder_on_its_own_building_can_demolish() {
+    let mut f = Fixture::new(MAP);
+    let theirs = f.building(BuildingKind::Barracks, P1, 3, 2);
+    let mine = f.building(BuildingKind::Barracks, P0, 6, 2);
+    let v = f.unit(UnitKind::Villager, P0, 3, 2);
+    let m = f.unit(UnitKind::Militia, P0, 6, 2);
+    let w = f.unit(UnitKind::Villager, P0, 0, 0);
+    let mut s = session(f);
+    assert_eq!(
+        demolish(&mut s, v, theirs),
+        Err(CommandError::NothingToDemolish)
+    );
+    assert_eq!(demolish(&mut s, m, mine), Err(CommandError::NotABuilder));
+    assert_eq!(
+        demolish(&mut s, w, mine),
+        Err(CommandError::NothingToDemolish)
+    );
+}

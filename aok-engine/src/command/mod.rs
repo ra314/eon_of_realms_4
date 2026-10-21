@@ -6,8 +6,8 @@ use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::data::{TechId, UnitKind};
 use crate::state::{AttackTarget, BuildingId, UnitId};
-use crate::systems::building::PlacementError;
-use crate::systems::combat::AttackError;
+use crate::systems::building::{PlacementError, WallError};
+use crate::systems::combat::{AttackError, BuildingAttackError};
 use crate::systems::hero::HeroPowerError;
 use crate::systems::monk::{MergeError, MonkError};
 use crate::systems::movement::MoveError;
@@ -49,6 +49,12 @@ pub enum Command {
         builder_id: UnitId,
         target_id: BuildingId,
     },
+    /// Removes the own building under the builder for part of its cost back; a Town Center takes
+    /// the town buildings anchored to it along (REQUIREMENTS.md §5.11).
+    DemolishBuilding {
+        builder_id: UnitId,
+        target_id: BuildingId,
+    },
     /// Completes the unfinished building under the builder.
     FinishBuilding {
         builder_id: UnitId,
@@ -56,6 +62,17 @@ pub enum Command {
     TrainUnit {
         building_id: BuildingId,
         kind: UnitKind,
+    },
+    /// A Tower, Castle or Town Center fires at an enemy unit, once per turn (building attacks
+    /// option; REQUIREMENTS.md §9.6).
+    BuildingAttack {
+        building_id: BuildingId,
+        target_id: UnitId,
+    },
+    /// Buys a Town Center's next wall level ("Build Walls" / "Upgrade Walls"; walls option,
+    /// REQUIREMENTS.md §5.12).
+    UpgradeWalls {
+        building_id: BuildingId,
     },
     StartResearch {
         building_id: BuildingId,
@@ -80,6 +97,12 @@ pub enum Command {
     DonateRelic {
         monk_id: UnitId,
         church_id: BuildingId,
+    },
+    /// Ends the unit's turn without acting: it can neither move nor act again this turn
+    /// (REQUIREMENTS.md §7.8). The front end sends it when the player confirms a move, or
+    /// deselects a unit that has moved.
+    Wait {
+        unit_id: UnitId,
     },
     EndTurn,
 }
@@ -115,6 +138,10 @@ pub enum CommandError {
     Move(#[from] MoveError),
     #[error(transparent)]
     Attack(#[from] AttackError),
+    #[error(transparent)]
+    BuildingAttack(#[from] BuildingAttackError),
+    #[error(transparent)]
+    Walls(#[from] WallError),
     #[error("not enough food or gold: costs {food} food / {gold} gold")]
     CannotAfford { food: u32, gold: u32 },
     #[error("trading needs an own completed Town Center or completed, active Market")]
@@ -133,6 +160,8 @@ pub enum CommandError {
     NothingToFinish,
     #[error("the builder must stand on a damaged, completed, active own building")]
     NothingToRepair,
+    #[error("the builder must stand on an own building")]
+    NothingToDemolish,
     #[error("the building must be completed and active")]
     BuildingNotWorking,
     #[error("this building does not offer that unit now")]

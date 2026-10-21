@@ -55,6 +55,34 @@ pub struct MatchSpec {
     pub victory: VictoryCondition,
     /// Print each turn's commands and each player's holdings to stderr.
     pub trace: bool,
+    /// Optional rules switched on (`--options`).
+    pub options: MatchOptions,
+}
+
+/// The opt-in match rules a simulated match may switch on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MatchOptions {
+    pub garrison_bonus: bool,
+    pub building_attacks: bool,
+    pub tc_walls: bool,
+    pub wrap_map: bool,
+}
+
+impl MatchOptions {
+    /// From a comma-separated list: `garrison`, `fire`, `walls`, `wrap`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut o = Self::default();
+        for name in text.split(',').filter(|s| !s.is_empty()) {
+            match name {
+                "garrison" => o.garrison_bonus = true,
+                "fire" => o.building_attacks = true,
+                "walls" => o.tc_walls = true,
+                "wrap" => o.wrap_map = true,
+                _ => return Err(format!("unknown option {name:?}")),
+            }
+        }
+        Ok(o)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -216,7 +244,10 @@ pub fn play_match_with(
         civ_specials: true,
         random_events: true,
         bonus_units: false,
-        garrison_bonus: false,
+        garrison_bonus: spec.options.garrison_bonus,
+        building_attacks: spec.options.building_attacks,
+        tc_walls: spec.options.tc_walls,
+        wrap_map: spec.options.wrap_map,
         experiments: ExperimentFlags::EMPTY,
     };
     let state = match setup_match(config, map, data) {
@@ -432,6 +463,7 @@ mod tests {
                 starting_age: Age::Dark,
                 victory: VictoryCondition::Conquest,
                 trace: false,
+                options: MatchOptions::default(),
             };
             let m = load_map(&spec, maps, &data).unwrap();
             let r = play_match(&spec, &m, &data, &ai);
@@ -454,6 +486,7 @@ mod tests {
             starting_age: Age::Feudal,
             victory: VictoryCondition::Conquest,
             trace: false,
+            options: MatchOptions::default(),
         };
         let m = load_map(&spec, "", &data).unwrap();
         let a = play_match(&spec, &m, &data, &ai);

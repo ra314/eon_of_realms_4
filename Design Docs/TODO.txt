@@ -218,6 +218,15 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
         SWISS_PIKEMEN        -> ELITE_PIKEMEN
         WAR_WOLF             -> TREBUCHET
         WELSH_BOWMEN         -> ELITE_LONGBOWMEN
+  [ ] Art for Town Center walls (REQUIREMENTS.md §5.12). Each wall level is now
+      drawn as a grey rectangle ring around the TC (frontend/game/board.gd
+      _building). Draw a wall overlay per level (1-3), or walled TC sprites per
+      civ, and use them there.
+  [ ] Art and animation for building shots (REQUIREMENTS.md §9.6). A Tower,
+      Castle or Town Center firing now shows only the generic spark and the HP
+      change on the target (frontend/game/game.gd confirm_fire). Draw an arrow
+      (or bolt) projectile flying from the building to the target and a hit
+      effect; add a firing sound (AudioEvent::BuildingAttack is already sent).
   [ ] Enable GitHub Pages once: Settings -> Pages -> Build and deployment ->
       Source: "GitHub Actions". After the next push to main the web build is at
       https://ra314.github.io/eon_of_realms_4/ (.github/workflows/web.yml).

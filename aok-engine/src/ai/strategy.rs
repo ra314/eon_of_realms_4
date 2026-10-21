@@ -7,7 +7,6 @@ use crate::data::building::{BuildingCategory, BuildingKind};
 use crate::data::map::{ResourceTileKind, TilePos};
 use crate::data::{GameData, ResourceCost};
 use crate::state::{GameState, PlayerId, VictoryCondition, VisibilityState};
-use crate::systems::manhattan;
 use crate::systems::research::techs_of_current_age;
 
 /// TCs may not stand closer than this to one another (REQUIREMENTS.md §5.4a).
@@ -99,7 +98,7 @@ pub fn make_plan(
         } else if !belief.are_friendly(u.owner, player) {
             enemy_army += unit_value(belief, data, u);
             if let (Some(h), Some(pos)) = (home, u.pos) {
-                danger |= manhattan(h, pos) <= DANGER_RADIUS;
+                danger |= belief.map.manhattan(h, pos) <= DANGER_RADIUS;
             }
         }
     }
@@ -159,8 +158,9 @@ fn pick_objective(
 ) -> Option<TilePos> {
     let from = home?;
     let enemy = |o: PlayerId| !belief.are_friendly(o, player);
-    let nearest =
-        |tiles: &mut dyn Iterator<Item = TilePos>| tiles.min_by_key(|t| manhattan(*t, from));
+    let nearest = |tiles: &mut dyn Iterator<Item = TilePos>| {
+        tiles.min_by_key(|t| belief.map.manhattan(*t, from))
+    };
     // Under Wonder victory, an enemy Wonder wins the match for its owner: it comes first.
     if matches!(
         belief.config.victory_condition,
@@ -220,13 +220,13 @@ fn explore_targets(belief: &GameState, player: PlayerId, home: Option<TilePos>) 
                 VisibilityState::Blackmap => 1000,
                 VisibilityState::FogOfWar => 0,
             };
-            candidates.push((worth + manhattan(p, home), p));
+            candidates.push((worth + belief.map.manhattan(p, home), p));
         }
     }
     candidates.sort_by_key(|(d, p)| (std::cmp::Reverse(*d), *p));
     let mut out: Vec<TilePos> = Vec::new();
     if vis.get(&belief.map, mirror) != VisibilityState::Visible
-        && manhattan(mirror, home) > DANGER_RADIUS
+        && belief.map.manhattan(mirror, home) > DANGER_RADIUS
     {
         out.push(mirror);
     }
@@ -234,7 +234,10 @@ fn explore_targets(belief: &GameState, player: PlayerId, home: Option<TilePos>) 
         if out.len() >= EXPLORE_TARGETS {
             break;
         }
-        if out.iter().all(|o| manhattan(*o, p) >= EXPLORE_SPACING) {
+        if out
+            .iter()
+            .all(|o| belief.map.manhattan(*o, p) >= EXPLORE_SPACING)
+        {
             out.push(p);
         }
     }
@@ -278,7 +281,7 @@ pub fn town_sites(
                 || belief.map.buildings.contains_key(&p)
                 || belief.map.resource_tiles.contains_key(&p)
                 || belief.map.relics.contains(&p)
-                || tcs.iter().any(|t| manhattan(*t, p) < TC_SPACING)
+                || tcs.iter().any(|t| belief.map.manhattan(*t, p) < TC_SPACING)
             {
                 continue;
             }
@@ -286,19 +289,19 @@ pub fn town_sites(
                 .map
                 .white_flag_tiles
                 .keys()
-                .all(|f| *f == p || manhattan(*f, p) >= TC_SPACING);
+                .all(|f| *f == p || belief.map.manhattan(*f, p) >= TC_SPACING);
             if !flag_ok {
                 continue;
             }
             let worth: i64 = resources
                 .iter()
-                .filter(|(r, _)| manhattan(*r, p) <= SITE_RADIUS)
+                .filter(|(r, _)| belief.map.manhattan(*r, p) <= SITE_RADIUS)
                 .map(|(_, k)| match k {
                     ResourceTileKind::Wheat => 30,
                     ResourceTileKind::GoldDeposit => 40,
                 })
                 .sum();
-            let near = home.map_or(0, |h| i64::from(manhattan(h, p)));
+            let near = home.map_or(0, |h| i64::from(belief.map.manhattan(h, p)));
             // A first TC belongs where the units are; later ones may go farther for resources.
             let distance_weight = if has_own_tc { 2 } else { 6 };
             sites.push((worth - near * distance_weight, p));

@@ -293,8 +293,11 @@ pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
         .map(|p| p.id)
         .collect();
     let teams: BTreeSet<TeamId> = alive.iter().map(|p| state.team_of(*p)).collect();
+    // "No human left" ends only a match that had humans: an AI-only match (the headless
+    // runner, a spectated game) plays on until one team is left.
+    let had_humans = state.players.iter().any(|p| !p.is_ai);
     let humans_left = alive.iter().any(|p| !state.player(*p).is_ai);
-    if teams.len() <= 1 || !humans_left {
+    if teams.len() <= 1 || (had_humans && !humans_left) {
         end_match(state, events);
     }
 }

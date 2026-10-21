@@ -1,0 +1,7 @@
+// How much and how well the AI searches, per difficulty (ARCHITECTURE.md §14.8). Difficulty
+// never changes the rules; cheats are a separate match option (§14.12).
+{
+    Easy: (simulate_top: 3, noise_pct: 40, effort_pct: 60),
+    Medium: (simulate_top: 6, noise_pct: 10, effort_pct: 85),
+    Hard: (simulate_top: 12, noise_pct: 0, effort_pct: 100),
+}

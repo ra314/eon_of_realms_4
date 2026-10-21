@@ -1,0 +1,114 @@
+//! The AI's tunable numbers (ARCHITECTURE.md §14.8): one `AiWeights` per personality and one
+//! `AiSearch` per difficulty, from `data/ai/*.ron`. No AI decision uses a constant written in
+//! code, so tuning (§14.10) only ever writes these files.
+
+use super::features::Feature;
+use crate::state::{AiPersonality, Difficulty};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AiWeights {
+    /// The evaluation's weight per feature (§14.7); a missing feature weighs 0.
+    pub eval: BTreeMap<Feature, f32>,
+    pub strategy: StrategyWeights,
+}
+
+/// The strategy and operations layers' priorities (§14.5, §14.6).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StrategyWeights {
+    /// Villagers wanted per own Town Center, and in all.
+    pub villagers_per_town: u8,
+    pub max_villagers: u8,
+    /// Town Centers wanted before the army comes first.
+    pub towns_wanted: u8,
+    /// Share of the spending money that goes to the army, in percent, once the economy is up.
+    pub army_share_pct: u8,
+    /// Attack once the own army is worth this many times the enemy army the AI knows of...
+    pub attack_ratio: f32,
+    /// ...and has at least this many combat units.
+    pub min_attack_units: u8,
+    /// Towers per Town Center.
+    pub towers_per_town: u8,
+    /// Food and gold kept back for an Age Up once it is in reach, in percent of its cost.
+    pub age_up_reserve_pct: u8,
+    /// Tactical bonus per tile of progress toward a unit's objective, per 100 of its worth.
+    pub progress: f32,
+    /// Worth bonus for a battle that kills its target, per 100 of the target's worth.
+    pub kill_bonus: f32,
+}
+
+/// How much and how well the AI searches (§14.8, §14.11).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AiSearch {
+    /// Candidate actions simulated per unit, after pre-scoring.
+    pub simulate_top: u16,
+    /// Random noise on candidate scores, in percent of a unit's worth: a weaker player.
+    pub noise_pct: u8,
+    /// Chance, in percent, that each economic opportunity (a Villager's task, a building's
+    /// training, the turn's research) is taken up: a weaker player is less diligent.
+    pub effort_pct: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct AiData {
+    pub personalities: BTreeMap<AiPersonality, AiWeights>,
+    pub difficulties: BTreeMap<Difficulty, AiSearch>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AiDataError {
+    #[error("{file}: {source}")]
+    Parse {
+        file: &'static str,
+        source: ron::error::SpannedError,
+    },
+    #[error("{0}: missing")]
+    Missing(String),
+}
+
+impl AiData {
+    /// The shipped weights.
+    pub fn load() -> Result<Self, AiDataError> {
+        Self::from_sources(
+            include_str!("../../data/ai/personalities.ron"),
+            include_str!("../../data/ai/difficulties.ron"),
+        )
+    }
+
+    /// The shipped weights; panics if they do not load (tests and the runner).
+    pub fn shipped() -> Self {
+        Self::load().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    pub fn from_sources(personalities: &str, difficulties: &str) -> Result<Self, AiDataError> {
+        let personalities: BTreeMap<AiPersonality, AiWeights> = ron::from_str(personalities)
+            .map_err(|source| AiDataError::Parse {
+                file: "personalities.ron",
+                source,
+            })?;
+        let difficulties: BTreeMap<Difficulty, AiSearch> =
+            ron::from_str(difficulties).map_err(|source| AiDataError::Parse {
+                file: "difficulties.ron",
+                source,
+            })?;
+        for p in [
+            AiPersonality::Attila,
+            AiPersonality::Turtle,
+            AiPersonality::Ave,
+        ] {
+            if !personalities.contains_key(&p) {
+                return Err(AiDataError::Missing(format!("{p:?}")));
+            }
+        }
+        for d in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard] {
+            if !difficulties.contains_key(&d) {
+                return Err(AiDataError::Missing(format!("{d:?}")));
+            }
+        }
+        Ok(Self {
+            personalities,
+            difficulties,
+        })
+    }
+}

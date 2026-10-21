@@ -74,6 +74,30 @@ pub fn placement_valid(
         return Err(PlacementError::NewlyTrained);
     }
     let rec = data.buildings.get(&kind).ok_or(PlacementError::WrongAge)?;
+    if state.map.in_bounds(pos)
+        && let Some(footprint) = footprint_tiles(state, rec, pos)
+    {
+        let builder_pos = u.pos.ok_or(PlacementError::NotOnBuilderTile)?;
+        if !footprint.contains(&builder_pos) {
+            return Err(PlacementError::NotOnBuilderTile);
+        }
+    }
+    site_valid(state, data, player, kind, pos, Some(builder))
+}
+
+/// Whether `player` may have `kind` anchored at `pos`, whoever builds it: age, caps, terrain,
+/// occupancy, exploration, town and Mill adjacency, resources and Town Center spacing
+/// (REQUIREMENTS.md §5.4–§5.7). `builder` is the unit that would stand on the site; `None`
+/// plans without one (the AI), and then units on the site do not count as occupying it.
+pub fn site_valid(
+    state: &GameState,
+    data: &GameData,
+    player: crate::state::PlayerId,
+    kind: BuildingKind,
+    pos: TilePos,
+    builder: Option<crate::state::UnitId>,
+) -> Result<(), PlacementError> {
+    let rec = data.buildings.get(&kind).ok_or(PlacementError::WrongAge)?;
     if rec.min_age > state.player(player).age {
         return Err(PlacementError::WrongAge);
     }
@@ -81,10 +105,6 @@ pub fn placement_valid(
         return Err(PlacementError::OffMap);
     }
     let footprint = footprint_tiles(state, rec, pos).ok_or(PlacementError::OffMap)?;
-    let builder_pos = u.pos.ok_or(PlacementError::NotOnBuilderTile)?;
-    if !footprint.contains(&builder_pos) {
-        return Err(PlacementError::NotOnBuilderTile);
-    }
 
     let own = |b: &&BuildingInstance| b.owner == player;
     let own_tcs: Vec<&BuildingInstance> = state
@@ -130,8 +150,8 @@ pub fn placement_valid(
         {
             return Err(PlacementError::Terrain);
         }
-        if state.map.buildings.contains_key(t) || state.unit_at(*t).is_some_and(|o| o.id != builder)
-        {
+        let unit_in_way = builder.is_some_and(|b| state.unit_at(*t).is_some_and(|o| o.id != b));
+        if state.map.buildings.contains_key(t) || unit_in_way {
             return Err(PlacementError::Occupied);
         }
     }

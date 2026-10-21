@@ -2,6 +2,10 @@
 //!
 //! No Godot dependencies; everything runs under `cargo test`. Design: `Design Docs/ARCHITECTURE.md`.
 
+// The AI may use floating point: it is not game logic, and only the host runs it, so its own
+// choices need not match across machines (ARCHITECTURE.md §14.1, §14.7).
+#[allow(clippy::float_arithmetic)]
+pub mod ai;
 pub mod command;
 pub mod data;
 pub mod events;

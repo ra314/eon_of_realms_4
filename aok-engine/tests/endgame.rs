@@ -308,3 +308,27 @@ fn the_time_limit_ends_the_match_and_ranks_by_score() {
     let o = s.state.outcome.as_ref().unwrap();
     assert_eq!((o.winner, o.ranking.clone()), (P1, vec![P1, P0]));
 }
+
+/// Three players; P0 has no unit and falls at the first rollover. With P0 human, no human is
+/// left and the match ends; with every seat an AI, it goes on while two teams remain.
+#[test]
+fn only_a_match_with_humans_ends_when_they_are_gone() {
+    for p0_is_ai in [false, true] {
+        let mut m = map(MAP);
+        m.starting_positions.push(m.starting_positions[0].clone());
+        let mut cfg = config(&[CivId::Franks, CivId::Britons, CivId::Mongols]);
+        cfg.player_configs[0].is_ai = p0_is_ai;
+        cfg.player_configs[1].is_ai = true;
+        cfg.player_configs[2].is_ai = true;
+        let state = GameState::new(cfg, &m, data()).unwrap();
+        let mut f = Fixture { state };
+        f.unit(UnitKind::Militia, P1, 9, 0);
+        f.unit(UnitKind::Militia, aok_engine::state::PlayerId(2), 9, 3);
+        let mut s = GameSession::new(f.state, None);
+        for _ in 0..3 {
+            s.submit(data(), Command::EndTurn).unwrap();
+        }
+        assert!(s.state.players[0].defeated_round.is_some());
+        assert_eq!(s.state.outcome.is_some(), !p0_is_ai, "P0 AI: {p0_is_ai}");
+    }
+}

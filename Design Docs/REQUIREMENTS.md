@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.13 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.14 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.44, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.46, `BACKGROUND.md`
 
 ---
 
@@ -1015,7 +1015,7 @@ Source: `techs.csv`. Research costs are reduced by the Mongol civ discount and P
 | PRINTING       | Church         | 250 / 750  | Monks/Elite Monks conversion +10% of base (§10.3) |
 | ILLUMINATION   | Church         | 250 / 750  | Relic gold income +50%                                                                              |
 | FAITH          | Church         | 250 / 750  | Monks/Elite Monks +25% DEF                                                                          |
-| TREAD_CRANE    | University     | 250 / 750  | Building cost reduced (flat, §6.4); the original's AI never researches it |
+| TREAD_CRANE    | University     | 250 / 750  | Building cost reduced (flat, §6.4); the original's AI never researches it, ours may (DIVERGENCE §18 #26) |
 | SIEGE_ENG      | University     | 250 / 750  | Unlocks Heavy Scorpions, Siege Rams, Trebuchets; half-unlocks Bombard Cannons (§7.5) |
 | ARCHITECTURE   | University     | 250 / 750  | All buildings +5% DEF                                                                               |
 | CHEMISTRY      | University     | 250 / 750  | Unlocks Hand Cannoneers; half-unlocks Bombard Cannons (§7.5) |
@@ -1106,6 +1106,14 @@ Three difficulties (Easy, Medium, Hard) × three personalities:
 | Attila      | Aggressive; prioritises military expansion  |
 | Turtle      | Defensive; fortifies before engaging        |
 | Ave         | Balanced aggression and economy             |
+
+The AI is built for strength, not to imitate the original's AI (DIVERGENCE §18 #26). Difficulty changes how much and how well it searches, never the rules (ARCHITECTURE.md §14).
+
+- **Same rules as a human.** The AI issues ordinary commands, one at a time, through the same validation.
+- **Fog of war honest.** It decides only from what a human of its team could know: nothing about enemy units or buildings out of sight beyond what it saw earlier, and nothing about future random outcomes (conversion rolls, Ruins, random events, Market offers).
+- **Cheats (optional).** Each AI player can be given an income bonus and a unit cap bonus in the match setup, as in the original's `SetAICheatsCommand`. Both default to 0 and are set per AI player:
+  - *income bonus:* added to both food income and gold income at the start of each of the player's turns. A negative bonus larger than an income sets that income to 0. It counts toward the income that sets the unit cap (§5.7) and toward the score (§13.4).
+  - *unit cap bonus:* added to the unit cap before the clamp to 7..`max_cap` (§5.7).
 
 ### 13.4 Scoring
 Each player has a score in four categories, Military (M), Economy (E), Research (R) and Exploration (X), and a total. It follows the original (`Score::Update`, `ROM Findings/T9.md` #1). There is no age bonus and techs are not weighted by cost.
@@ -1215,7 +1223,7 @@ Buildings constructed after SPIES was researched are included as soon as they ar
 - All game rules, pathfinding, and combat must be testable via Rust unit tests with no Godot instance.
 - Integer-only arithmetic, with one exception: the effective ATK/DEF step (§9.3) uses float32 to match the original exactly. It uses only IEEE-754 add, multiply, divide and conversions, which give bit-identical results on every supported platform, so determinism holds.
 - PRNG is seeded; seed is serialized with game state.
-- **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. AI turn time has no target yet.
+- **Performance targets:** any single command resolves in < 16 ms; pathfinding on a 200×200 map < 5 ms. A Hard AI turn takes < 100 ms + 10 ms per own unit or building + 1 ms per visible enemy object, on a native release build; Easy and Medium search less. The AI's work per call is bounded, so the frontend stays responsive while it plays (ARCHITECTURE.md §14.11, §16).
 
 ### 16.3 Data-Driven Design
 Adding new civilizations, units, terrain, techs, or abilities requires only a new data record — no engine code changes. All stat modifications resolve through a single unified modifier stack; no parallel calculation paths.
@@ -1313,6 +1321,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 23 | Stable civ discount    | Franks, Mongols and Saracens get no Stable discount: their civ techs name a nonexistent "Stables" type | −50 / −50 on the Stable for those three civilizations (310 / 190) | §2.2 |
 | 24 | Negative purchase costs | Unit, building and repair costs are not clamped (`WorldObj::GetFoodCost` / `GetGoldCost` subtract every discount); what a purchase at a negative price does is untraced | Each resource of the final cost is clamped at 0, like research costs | §6.4 |
 | 25 | Tower DEF bonus        | +25% DEF to every orthogonally adjacent building, whatever its kind | Only buildings in the Tower's town complex (the 3×3 around a live TC) | §5.6 |
+| 26 | AI                     | Project-based AI; never researches TREAD_CRANE; uses a hero's first usable power in file order (`HeroPower::AIChoosePower`) | Own AI, built for strength: any tech, powers chosen on their merits, fog of war honest; the original's cheats kept as an option | §13.3 |
 
 
 ### 18.1 Unused Content in the Original

@@ -160,7 +160,26 @@ Confirms each divergence is real.
 
 2. AI system
 ------------
-  [ ] Design and implement (ARCHITECTURE.md §14).
+Design: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3. In order:
+  [x] Engine speed for simulation: apply_command on &mut GameState, dense tile
+      grids, terrain shared between copies (state copy 534 -> 48 us, §25.4).
+  [ ] Visibility refresh: recompute only the teams whose sight sources changed
+      (most of a simulated command's cost, §14.4).
+  [ ] AI cheats in the engine: PlayerConfig.ai_cheats, income and unit cap
+      (§14.12), the setup menu options, tests.
+  [ ] ai/ foundations: belief_state() (§14.3), EnemyMemory, influence grids,
+      Features, LinearEvaluator, AiWeights / AiSearch and data/ai/*.ron.
+  [ ] aok-sim runner (§14.9), with a trivial AI first, so every later step is
+      measured; CI smoke test.
+  [ ] AiPlayer: strategy, operations and tactics layers (§14.5-14.7), the
+      turn order and replanning of §14.2.
+  [ ] The three personalities and three difficulties; strength regression
+      (Hard > Medium > Easy, §14.9).
+  [ ] ai/turn benchmark and the §16 targets.
+  [ ] Wire AiPlayer into GameEngine (aok-gdext) and the frontend: AI seats in
+      the setup menu, one next_command call per frame, host-only online.
+  [ ] --fog-check in the runner (§14.3).
+  [ ] Later: decision records and self-play weight tuning (§14.10).
 
 
 3. E2E testing suite

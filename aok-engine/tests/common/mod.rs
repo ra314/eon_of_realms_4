@@ -91,6 +91,7 @@ pub fn config(civs: &[CivId]) -> MatchConfig {
         building_attacks: false,
         tc_walls: false,
         wrap_map: false,
+        hero_conversion: false,
         experiments: ExperimentFlags::EMPTY,
     }
 }

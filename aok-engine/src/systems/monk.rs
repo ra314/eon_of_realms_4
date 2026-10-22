@@ -3,7 +3,7 @@
 use super::visible_to;
 use crate::data::building::BuildingKind;
 use crate::data::tech::{StatKind, TechEffect};
-use crate::data::unit::{Ability, UnitRecord};
+use crate::data::unit::{Ability, UnitRecord, UnitType};
 use crate::data::{Age, GameData, UnitKind};
 use crate::modifier::stack::unit_matches;
 use crate::state::{BuildingId, GameState, UnitId, UnitInstance};
@@ -15,6 +15,24 @@ const CONVERT_ADJACENT_BONUS: i32 = 15;
 const CONVERT_IMPERIAL_PENALTY: i32 = 20;
 const CONVERT_HARD_TARGET_PENALTY: i32 = 10;
 const CONVERT_RELIC_BONUS: i32 = 15;
+/// Joan of Arc's conversion chance with the hero-conversion option (REQUIREMENTS.md §10.4;
+/// the ROM's `convert_rate` 45 in her files, used by the unreachable `Hero::TryConvert`).
+pub const HERO_CONVERT_RATE: i32 = 45;
+/// Joan converts only orthogonally adjacent units (`Hero::CanConvert`).
+const HERO_CONVERT_RANGE: u32 = 1;
+/// Units `Hero::CanConvert` refuses besides Monks, heroes and siege: the civ unique units.
+const HERO_UNCONVERTIBLE: &[UnitKind] = &[
+    UnitKind::Samurai,
+    UnitKind::EliteSamurai,
+    UnitKind::ThrowingAxemen,
+    UnitKind::EliteThrowingAxemen,
+    UnitKind::Longbowmen,
+    UnitKind::EliteLongbowmen,
+    UnitKind::Mangudai,
+    UnitKind::EliteMangudai,
+    UnitKind::Mamelukes,
+    UnitKind::EliteMamelukes,
+];
 /// Units 10 points harder to convert (ROM `Monk::TryConvert`).
 const HARD_TO_CONVERT: &[UnitKind] = &[
     UnitKind::Champions,
@@ -128,17 +146,27 @@ pub fn can_heal(
     Ok(heal_amount(state, data, h))
 }
 
-/// The conversion chance in percent (REQUIREMENTS.md §10.3); may be ≤ 0 or ≥ 100.
+/// Whether `u` converts as a hero: Joan of Arc with the hero-conversion option.
+pub fn hero_converts(state: &GameState, u: &UnitInstance) -> bool {
+    state.config.hero_conversion && u.kind == UnitKind::JoanOfArc
+}
+
+/// The conversion chance in percent (REQUIREMENTS.md §10.3); may be ≤ 0 or ≥ 100. Joan's goes
+/// through the same Monk formula from her own base, without Monk research (§10.4).
 pub fn convert_chance(
     state: &GameState,
     data: &GameData,
     monk: &UnitInstance,
     target: &UnitInstance,
 ) -> i32 {
-    let mut chance = scaled(
-        data.units[&monk.kind].convert_rate,
-        tech_pct(state, data, monk, StatKind::Convert),
-    );
+    let mut chance = if hero_converts(state, monk) {
+        HERO_CONVERT_RATE
+    } else {
+        scaled(
+            data.units[&monk.kind].convert_rate,
+            tech_pct(state, data, monk, StatKind::Convert),
+        )
+    };
     if let (Some(a), Some(b)) = (monk.pos, target.pos)
         && state.map.manhattan(a, b) <= 1
     {
@@ -164,7 +192,9 @@ pub fn can_convert(
 ) -> Result<i32, MonkError> {
     let m = &state.units[&monk];
     let rec = &data.units[&m.kind];
-    if !rec.abilities.contains(Ability::Convert)
+    let hero = hero_converts(state, m);
+    if !hero
+        && !rec.abilities.contains(Ability::Convert)
         && !rec.abilities.contains(Ability::ImprovedConvert)
     {
         return Err(MonkError::LacksAbility);
@@ -176,13 +206,26 @@ pub fn can_convert(
     {
         return Err(MonkError::InvalidTarget);
     }
+    if hero
+        && (trec.is_hero
+            || trec.unit_type == UnitType::Siege
+            || matches!(t.kind, UnitKind::Monks | UnitKind::EliteMonks)
+            || HERO_UNCONVERTIBLE.contains(&t.kind))
+    {
+        return Err(MonkError::InvalidTarget);
+    }
     let (Some(a), Some(b)) = (m.pos, t.pos) else {
         return Err(MonkError::InvalidTarget);
     };
     if !visible_to(state, m.owner, b) {
         return Err(MonkError::NotVisible);
     }
-    if state.map.manhattan(a, b) > CONVERT_RANGE {
+    let range = if hero {
+        HERO_CONVERT_RANGE
+    } else {
+        CONVERT_RANGE
+    };
+    if state.map.manhattan(a, b) > range {
         return Err(MonkError::OutOfRange);
     }
     Ok(convert_chance(state, data, m, t))

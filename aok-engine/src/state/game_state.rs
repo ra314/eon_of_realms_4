@@ -85,6 +85,10 @@ pub struct MatchConfig {
     /// (REQUIREMENTS.md §4.5, DIVERGENCE §18 #29).
     #[serde(default)]
     pub wrap_map: bool,
+    /// Opt-in: Joan of Arc can convert adjacent enemy units (REQUIREMENTS.md §10.4,
+    /// DIVERGENCE §18 #30).
+    #[serde(default)]
+    pub hero_conversion: bool,
     pub experiments: ExperimentFlags,
 }
 

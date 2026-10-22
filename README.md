@@ -19,7 +19,7 @@ This is an unofficial fan project, not affiliated with or endorsed by Microsoft,
 - **Victory conditions** for standard games, scenarios and campaigns.
 - **Multiplayer:** online play with one player acting as host, plus local hotseat. Casual only; there is no anti-cheat.
 - **Replays and saves:** one serialised state format is used for saves, multiplayer auto-saves and replays.
-- **Optional rules** from the original's cut content (`Design Docs/ROM Findings/cut_content.md`): Towers, Castles and Town Centers that fire, Town Center walls, and the garrison bonus. Also optional: a map that wraps east–west.
+- **Optional rules** from the original's cut content (`Design Docs/ROM Findings/cut_content.md`): Towers, Castles and Town Centers that fire, Town Center walls, Joan of Arc converting, and the garrison bonus. Also optional: a map that wraps east–west.
 - **Experimental naval mode** (optional, not built yet).
 
 ## Architecture

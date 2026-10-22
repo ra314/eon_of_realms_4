@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.50 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.51 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.17, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.18, `BACKGROUND.md`
 
 ---
 
@@ -1525,7 +1525,7 @@ Difficulty never changes the rules (cheats are separate, §14.11). It sets how w
 aok-sim play --map NAME|random:STYLE[:SIDE] --players attila:hard,ave:medium[:civ] [--seeds A..B] [--threads N]
              [--max-rounds R] [--age AGE] [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out results.jsonl]
              [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder]
-             [--options garrison,fire,walls,wrap]
+             [--options garrison,fire,walls,wrap,convert]
 ```
 
 Matches run in parallel from their seeds, every seat an AI; with no human, a match ends only when one team is left (REQUIREMENTS.md §13.6). Each match writes a JSON line: seed, map, seats, winner, ranking, rounds, and per seat the score, units, buildings, age, Ruins explored, commands, AI time per turn (mean and max), and `uses`: Castles and Wonders placed, Market hires, Monks trained, relics donated and conversions tried. The summary prints wins and uses per seat.
@@ -1655,6 +1655,7 @@ pub struct MatchConfig {
     pub building_attacks:  bool,               // opt-in: Towers, Castles, TCs fire (REQUIREMENTS.md §9.6)
     pub tc_walls:          bool,               // opt-in: Town Center walls (REQUIREMENTS.md §5.12)
     pub wrap_map:          bool,               // opt-in: east–west wrap (REQUIREMENTS.md §4.5)
+    pub hero_conversion:   bool,               // opt-in: Joan converts through Command::Convert (REQUIREMENTS.md §10.4)
     pub experiments:       ExperimentFlags,
 }
 

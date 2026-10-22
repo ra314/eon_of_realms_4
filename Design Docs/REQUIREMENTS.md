@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.17 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.18 | **Status:** Complete; revised as implementation finds gaps
 
 **Companion documents:** `ARCHITECTURE.md` v1.49, `BACKGROUND.md`
 
@@ -974,6 +974,15 @@ success if PRNG % 100 < chance                      // roll fixed when the order
 
 A successfully converted unit joins the player's faction keeping its current HP, `battles_entered` and derived ribbons. It is done for the turn and acts on its new owner's next turn. From then on it uses its new owner's research and civ bonuses. Conversion ignores the unit cap; a carried relic changes sides with the unit.
 
+### 10.4 Joan of Arc's Conversion (option)
+With the hero-conversion match option (off by default; DIVERGENCE §18 #30; the original's unreachable `Hero::CanConvert` / `TryConvert`, §18.1) Joan of Arc can try to convert an enemy unit like a Monk, as her action for the turn. No other hero converts: only Joan's files carry a conversion chance.
+
+- **Range:** orthogonally adjacent only (distance 1).
+- **Targets:** as §10.3, and also no SIEGE units (`Hero::CanConvert`). Heroes, Monks and the civ unique units are already unconvertible.
+- **Chance:** the §10.3 formula from `base = 45` (her ROM `convert_rate`), without Monk research and without the relic term. Since the target is always adjacent that is 60%, 40% against a unit with the Imperial Age in its age set, 10 less against the hard targets.
+- **Cost:** her action, which also ends her move, like any Monk conversion. The original queued an End Day first, so an attempt would have ended the player's whole turn; that is dropped here.
+- The AI considers it like a Monk's conversion, scored by its expected gain.
+
 ---
 
 ## 11. Technology & Research
@@ -1130,7 +1139,7 @@ Triggered when a unit **stops** on a Ruin tile (not when passing through). Each 
 - Per-mission config defines: starting age, initial resources, win/bonus objectives, blackmap/fog status and AI personalities. Hero respawn is never available in campaign missions (§8.4).
 
 ### 13.2 Single Scenario (Freeplay) Mode
-**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), bonus units (on/off, default off; §5.2a, DIVERGENCE §18 #21), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17), building attacks (on/off, default off; §9.6, DIVERGENCE §18 #27), Town Center walls (on/off, default off; §5.12, DIVERGENCE §18 #28), wrapping map (on/off, default off; §4.5, DIVERGENCE §18 #29). Campaign missions always play with the garrison bonus and bonus units off.
+**Configurable options:** Map, civilization, team layout, difficulty, up to 3 AI opponents, victory condition, starting age, blackmap, fog of war, civilization specials (on/off), heroes (on/off), random events (on/off), bonus units (on/off, default off; §5.2a, DIVERGENCE §18 #21), garrison bonus (on/off, default off; ATK §9.4, range §9.1, DIVERGENCE §18 #17), building attacks (on/off, default off; §9.6, DIVERGENCE §18 #27), Town Center walls (on/off, default off; §5.12, DIVERGENCE §18 #28), wrapping map (on/off, default off; §4.5, DIVERGENCE §18 #29), Joan's conversion (on/off, default off; §10.4, DIVERGENCE §18 #30). Campaign missions always play with the garrison bonus and bonus units off.
 
 **`civ_specials = false`:** No civ techs are granted. This removes civ cost discounts/upcharges, the resource bonuses (§2.2) and special-unit exclusivity (all five civ specials become available to all players from the Castle). Does **not** remove heroes, hero stats, or hero powers. `heroes_enabled` is an independent orthogonal flag.
 
@@ -1382,6 +1391,7 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 27 | Building attacks       | Towers, Castles and TCs store `attack_range = 3` and have targeting and strike code that nothing calls: buildings never fire (§18.1) | Optional match setting, off by default: once per turn each fires at an enemy unit within 3 tiles (ATK 100 / 150 / 75, our own values) | §9.6 |
 | 28 | Town Center walls      | Debug-only "Build Walls" / "Upgrade Walls" buttons, never offered; price and bonus fields never filled in (§18.1) | Optional match setting, off by default: three levels (Feudal / Castle / Imperial) at 225 / 150 each, +25% DEF per level to the TC and its town buildings; only siege attacks a walled TC from range | §5.12 |
 | 29 | Wrapping map           | Not present                                            | Optional match setting, off by default: the map wraps east–west | §4.5 |
+| 30 | Joan's conversion      | Joan stores a 45% conversion chance and has conversion code (adjacent targets; the attempt ends the player's turn) that nothing reaches (§18.1) | Optional match setting, off by default: Joan converts an adjacent enemy unit as her action, at the Monk formula from base 45; the turn goes on | §10.4 |
 
 
 ### 18.1 Unused Content in the Original
@@ -1395,7 +1405,7 @@ Present in the ROM but unreachable or inert in the shipped game. Not implemented
 | Building range bonus | Tower and Castle store `attack_range_bonus = 1` (TC 0); its only reader is a getter that nothing calls. Also dead: a walled TC forcing attackers to range 1 (TC walls, below). | Part of the optional garrison bonus (§9.1, DIVERGENCE §18 #17) |
 | "On a Church or Wonder" hero power condition | A power condition exists for a hero standing on an own Church or Wonder; none of the five heroes uses it. | Not implemented |
 | TC walls | Debug-only "Build Walls" / "Upgrade Walls" buttons that the UI never offers. Each purchase would add TC `+0x130` (never written) to the DEF % of the TC and its town buildings, and force attackers of a walled TC to range 1. Always 0 in the shipped game. | Optional match setting, off by default, with our own price, bonus and age gates; siege exempt from the range rule (§5.12, DIVERGENCE §18 #28) |
-| Hero conversion | Heroes store `convert_rate = 45` and have conversion code, but no action or AI path reaches it. Heroes never convert. | Not implemented |
+| Hero conversion | Joan's files store `convert_rate = 45` and heroes have conversion code (`Hero::TryConvert` first queues an End Day), but no action or AI path reaches it. Heroes never convert. | Optional match setting for Joan, off by default; costs her action, not the turn (§10.4, DIVERGENCE §18 #30) |
 | "Upgrade" command | An unlocalised menu action that promotes a unit for free, with no age check; looks like a debug command. | Not implemented |
 | Terrain `specials` key | Stored per terrain but never read; the terrain flag `0dce6960` is false on all 17 terrains. | Not implemented |
 

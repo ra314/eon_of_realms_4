@@ -21,7 +21,7 @@ use crate::query::{building_attack_targets, hero_powers};
 use crate::state::{AttackTarget, BuildingId, GameState, PlayerId, StatMod, UnitId};
 use crate::systems::combat::resolve_building_strike;
 use crate::systems::hero::hero_civ;
-use crate::systems::monk::convert_chance;
+use crate::systems::monk::{convert_chance, hero_converts};
 use crate::systems::movement::reachable_paths;
 
 /// Units within this many tiles of home count as home when gathering.
@@ -382,6 +382,16 @@ impl Tactics<'_> {
                     out.push(Command::Attack {
                         attacker_id: unit,
                         target: AttackTarget::Building(b.id),
+                    });
+                }
+            }
+        }
+        if hero_converts(belief, u) {
+            for o in belief.units.values() {
+                if enemy(o.owner) && o.pos.is_some_and(|p| belief.map.manhattan(p, tile) <= 1) {
+                    out.push(Command::Convert {
+                        monk_id: unit,
+                        target_id: o.id,
                     });
                 }
             }

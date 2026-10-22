@@ -238,6 +238,10 @@ at an enemy unit within the ROM's range 3, with our own ATK values (100 / 150 / 
 - **How it was disabled:** `Hero::GetActionFlags` 0x020d8ed4 calls the CombatUnit flags plus Powers and skips Monk's, so
   the Convert button never appears. Every AI path that issues ConvertCommand checks for Monk/Elite Monk. **[verified]**
 
+**In Eon of Realms:** restored as the optional "Joan converts" match setting (REQUIREMENTS.md §10.4, DIVERGENCE §18 #30):
+adjacent targets with the rules above (a visibility check kept, as for every action), the Monk formula from base 45
+(60% adjacent, 40% against Imperial units), costing only her action instead of the whole turn.
+
 #### 4a.4 "Upgrade": a debug promote button
 - Button bit 0x10000 → action 0xb → `UpgradeUnitCommand` → `UpgradeUnitCommand::Update` 0x02114d38 →
   `Unit::Promote` 0x020cf664 and a refresh (0x020e0f40). There is **no cost, age or research check**. It would instantly

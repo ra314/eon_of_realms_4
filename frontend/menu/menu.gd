@@ -166,13 +166,15 @@ func _ready() -> void:
 		["heroes_enabled", "Heroes", true], ["civ_specials", "Civilization bonuses", true],
 		["random_events", "Random events", true], ["fog_of_war", "Fog of war", true],
 		["blackmap", "Blackmap", true], ["bonus_units", "Bonus units", false],
-		# Restored from the original's cut content (REQUIREMENTS.md §18 #17, #27–#29).
+		# Restored from the original's cut content (REQUIREMENTS.md §18 #17, #27–#30).
 		["garrison_bonus", "Garrison bonus", false,
 			"Units on a Tower or Castle get +25% ATK and +1 range; on a Town Center +10% ATK."],
 		["building_attacks", "Buildings attack", false,
 			"Towers, Castles and Town Centers can fire once a day at an enemy unit within 3 tiles."],
 		["tc_walls", "Town Center walls", false,
 			"Town Centers can build walls in three levels (Feudal, Castle, Imperial): +25% DEF each for the TC and its town buildings, and only siege can attack a walled TC from range."],
+		["hero_conversion", "Joan converts", false,
+			"Joan of Arc can try to convert an adjacent enemy unit as her action: 60% chance, 40% against Imperial units. Not Monks, heroes, siege or civilization unique units."],
 		["wrap_map", "Wrap map edges", false,
 			"The map wraps east to west: leave the left edge and come back on the right."],
 	]:

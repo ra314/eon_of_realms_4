@@ -17,7 +17,7 @@ extends Node
 ##                         offered action, then end the turn
 ##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
 ##                         turns play through the game screen as in a match
-##       [--options=fire,walls,wrap,garrison]  switch on optional rules
+##       [--options=fire,walls,wrap,garrison,convert]  switch on optional rules
 ##       [--load=FILE]     start from a save file instead of a new match
 ##       [--fire[=shoot]]  select the viewer's first building that can fire (and fire)
 ##       [--overview]      zoom out to the whole map before the screenshot
@@ -65,10 +65,10 @@ func _run() -> void:
 		"blackmap": not args.has("reveal"), "fog_of_war": not args.has("reveal"),
 		"heroes_enabled": true, "civ_specials": true, "random_events": true,
 		"bonus_units": false, "garrison_bonus": false, "experiments": [],
-		"building_attacks": false, "tc_walls": false, "wrap_map": false,
+		"building_attacks": false, "tc_walls": false, "wrap_map": false, "hero_conversion": false,
 	}
 	for o in args.get("options", "").split(",", false):
-		config[{"garrison": "garrison_bonus", "fire": "building_attacks", "walls": "tc_walls", "wrap": "wrap_map"}[o]] = true
+		config[{"garrison": "garrison_bonus", "fire": "building_attacks", "walls": "tc_walls", "wrap": "wrap_map", "convert": "hero_conversion"}[o]] = true
 	var err := ""
 	if args.has("load"):
 		var r: Dictionary = JSON.parse_string(Session.engine.load_match(FileAccess.get_file_as_bytes(args.load)))

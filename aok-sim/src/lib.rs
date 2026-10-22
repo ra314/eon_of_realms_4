@@ -66,10 +66,11 @@ pub struct MatchOptions {
     pub building_attacks: bool,
     pub tc_walls: bool,
     pub wrap_map: bool,
+    pub hero_conversion: bool,
 }
 
 impl MatchOptions {
-    /// From a comma-separated list: `garrison`, `fire`, `walls`, `wrap`.
+    /// From a comma-separated list: `garrison`, `fire`, `walls`, `wrap`, `convert`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut o = Self::default();
         for name in text.split(',').filter(|s| !s.is_empty()) {
@@ -78,6 +79,7 @@ impl MatchOptions {
                 "fire" => o.building_attacks = true,
                 "walls" => o.tc_walls = true,
                 "wrap" => o.wrap_map = true,
+                "convert" => o.hero_conversion = true,
                 _ => return Err(format!("unknown option {name:?}")),
             }
         }
@@ -227,6 +229,7 @@ pub fn match_config(spec: &MatchSpec, map: &MapFile) -> MatchConfig {
         building_attacks: spec.options.building_attacks,
         tc_walls: spec.options.tc_walls,
         wrap_map: spec.options.wrap_map,
+        hero_conversion: spec.options.hero_conversion,
         experiments: ExperimentFlags::EMPTY,
     }
 }

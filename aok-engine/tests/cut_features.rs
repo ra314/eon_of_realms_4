@@ -1,5 +1,6 @@
 //! The original's cut features, restored as match options: buildings that fire (REQUIREMENTS.md
-//! §9.6), Town Center walls (§5.12) and the east–west wrapping map (§4.5).
+//! §9.6), Town Center walls (§5.12), Joan of Arc's conversion (§10.4) and the east–west wrapping
+//! map (§4.5).
 
 mod common;
 
@@ -236,4 +237,45 @@ fn units_move_attack_and_see_across_the_seam() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn joan_converts_adjacent_units_only_with_the_option() {
+    use aok_engine::systems::monk::{MonkError, can_convert};
+    let mut f = fixture(false, false);
+    let joan = f.unit(UnitKind::JoanOfArc, P0, 2, 1);
+    let militia = f.unit(UnitKind::Militia, P1, 3, 1);
+    let far = f.unit(UnitKind::Militia, P1, 4, 1);
+    let monk = f.unit(UnitKind::Monks, P1, 1, 1);
+    let samurai = f.unit(UnitKind::Samurai, P1, 2, 0);
+    let ram = f.unit(UnitKind::BatteringRams, P1, 2, 2);
+    assert_eq!(
+        can_convert(&f.state, data(), joan, militia),
+        Err(MonkError::LacksAbility)
+    );
+    f.state.config.hero_conversion = true;
+    // 45 + 15 for an adjacent target.
+    assert_eq!(can_convert(&f.state, data(), joan, militia), Ok(60));
+    assert_eq!(
+        can_convert(&f.state, data(), joan, far),
+        Err(MonkError::OutOfRange)
+    );
+    for t in [monk, samurai, ram] {
+        assert_eq!(
+            can_convert(&f.state, data(), joan, t),
+            Err(MonkError::InvalidTarget)
+        );
+    }
+    // The roll uses her action only: the turn goes on.
+    apply_command(
+        &mut f.state,
+        data(),
+        &Command::Convert {
+            monk_id: joan,
+            target_id: militia,
+        },
+    )
+    .unwrap();
+    assert!(f.state.units[&joan].has_acted);
+    assert_eq!(f.state.active_player, P0);
 }

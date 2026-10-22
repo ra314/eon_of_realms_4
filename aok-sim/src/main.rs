@@ -5,7 +5,7 @@
 //!              [--seeds 1..100] [--threads N] [--max-rounds 60] [--age dark|feudal|castle|imperial]
 //!              [--cheats <seat>:<income>:<cap>] [--maps-dir Maps] [--out results.jsonl]
 //!              [--personalities FILE] [--difficulties FILE] [--trace on]
-//!              [--options garrison,fire,walls,wrap]
+//!              [--options garrison,fire,walls,wrap,convert]
 //! ```
 //!
 //! Prints a summary (wins per seat, failures, AI time) and exits with status 1 if any match
@@ -18,7 +18,7 @@
 //!              [--victory conquest|wonder] [--threads N] [--out tune-out] [--resume on]
 //!              [--validate-every 5] [--validate-seeds 20] [--rng-seed 1]
 //!              [--personalities FILE] [--difficulties FILE] [--maps-dir Maps]
-//!              [--options garrison,fire,walls,wrap]
+//!              [--options garrison,fire,walls,wrap,convert]
 //! ```
 //!
 //! Tunes one personality's weights by self-play (`tune.rs`, ARCHITECTURE.md §14.10).
@@ -45,7 +45,7 @@ fn usage() -> ! {
          [--seeds A..B] [--threads N] [--max-rounds R] [--age AGE] \
          [--cheats SEAT:INCOME:CAP] [--maps-dir DIR] [--out FILE] \
          [--personalities FILE] [--difficulties FILE] [--trace on] [--victory conquest|wonder] \
-         [--options garrison,fire,walls,wrap]\n\
+         [--options garrison,fire,walls,wrap,convert]\n\
          \x20      aok-sim tune [--personality P] [--generations G] [--out DIR] [--resume on] ...\n\
          \x20      (see aok-sim/README.md)"
     );

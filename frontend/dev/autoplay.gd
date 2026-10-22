@@ -142,7 +142,8 @@ func _run() -> void:
 		game.camera.focus(Vector2(int(xy[0]), int(xy[1])) * Art.TILE)
 	if args.has("overview"):
 		var world := Vector2(game.terrain.width, game.terrain.height) * Art.TILE
-		var fit := minf(1600.0 / world.x, 840.0 / world.y)
+		var view: Vector2 = get_viewport().get_visible_rect().size - Vector2(0, 60)
+		var fit := minf(view.x / world.x, view.y / world.y)
 		game.camera.bounds = Rect2()
 		game.camera.zoom = Vector2.ONE * fit
 		game.camera.position = world / 2 + Vector2(0, -30) / fit

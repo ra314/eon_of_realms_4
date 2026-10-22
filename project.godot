@@ -9,23 +9,24 @@ config_version=5
 config/name="Eon of Realms"
 config/description="A PC clone of Age of Empires: The Age of Kings (Nintendo DS)."
 run/main_scene="res://frontend/menu/menu.tscn"
-config/features=PackedStringArray("4.6")
+config/features=PackedStringArray("4.7")
 config/icon="res://Assets/Icon.png"
-
-[display]
-
-window/size/viewport_width=1600
-window/size/viewport_height=900
-window/stretch/mode="canvas_items"
-window/stretch/aspect="keep"
-
-[gui]
-
-theme/custom_font="res://Assets/Montserrat-Regular.ttf"
 
 [autoload]
 
 Session="*res://frontend/session.gd"
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/mode=3
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[gui]
+
+theme/custom_font="res://Assets/Montserrat-Regular.ttf"
 
 [rendering]
 

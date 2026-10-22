@@ -80,12 +80,14 @@ The script prints wins, losses, draws and points (win 1, draw ½) with a 95% mar
 ### 4. PPO against the scripted AI
 
 ```
-python -m aokrl.ppo --init runs/bc.pt --opponent ai:ave:hard --expert-coef 0.5 --out runs/ppo
+python -m aokrl.ppo --init runs/bc.pt --opponent ai:ave:easy --critic-warmup 30 --target-kl 0.02 --lr 1e-4 --out runs/ppo
 ```
 
 Each update collects `--steps` decisions in each of `--envs` games (16 × 128 = 2,048 by default) and then trains on them. It prints the win rate over the last 200 episodes, entropy, value loss and KL. Everything is also written to `runs/ppo/log.jsonl`.
 
-- `--expert-coef 0.5` adds a pull toward the scripted expert's choice, which decays by `--expert-decay` (0.999) per update. This keeps the cloned behaviour from falling apart early in PPO. Set it to 0 to let PPO roam free from the start.
+- `--critic-warmup N` trains only the value head for the first N updates, with the policy frozen. A value head from behaviour cloning predicts outcomes, not PPO's returns, and without the warmup its noisy advantages wreck the cloned policy in the first updates.
+- `--target-kl 0.02` stops an update's epochs early once their mean KL passes it.
+- `--expert-coef 0.5` adds a pull toward the scripted expert's choice, which decays by `--expert-decay` (0.999) per update. **Leave it at 0 for now:** its labels go wrong once the policy deviates (see [The expert](#the-expert)), and with it on, PPO collapsed every time.
 - `--shaping 0.001` adds a small reward each step for improving the hand-written evaluation (army, economy, territory). It is potential-based, so it speeds learning without changing what the best policy is. Wins and losses are worth ±1.
 - `--draw-score-weight 0.5` makes round-limit draws worth up to ±0.5, by score share.
 - Checkpoints are written to `runs/ppo/policy-NNNNN.pt` every `--save-every` updates. `runs/ppo/last.pt` holds the optimiser too: continue with `--resume`.
@@ -106,7 +108,7 @@ Both seats are the network. The learning seat is random each game. The other sea
 |---|---|---|
 | PPO update (2,048 decisions) | 8 s collect + 100 s training | 4 s collect + 32 s training |
 
-On a CPU, training dominates, so use `--channels 32 --blocks 2` for `bc` and for a fresh `ppo`. A checkpoint carries its own network size, so `--init` and `--resume` ignore these flags. A GPU makes training fast and leaves collection, which runs one game per CPU core, as the limit. In that case raise `--envs` to your core count or a bit more.
+On a CPU, training dominates, so use `--channels 32 --blocks 2` for `bc` and for a fresh `ppo`. A checkpoint carries its own network size, so `--init` and `--resume` ignore these flags. On an RX 7800 XT (ROCm) with 12 cores and `--envs 24`, an update of about 3,000 decisions takes about 2 s to collect and 11 s to train, with the GPU at 99% while training. Training still dominates there, so more `--envs` does not help. A BC epoch over 30 shards takes about 10 minutes, and evaluating 100 games takes 1 to 10 minutes (longer when games run to the round limit).
 
 Expect to need on the order of millions of decisions (thousands of PPO updates) before PPO clearly beats a behaviour-cloned start. Plan for days on a desktop, not hours. It is fine to stop and `--resume`.
 
@@ -118,7 +120,39 @@ When this was set up, only a small trial was run, on a 4-core CPU:
 - **Behaviour cloning** (`--channels 32 --blocks 2`, 4 epochs of about 3.5 minutes): held-out expert match rose from 20% to 30%, and loss was still falling. The value head overfits with this few games: train error 0.05 against 0.86 held out.
 - **That clone against Ave Easy:** 0 wins, 15 losses and 1 draw out of 16, both sampled and greedy. Played greedily, it issued only about 2 commands per turn. Every turn in the data ends with `EndTurn`, so a weak clone learns to end turns too soon.
 
-So the pipeline runs end to end, but a useful policy needs far more data and training than this trial. To start, aim for hundreds of games, more epochs, and a held-out expert match well above 50% before moving to PPO. Keep `--expert-coef` on early in PPO. If clones keep ending turns too soon, weigh the `EndTurn` samples down in `bc.py`.
+So the pipeline runs end to end, but a useful policy needs far more data and training than this trial. To start, aim for hundreds of games, more epochs, and a held-out expert match well above 50% before moving to PPO. If clones keep ending turns too soon, weigh the `EndTurn` samples down in `bc.py`.
+
+### Second trial (2026-10-22/23, RX 7800 XT)
+
+All results are 100 games against Ave Easy, scored as points (win 1, draw ½). For reference, the scripted expert (`--expert ave:hard`) scores **0.650** (57 W / 27 L / 16 D).
+
+**Behaviour cloning** on 31 shards (about 600,000 decisions; the first shard held out):
+
+| Run | Held-out expert match | vs Ave Easy |
+|---|---|---|
+| `runs/bc.pt`, 4 epochs at lr 3e-4 | 41.5% → 49.2% | 0.195 (1 / 62 / 37) |
+| `runs/bc_ft.pt`, 3 more epochs at lr 1e-4 | 51.3% → 51.8% → 51.3% | 0.225 (5 / 60 / 35) |
+
+Held-out match stalled at about 51.5%, while train match kept rising to 57%. So more epochs on this data overfit. A decision has about 300 legal actions (mean 335, median 259), so chance is 1.2%. The early-`EndTurn` problem is gone: `forced_end_turns` was 0.
+
+**PPO**, all from `bc_ft.pt`, `--envs 24`:
+
+| Run (`runs/…`) | Settings | Result |
+|---|---|---|
+| `ppo_hard_v1` | vs Ave Hard, `--expert-coef 0.5` | 0 wins in 200 games by update 74. Nothing to learn from, and KL about 0.07 per update. |
+| `ppo_easy_v1` | vs Ave Easy, `--expert-coef 0.5 --lr 1e-4 --shaping 0.001 --draw-score-weight 0.5` | Collapsed by update 10 (0.010), and only 0.055 by update 160. |
+| `ppo_easy_v2` | as v1, plus `--critic-warmup 30 --target-kl 0.02` | 0.345 while frozen (update 30), then collapsed once the policy trained (0.030 at update 60). |
+| `ppo_easy_v3` | as v2, but `--expert-coef 0`; `--ent-coef 0.001` from update 150 | 0.28 (update 60) → 0.425 (120) → **0.475** (250 and 500) → 0.47 (1,500) → 0.32 (2,000). |
+| `ppo_easy_nodraw` | from v3's update 500, `--draw-score-weight 0` | Stopped at update 43, too early to judge. |
+
+What these runs taught:
+
+1. **The expert's labels are only valid on its own trajectory.** The shadow AI plans a turn and works through that plan, assuming its suggestions are played. Once the policy plays something else, the suggestions drift. With the clone playing, the env's labels were `EndTurn` 20% and `StartResearch` 19% of the time (8% and under 4% in the demos), with almost no `Attack`. The clone agreed with them only 25.7% of the time, against 51% on the demos, and the expert loss in PPO was 4–7.7 nats. `--expert-coef` pulled every run toward passive play. **Fix, not yet made:** in `src/env.rs`, when the agent plays a non-expert action, reset the shadow AI's turn plan so it re-plans from the real state. Then try `--expert-coef` again.
+2. **Warm the value head up before PPO moves the policy** (`--critic-warmup`). Without it, update 1 had KL 0.46.
+3. **`--ent-coef 0.01` is too strong for about 300 actions.** Entropy climbed from 1.8 to 3.6 and play got more random. At 0.001 it fell instead, to about 0.8 by update 2,000.
+4. **Without the expert, PPO found a local optimum: don't lose.** With `--draw-score-weight 0.5`, draws pay, and the policy learned to reach the round limit (about 90% draws, almost 0 wins). Its points rose from about 0.22 to 0.475, but it never learned to win, and late in training (from about update 1,600) it got worse. The best checkpoint is `runs/ppo_easy_v3/policy-00500.pt`.
+
+Next steps, in order: make draws not pay (`--draw-score-weight 0`, or a draw penalty, which needs a code change), fix the expert's labels (1. above), and only then move up to Ave Hard. Cap runs with `--updates` and evaluate checkpoints along the way, because later is not always better.
 
 ## The environment
 
@@ -161,7 +195,7 @@ Rarely, an action the seat's view allows is refused because of something unseen,
 
 ### The expert
 
-With `expert: "ave:hard"`, a scripted AI shadows each agent seat. Each observation's `expert` field is the index of the action it would choose (in practice it is always found). `step(-1)` plays that action. The collection script uses it to record demonstrations, and PPO uses it for `--expert-coef`. When the agent plays differently, the shadow AI keeps advising from the real state, but it was built for its own plans, so its advice is a rough guide.
+With `expert: "ave:hard"`, a scripted AI shadows each agent seat. Each observation's `expert` field is the index of the action it would choose (in practice it is always found). `step(-1)` plays that action. The collection script uses it to record demonstrations, and PPO uses it for `--expert-coef`. When the agent plays differently, the shadow AI still assumes its own suggestion was played and moves on through its turn plan. Off its own trajectory, its labels drift toward `EndTurn` and research, so they are not usable as PPO targets yet (see the second trial).
 
 ### Config keys
 

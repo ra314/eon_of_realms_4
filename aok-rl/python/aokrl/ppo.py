@@ -58,6 +58,10 @@ def main(argv=None):
     p.add_argument("--minibatch", type=int, default=256)
     p.add_argument("--ent-coef", type=float, default=0.01)
     p.add_argument("--vf-coef", type=float, default=0.5)
+    p.add_argument("--critic-warmup", type=int, default=0,
+                   help="first updates that train only the value head (calibrates it for --init)")
+    p.add_argument("--target-kl", type=float, default=None,
+                   help="stop an update's epochs early once their mean KL exceeds this")
     p.add_argument("--expert-coef", type=float, default=0.0,
                    help="weight of a cross-entropy pull toward the scripted expert's choice")
     p.add_argument("--expert-decay", type=float, default=0.999, help="per update")
@@ -109,6 +113,7 @@ def main(argv=None):
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
     if args.resume:
         opt.load_state_dict(ckpt["opt"])
+    critic_opt = torch.optim.Adam(net.value.parameters(), lr=args.lr, eps=1e-5)
     if selfplay and not pool_states:
         pool_states.append(copy.deepcopy(net.state_dict()))
 
@@ -202,7 +207,10 @@ def main(argv=None):
         net.train()
         sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "expert": 0.0, "kl": 0.0, "clipfrac": 0.0}
         count = 0
+        warmup = update <= args.critic_warmup
         for _ in range(args.epochs):
+            if args.target_kl is not None and count and sums["kl"] / count > args.target_kl:
+                break
             rng.shuffle(batch)
             for s in range(0, len(batch), args.minibatch):
                 mb = batch[s:s + args.minibatch]
@@ -225,10 +233,17 @@ def main(argv=None):
                 if args.expert_coef > 0 and has.any():
                     el = F.cross_entropy(logits[has], exp_t[has])
                     loss = loss + args.expert_coef * el
-                opt.zero_grad()
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
-                opt.step()
+                if warmup:
+                    # Only the value head learns, so the policy keeps its starting behaviour.
+                    critic_opt.zero_grad()
+                    vl.backward()
+                    torch.nn.utils.clip_grad_norm_(net.value.parameters(), 0.5)
+                    critic_opt.step()
+                else:
+                    opt.zero_grad()
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
+                    opt.step()
                 with torch.no_grad():
                     sums["kl"] += (old - logp).mean().item()
                     sums["clipfrac"] += ((ratio - 1).abs() > args.clip).float().mean().item()

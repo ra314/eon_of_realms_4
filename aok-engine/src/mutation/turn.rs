@@ -97,7 +97,7 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
     }
     state.players[player.index()].turn_cost_mods.clear();
     refresh_markets(state, data, player);
-    update_score(state, data, player);
+    update_score(state, data, player, state.round_number);
     events.push(GameEvent::TurnEnded { player_id: player });
 
     let n = state.players.len();
@@ -115,7 +115,7 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
             .map(|p| p.id)
             .collect();
         for p in defeated {
-            update_score(state, data, p);
+            update_score(state, data, p, state.round_number - 1);
         }
         check_elimination(state, events);
         wonder_rollover(state, events);

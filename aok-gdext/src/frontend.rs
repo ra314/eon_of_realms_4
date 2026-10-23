@@ -208,6 +208,10 @@ impl Frontend {
                     "techs_this_age": techs_of_current_age(s, d, p.id),
                     "pending": if own { pending } else { None },
                     "score": p.score,
+                    "score_history": p.score_history.iter().map(|r| json!({
+                        "round": r.round,
+                        "score": r.score,
+                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -1029,6 +1033,23 @@ mod tests {
         // A loaded save gets its AI back.
         let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
         assert!(loaded.ai.contains_key(&PlayerId(1)));
+    }
+
+    /// Every seat's score and its per-day history reach every viewer, opponents' included.
+    #[test]
+    fn view_carries_every_score_history() {
+        let mut f = match_on("arabia");
+        for _ in 0..4 {
+            f.submit(Command::EndTurn).unwrap();
+        }
+        let v = f.view(PlayerId(0));
+        for p in v["players"].as_array().unwrap() {
+            let h = p["score_history"].as_array().unwrap();
+            let rounds: Vec<u64> = h.iter().map(|r| r["round"].as_u64().unwrap()).collect();
+            assert_eq!(rounds, [1, 2]);
+            assert_eq!(h[1]["score"], p["score"]);
+            assert!(p["score"]["total"].as_u64().is_some());
+        }
     }
 
     fn match_on(map: &str) -> Frontend {

@@ -9,8 +9,8 @@ use crate::events::{GameEvent, MessageKind, MessageLogEntry};
 use crate::state::journal::Change;
 use crate::state::player_state::TREASURY_CAP;
 use crate::state::{
-    BuildingId, GameState, MatchOutcome, PlayerId, SightIndex, SightSources, TeamId, UnitId,
-    VisibilityMap, VisibilityState,
+    BuildingId, GameState, MatchOutcome, PlayerId, ScoreRecord, SightIndex, SightSources, TeamId,
+    UnitId, VisibilityMap, VisibilityState,
 };
 use crate::systems::ruin::ring;
 use crate::systems::score::{compute_score, villagers_and_markets};
@@ -321,8 +321,9 @@ pub fn end_match(state: &mut GameState, events: &mut Vec<GameEvent>) {
     });
 }
 
-/// Samples the running maxima, then recomputes the score and records it (ARCHITECTURE.md §21).
-pub fn update_score(state: &mut GameState, data: &GameData, player: PlayerId) {
+/// Samples the running maxima, then recomputes the score and records it for `round`
+/// (ARCHITECTURE.md §21).
+pub fn update_score(state: &mut GameState, data: &GameData, player: PlayerId, round: u32) {
     let (villagers, markets) = villagers_and_markets(state, data, player);
     let p = &mut state.players[player.index()];
     p.max_villagers = p.max_villagers.max(villagers);
@@ -330,7 +331,7 @@ pub fn update_score(state: &mut GameState, data: &GameData, player: PlayerId) {
     let score = compute_score(state, data, player);
     let p = &mut state.players[player.index()];
     p.score = score;
-    p.score_history.push(score);
+    p.score_history.push(ScoreRecord { round, score });
 }
 
 /// Round rollover: completed Wonders age a round; one that has stood for more than the required

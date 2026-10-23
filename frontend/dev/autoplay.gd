@@ -13,6 +13,8 @@ extends Node
 ##       [--undo]          with --move: then take the move back
 ##       [--preview]       open the battle preview for the first unit that can attack
 ##       [--library=PAGE]  open the Great Library at PAGE (e.g. KNIGHTS; "" for its opening)
+##       [--scores]        open the scoreboard and its graph
+##       [--limit=DAYS]    time-limit victory after DAYS days (the results screen shows at the end)
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
 ##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
@@ -67,6 +69,8 @@ func _run() -> void:
 		"bonus_units": false, "garrison_bonus": false, "experiments": [],
 		"building_attacks": false, "tc_walls": false, "wrap_map": false, "hero_conversion": false,
 	}
+	if args.has("limit"):
+		config.victory_condition = {"TimeLimit": {"rounds": int(args.limit)}}
 	for o in args.get("options", "").split(",", false):
 		config[{"garrison": "garrison_bonus", "fire": "building_attacks", "walls": "tc_walls", "wrap": "wrap_map", "convert": "hero_conversion"}[o]] = true
 	var err := ""
@@ -136,6 +140,8 @@ func _run() -> void:
 		_preview(game)
 	if args.has("library"):
 		game.hud.show_library(args.library)
+	if args.has("scores"):
+		game.hud.show_scores()
 	if args.has("focus"):
 		var xy: PackedStringArray = args.focus.split(",")
 		game.camera.bounds = Rect2()

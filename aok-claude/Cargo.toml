@@ -1,0 +1,15 @@
+[package]
+name = "aok-claude"
+version = "0.1.0"
+description = "Claude as a player: text views and orders for one seat, served to Claude Code over MCP."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+aok-engine = { path = "../aok-engine" }
+aok-sim = { path = "../aok-sim" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

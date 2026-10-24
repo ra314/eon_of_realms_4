@@ -42,11 +42,14 @@ use std::sync::{Arc, LazyLock};
 /// The shipped AI weights (ARCHITECTURE.md §14.8).
 static AI: LazyLock<AiData> = LazyLock::new(AiData::shipped);
 
-/// A live match, the data it runs on, and an AI for each AI seat.
+/// A live match, the data it runs on, an AI for each AI seat, and the link serving the Claude
+/// seats, if any.
 pub struct Frontend {
     pub data: Arc<GameData>,
     pub session: GameSession,
     pub ai: BTreeMap<PlayerId, AiPlayer>,
+    #[cfg(not(target_family = "wasm"))]
+    pub claude: Option<aok_claude::link::Link>,
 }
 
 /// One AI command, as played by `Frontend::ai_step`.
@@ -77,7 +80,13 @@ impl Frontend {
             .map(|i| PlayerId(i as u8))
             .filter_map(|p| AiPlayer::for_seat(&session.state, p, &AI).map(|a| (p, a)))
             .collect();
-        Self { data, session, ai }
+        Self {
+            data,
+            session,
+            ai,
+            #[cfg(not(target_family = "wasm"))]
+            claude: None,
+        }
     }
 
     /// Whether the player to act now is an AI.
@@ -111,6 +120,47 @@ impl Frontend {
                 })
             }
         }
+    }
+
+    /// Serves the Claude seats `seats` to Claude Code on 127.0.0.1:`port` (0: any free port)
+    /// (ARCHITECTURE.md §14.13). Returns the port. A Claude seat is a human seat to the engine.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn host_claude(&mut self, port: u16, seats: &[PlayerId]) -> Result<u16, String> {
+        let s = &self.session.state;
+        for p in seats {
+            match s.config.player_configs.get(p.index()) {
+                Some(pc) if !pc.is_ai => {}
+                Some(_) => return Err(format!("Player {} is an AI seat", p.0 + 1)),
+                None => return Err(format!("there is no Player {}", p.0 + 1)),
+            }
+        }
+        let link = aok_claude::link::Link::listen(port, seats, s.config.match_id)
+            .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+        let port = link.port();
+        self.claude = Some(link);
+        Ok(port)
+    }
+
+    /// Serves Claude Code's pending requests. Call once per frame while the match screen runs.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn claude_poll(&mut self) -> Option<aok_claude::link::Polled> {
+        let link = self.claude.as_mut()?;
+        Some(link.poll(&mut self.session, &self.data))
+    }
+
+    /// Whether a Claude seat is to act now.
+    pub fn is_claude_turn(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let s = &self.session.state;
+            s.outcome.is_none()
+                && self
+                    .claude
+                    .as_ref()
+                    .is_some_and(|l| l.is_seat(s.active_player))
+        }
+        #[cfg(target_family = "wasm")]
+        false
     }
 
     /// The whole action log: the save file (ARCHITECTURE.md §10).
@@ -1029,6 +1079,45 @@ mod tests {
         // A loaded save gets its AI back.
         let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
         assert!(loaded.ai.contains_key(&PlayerId(1)));
+    }
+
+    /// A Claude seat is served from the frontend: the link answers on its port and the seat's
+    /// turn is Claude's.
+    #[test]
+    fn claude_seats_are_served() {
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string("../Maps/arabia.txt").unwrap();
+        let mut f = Frontend::new_match(data, config(), "arabia", &text)
+            .unwrap()
+            .0;
+        assert!(f.host_claude(0, &[PlayerId(5)]).is_err());
+        let port = f.host_claude(0, &[PlayerId(1)]).unwrap();
+        assert!(!f.is_claude_turn());
+        f.submit(Command::EndTurn).unwrap();
+        assert!(f.is_claude_turn());
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        use std::io::{BufRead, Write};
+        writeln!(stream, r#"{{"hello": {}}}"#, aok_claude::PROTOCOL).unwrap();
+        writeln!(
+            stream,
+            r#"{{"id": 1, "tool": "end_turn", "args": {{"say": "hi"}}}}"#
+        )
+        .unwrap();
+        let mut said = Vec::new();
+        for _ in 0..200 {
+            if let Some(p) = f.claude_poll() {
+                said.extend(p.said);
+            }
+            if !f.is_claude_turn() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!f.is_claude_turn(), "Claude's end_turn never arrived");
+        assert_eq!(said, [(PlayerId(1), "hi".to_owned())]);
+        let mut lines = std::io::BufReader::new(stream).lines();
+        assert!(lines.next().unwrap().unwrap().contains("\"seat\":2"));
+        assert!(lines.next().unwrap().unwrap().contains("Turn ended"));
     }
 
     fn match_on(map: &str) -> Frontend {

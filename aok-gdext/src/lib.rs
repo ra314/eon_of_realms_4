@@ -220,6 +220,79 @@ impl GameEngine {
         }))
     }
 
+    /// Serves the Claude seats `seats` (player indices) to Claude Code on 127.0.0.1:`port`
+    /// (ARCHITECTURE.md §14.13). Returns `{"ok": bool, "error": String, "port": int}`.
+    #[func]
+    fn claude_host(&mut self, port: i64, seats: PackedInt64Array) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let seats: Vec<PlayerId> = seats
+                .as_slice()
+                .iter()
+                .map(|p| PlayerId((*p).clamp(0, 255) as u8))
+                .collect();
+            match f.host_claude(port.clamp(0, i64::from(u16::MAX)) as u16, &seats) {
+                Ok(port) => gstr(json!({"ok": true, "error": null, "port": port})),
+                Err(e) => err_json(&e),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (f, port, seats);
+            err_json("Claude seats need the desktop build")
+        }
+    }
+
+    /// Serves Claude Code's pending requests; call once per frame while the match screen runs.
+    /// Returns `{"events": [...], "said": [{"player": int, "text": String}], "log": [String],
+    /// "connected": [int]}`: what Claude's commands did, its words for the other players, one
+    /// line per request served, and the Claude seats Claude Code is connected to.
+    #[func]
+    fn claude_poll(&mut self) -> GString {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = self.inner.as_mut()
+            && let Some(polled) = f.claude_poll()
+        {
+            let connected: Vec<u8> = f
+                .claude
+                .as_ref()
+                .map(|l| {
+                    l.seats
+                        .keys()
+                        .filter(|p| l.connected(**p))
+                        .map(|p| p.0)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.emit(&polled.events);
+            return gstr(json!({
+                "events": events_json(&polled.events),
+                "said": polled.said.iter().map(|(p, t)| json!({"player": p.0, "text": t})).collect::<Vec<_>>(),
+                "log": polled.log,
+                "connected": connected,
+            }));
+        }
+        gstr(json!({"events": [], "said": [], "log": [], "connected": []}))
+    }
+
+    /// Whether a Claude seat is to act now.
+    #[func]
+    fn is_claude_turn(&self) -> bool {
+        self.inner.as_ref().is_some_and(Frontend::is_claude_turn)
+    }
+
+    /// Stops serving Claude seats (leaving the match screen).
+    #[func]
+    fn claude_stop(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = self.inner.as_mut() {
+            f.claude = None;
+        }
+    }
+
     #[func]
     fn active_player(&self) -> i64 {
         self.inner

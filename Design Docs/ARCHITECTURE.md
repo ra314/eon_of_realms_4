@@ -67,6 +67,7 @@ workspace/
 │   └── data/           # static game data, one RON file per table (§24)
 ├── aok-gdext/          # GDExtension bridge (depends on aok-engine + godot-rust)
 ├── aok-sim/            # headless AI-vs-AI runner, a library and a binary (§14.9)
+├── aok-claude/         # Claude seats: text views, orders, the MCP server (§14.13)
 └── tools/
     ├── csv_to_ron.py   # one-off bootstrap of data/ from the ROM CSVs (§24); not part of the build
     └── autotile.py     # builds frontend/tiles/autotile.json from the terrain atlas
@@ -77,6 +78,9 @@ CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy` and `ca
 `aok-engine` is a library crate. All game tests live here and run without Godot.
 
 `aok-sim` plays AI-vs-AI matches without Godot, for AI regression checks, map fairness and weight tuning (§14.9).
+
+`aok-claude` lets Claude Code play a seat (§14.13): the game links it to serve the seat, and its binary is the MCP server Claude Code starts.
+
 
 `aok-gdext` is binding glue only: the Godot-visible `GameEngine` class and the JSON views the frontend draws from (§13). No game logic. Its pure-Rust half (`frontend.rs`) is tested under `cargo test` without Godot.
 
@@ -1339,6 +1343,12 @@ func active_player() -> int
 
 # State access
 func get_state_snapshot() -> PackedByteArray     # bincode GameState
+
+# Claude seats (§14.13; desktop builds only)
+func claude_host(port: int, seats: PackedInt64Array) -> String  # {ok, error, port}
+func claude_poll() -> String                     # {events, said, log, connected}; once per frame
+func is_claude_turn() -> bool
+func claude_stop()
 ```
 
 `legal_commands(state, data)` lists every command the active player may issue (moves: one per reachable tile, on the cheapest path), `EndTurn` last; the AI (§14) and the random-play test use it.
@@ -1575,6 +1585,32 @@ A learned policy plays every command itself; `aok-rl/README.md` has how to train
 - **Expert:** an `AiPlayer` shadows each agent seat; its choice is found among the actions (the same command, or a move of the same unit to the same tile) for imitation, and `step(-1)` plays it.
 - **Python** (`python` feature, maturin): `VecEnv` steps environments in parallel threads with the GIL released. PyTorch scripts: demonstration collection, behaviour cloning, PPO against a scripted AI or a pool of past snapshots, evaluation. The network scores each legal action from CNN features at its actor's and target's tiles (a pointer over the legal commands).
 - Not built yet: running a trained policy in the game (ONNX export and a Rust `PolicyPlayer`).
+
+### 14.13 Claude Seats (`aok-claude`)
+
+A seat whose controller is Claude is played by Claude Code. To the engine it is a human seat (`is_ai: false`); whatever runs the match serves it:
+
+```
+Claude Code ──stdio, MCP──▶ aok-claude mcp ──TCP 127.0.0.1:47474, JSON lines──▶ Link ──▶ GameSession
+ (/play skill)               (relay; .mcp.json)                                  (in the game, polled each frame)
+```
+
+- **`Link`** (`link.rs`): a non-blocking TCP server that the game polls once per frame, as it steps the AI (`GameEngine.claude_poll`). A connection says hello (protocol version, optional seat; else the first Claude seat not taken), then sends tool calls. `wait_for_turn` is held until the seat's turn, the match's end or the request's deadline (45 s; the relay asks again), so neither side blocks. Claude Code may connect before or after the match starts and reconnect at will: the seat's memory lives in the `Link`.
+- **Relay** (`mcp.rs`, `aok-claude mcp`): MCP over stdio, written by hand (`initialize`, `tools/list`, `tools/call`, `ping`). It holds nothing but the connection.
+- **Tools:** `wait_for_turn`, `briefing`, `map`, `inspect`, `act`, `end_turn`, `catalog` (`tools.rs`). `act` and `end_turn` are refused outside the seat's turn.
+
+**What Claude reads** (`seat.rs`, `reach.rs`, `text.rs`) is text built from the seat's belief state (§14.3) with its own `EnemyMemory` and last-seen enemy units, so it knows what a person in the seat could know:
+
+- The engine computes; Claude chooses. Every attack, conversion, heal, merge and relic move a unit can make this turn is simulated on the belief state (`apply_command_undoable`, then `undo`) and shown with the engine's exact preview, from the best tile. Threats are each visible enemy's full-speed reach plus its range. Build sites come from `site_valid`. LLMs are poor at counting tiles and at combat arithmetic; they never have to do either.
+- Entities by id and coordinates (`u12 Knights (10,4) hills 80hp | ATK 200 DEF 200 rng 1 mv 10 | ready`). Maps have one glyph per tile and coordinate rulers, and come on request; anything precise (reachable tiles) is a list.
+- Progressive detail: `briefing` every turn (forces with their best options, research and Age Up status, enemies and threats, free wheat and gold), `inspect` for one unit, building or tile, `map`, and `catalog` (a rules digest and the data tables).
+- Memory across turns: the notes given to `end_turn` come back in the next briefing, with what happened since (losses, damage, the message log). They keep a long match coherent when Claude Code compacts its context.
+
+**Orders** (`orders.rs`) are intents: `{"unit": "u12", "attack": "u40"}`, `{"unit": "u3", "build": "MILL", "at": [5, 7]}`, `{"unit": "u7", "toward": [30, 12]}`. An order that needs a move first gets it: the best tile for an attack by its preview, the nearest for the rest, the most progress for `toward` (a `DistanceField`, §14.7). Moves go through `GameSession::submit_move` and acts through `submit`, as the UI sends them, so the move rules of REQUIREMENTS.md §7.8 hold. A batch stops at the first refusal or surprise (an ambush, a loss, new enemies in sight) and reports the rest as not done.
+
+**Godot:** the menu offers Claude as a seat controller; `Session` serves the seats (`claude_host`, port 47474 or `AOK_CLAUDE_PORT`) and keeps them beside a save (`<slot>.claude.json`); the match screen polls every frame, plays Claude's events, and shows its status and what it `say`s.
+
+**Without Godot:** `aok-claude host` runs a match with scripted AIs inline and Claude seats over the port. `aok-claude autoplay` plays a seat with a fresh `claude -p` per turn: bounded context, the notes carrying the plan.
 
 ---
 

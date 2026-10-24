@@ -1,0 +1,6 @@
+{
+  "enabledMcpjsonServers": ["eon"],
+  "permissions": {
+    "allow": ["mcp__eon"]
+  }
+}

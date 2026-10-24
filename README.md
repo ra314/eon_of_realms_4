@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine against other people or the AI (three personalities, three difficulties, optional cheats), passing the turn between human players. Campaigns wait on mission data.
+> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine against other people, the AI (three personalities, three difficulties, optional cheats) or Claude, passing the turn between human players. Campaigns wait on mission data.
 
 This is an unofficial fan project, not affiliated with or endorsed by Microsoft, Backbone Entertainment or Majesco. *Age of Empires* and *The Age of Kings* are trademarks of their owners.
 
@@ -38,6 +38,7 @@ workspace/
 ├── aok-gdext/      # GDExtension bridge: the GameEngine class Godot scripts call
 ├── aok-sim/        # headless AI-vs-AI matches: regression checks, map fairness, tuning
 ├── aok-rl/         # the game as an RL environment, with Python/PyTorch policy training
+├── aok-claude/     # Claude as a player: text views and orders, served to Claude Code over MCP
 └── tools/          # csv_to_ron.py (data bootstrap), autotile.py (terrain tile table)
 ```
 
@@ -71,6 +72,16 @@ To train a neural-network policy that plays the whole game (imitation of the scr
 3. Open `project.godot` in Godot and press Play, or run `godot --path .` from the repository root.
 
 In a match: left-click a unit or building to select it; blue tiles are moves, red attacks, green heals, gold conversions, cyan merges, orange build spots. The panel on the right lists everything else the selection can do. Tab cycles through units that can still act, Esc deselects or opens the menu, WASD or the arrow keys pan, the right or middle mouse button drags, and the wheel zooms.
+
+### Playing against Claude
+
+Set a seat's controller to **Claude** in the match setup, then let [Claude Code](https://claude.com/claude-code) play it from this folder:
+
+1. `cargo build -p aok-gdext -p aok-claude`
+2. Start the match in the game. The status line says it is waiting for Claude Code.
+3. In a terminal in the repository root, run `claude` and type `/play`. Claude plays its turns through the `eon` MCP server (`.mcp.json`) until the match ends. It sees only what its seat can see, and what it says appears in the game.
+
+To play without Godot: `cargo run --release -p aok-claude -- host --players claude,attila:hard`. [aok-claude/README.md](aok-claude/README.md) covers this, Claude against Claude, and a mode that starts a fresh Claude session each turn.
 
 For screenshots and smoke tests, `godot --path . -- --autoplay --turns=10 --shot=out.png` plays turns through the UI (options in `frontend/dev/autoplay.gd`).
 

@@ -20,6 +20,7 @@ pub use belief::{EnemyMemory, belief_state};
 pub use eval::{Evaluator, LinearEvaluator};
 pub use features::{Feature, Features, extract_features};
 pub use influence::Threat;
+pub use paths::{DistanceField, UNREACHABLE};
 pub use weights::{AiData, AiDataError, AiSearch, AiWeights, StrategyWeights};
 
 use crate::command::Command;

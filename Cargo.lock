@@ -24,6 +24,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
 
 [[package]]
+name = "aok-claude"
+version = "0.1.0"
+dependencies = [
+ "aok-engine",
+ "aok-sim",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aok-engine"
 version = "0.1.0"
 dependencies = [
@@ -40,6 +50,7 @@ dependencies = [
 name = "aok-gdext"
 version = "0.1.0"
 dependencies = [
+ "aok-claude",
  "aok-engine",
  "godot",
  "serde",

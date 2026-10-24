@@ -9,12 +9,17 @@ const MENU_SCENE := "res://frontend/menu/menu.tscn"
 const GAME_SCENE := "res://frontend/game/game.tscn"
 const MAPS_DIR := "res://Maps"
 const SAVES_DIR := "user://saves"
+## The port Claude seats are served on (ARCHITECTURE.md §14.13); AOK_CLAUDE_PORT overrides it.
+## Claude Code's MCP server (`aok-claude mcp`, started from .mcp.json) connects to it.
+const CLAUDE_PORT := 47474
 
 var engine: GameEngine = GameEngine.new()
 var catalog: Dictionary = {}
 var units_by_kind: Dictionary = {}
 var buildings_by_kind: Dictionary = {}
 var map_id := ""
+## The seats Claude plays through Claude Code (player indices). A save keeps them beside it.
+var claude_seats: Array = []
 
 
 func _ready() -> void:
@@ -42,16 +47,42 @@ func map_text(id: String) -> String:
 
 
 ## Starts a match. `config` is a `MatchConfig` as a Dictionary; `text` is the map file, read from
-## `Maps/` when empty. Returns "" or the error.
-func start_match(config: Dictionary, id: String, text := "") -> String:
+## `Maps/` when empty; `claude` lists the seats Claude plays. Returns "" or the error.
+func start_match(config: Dictionary, id: String, text := "", claude := []) -> String:
 	if text == "":
 		text = map_text(id)
 	var r: Dictionary = JSON.parse_string(engine.new_match(JSON.stringify(config), id, text))
 	if not r.ok:
 		return r.error
 	map_id = id
+	claude_seats = claude.duplicate()
+	var err := _host_claude()
+	if err != "":
+		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
+
+
+## Serves `claude_seats` to Claude Code. Returns "" or the error.
+func _host_claude() -> String:
+	if claude_seats.is_empty():
+		return ""
+	var port := CLAUDE_PORT
+	var env := OS.get_environment("AOK_CLAUDE_PORT")
+	if env.is_valid_int():
+		port = env.to_int()
+	var r: Dictionary = JSON.parse_string(engine.claude_host(port, PackedInt64Array(claude_seats)))
+	return "" if r.ok else "Cannot serve the Claude seat: %s" % r.error
+
+
+func is_claude_seat(player: int) -> bool:
+	return claude_seats.has(player)
+
+
+## Serves Claude Code's requests; once per frame on the match screen: {events, said, log,
+## connected}.
+func claude_poll() -> Dictionary:
+	return JSON.parse_string(engine.claude_poll())
 
 
 ## A procedural map: {ok, error, id, text}.
@@ -107,6 +138,15 @@ func save_game(slot: String) -> String:
 	if f == null:
 		return error_string(FileAccess.get_open_error())
 	f.store_buffer(engine.save_match())
+	# Which seats Claude plays is the frontend's to know: kept beside the save.
+	var seats_path := "%s/%s.claude.json" % [SAVES_DIR, slot]
+	if claude_seats.is_empty():
+		if FileAccess.file_exists(seats_path):
+			DirAccess.remove_absolute(seats_path)
+	else:
+		var c := FileAccess.open(seats_path, FileAccess.WRITE)
+		if c != null:
+			c.store_string(JSON.stringify(claude_seats))
 	return ""
 
 
@@ -125,9 +165,21 @@ func load_game(slot: String) -> String:
 	var r: Dictionary = JSON.parse_string(engine.load_match(bytes))
 	if not r.ok:
 		return r.error
+	claude_seats = []
+	var seats_path := "%s/%s.claude.json" % [SAVES_DIR, slot]
+	if FileAccess.file_exists(seats_path):
+		var seats = JSON.parse_string(FileAccess.get_file_as_string(seats_path))
+		if seats is Array:
+			for p in seats:
+				claude_seats.append(int(p))
+	var err := _host_claude()
+	if err != "":
+		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
 
 
 func goto_menu() -> void:
+	engine.claude_stop()
+	claude_seats = []
 	get_tree().change_scene_to_file(MENU_SCENE)

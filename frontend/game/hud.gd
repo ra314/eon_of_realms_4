@@ -22,6 +22,11 @@ var side: PanelContainer
 var side_box: VBoxContainer
 var log_label: RichTextLabel
 var toast: Label
+## Who is playing when it is not a person here: a Claude seat waiting or thinking.
+var status: Label
+## What a Claude seat says to the other players.
+var speech: Label
+var speech_tween: Tween
 var overlay: Control
 
 
@@ -38,6 +43,40 @@ func _ready() -> void:
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	add_child(toast)
+	status = _banner(96, Color("9ec9ff"))
+	speech = _banner(126, Color("ffe7a0"))
+
+
+## A centred line of text below the top bar.
+func _banner(y: float, color: Color) -> Label:
+	var l := Label.new()
+	l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	l.position.y = y
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+	return l
+
+
+## A line that stays until replaced; "" clears it.
+func set_status(text: String) -> void:
+	status.text = text
+
+
+## Words for the other players, shown for a while.
+func show_speech(text: String) -> void:
+	if speech_tween:
+		speech_tween.kill()
+	speech.text = text
+	speech.modulate.a = 1.0
+	speech_tween = create_tween()
+	speech_tween.tween_interval(8.0)
+	speech_tween.tween_property(speech, "modulate:a", 0.0, 1.0)
 
 
 # --- Top bar -------------------------------------------------------------------------------

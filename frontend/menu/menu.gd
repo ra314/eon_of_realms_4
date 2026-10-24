@@ -270,8 +270,11 @@ func _show_map(text: String) -> void:
 	_rebuild_players()
 
 
-## Seat controllers: a person, or the AI at a difficulty (REQUIREMENTS.md §13.3).
-const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"]]
+## Seat controllers: a person, the AI at a difficulty (REQUIREMENTS.md §13.3), or Claude.
+const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"], ["Claude", null]]
+## The CONTROLLERS entry for a seat Claude plays through Claude Code (ARCHITECTURE.md §14.13): a
+## human seat to the engine, served to Claude Code while the match runs.
+const CLAUDE := 4
 const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Attila"], ["Turtle (defensive)", "Turtle"]]
 ## AI cheat presets: [label, income bonus, unit cap bonus] (REQUIREMENTS.md §13.3).
 const CHEATS := [["No cheats", 0, 0], ["Cheats: mild", 50, 2], ["Cheats: strong", 150, 5], ["Cheats: brutal", 300, 10]]
@@ -305,13 +308,15 @@ func _rebuild_players() -> void:
 		row.add_child(team)
 		# Seat 1 is a person by default, the others the AI.
 		var controller := _options(CONTROLLERS, old[i][2] if i < old.size() else (0 if i == 0 else 2))
+		controller.set_item_tooltip(CLAUDE, LibraryView.wrap_text(
+			"Claude plays this seat through Claude Code. Start the match, then run claude in the project folder and type /play."))
 		row.add_child(controller)
 		var personality := _options(PERSONALITIES, old[i][3] if i < old.size() else 0)
 		row.add_child(personality)
 		var cheats := _options(CHEATS, old[i][4] if i < old.size() else 0)
 		row.add_child(cheats)
 		var ai_only := func(_index := 0):
-			var ai: bool = controller.selected != 0
+			var ai: bool = controller.selected != 0 and controller.selected != CLAUDE
 			personality.disabled = not ai
 			cheats.disabled = not ai
 		controller.item_selected.connect(ai_only)
@@ -333,7 +338,7 @@ func _config() -> Dictionary:
 		if row.is_queued_for_deletion():
 			continue
 		var controller: int = row.get_child(3).selected
-		var ai := controller != 0
+		var ai := controller != 0 and controller != CLAUDE
 		var cheats: Array = CHEATS[row.get_child(5).selected] if ai else CHEATS[0]
 		players.append({
 			"civ": Session.catalog.civs[row.get_child(1).selected].id,
@@ -363,14 +368,27 @@ func _config() -> Dictionary:
 	return config
 
 
+## The player indices of the seats Claude plays.
+func _claude_seats() -> Array:
+	var out := []
+	var i := 0
+	for row in player_rows.get_children():
+		if row.is_queued_for_deletion():
+			continue
+		if row.get_child(3).selected == CLAUDE:
+			out.append(i)
+		i += 1
+	return out
+
+
 func _on_start() -> void:
 	if _is_random():
 		if not random_map.get("ok", false):
 			error_label.text = "Choose another random map."
 			return
-		error_label.text = Session.start_match(_config(), random_map.id, random_map.text)
+		error_label.text = Session.start_match(_config(), random_map.id, random_map.text, _claude_seats())
 	else:
-		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1])
+		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1], "", _claude_seats())
 
 
 func _on_load_pressed(button: Button) -> void:

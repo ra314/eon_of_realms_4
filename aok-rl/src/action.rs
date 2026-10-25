@@ -6,6 +6,8 @@
 //! target_y]` (−1 for no tile), and `ACTION_FLOATS` floats, `[path length / 8, food cost / 100,
 //! gold cost / 100, target HP / 100]`. The network reads the board at the actor's and the
 //! target's tiles, so the tiles carry most of what an action means.
+//!
+//! Version 2 appends `ACTION_FLOATS_V2 − ACTION_FLOATS` outcome floats (`outcome_floats`).
 
 use aok_engine::command::{Command, RelicSource, Resource};
 use aok_engine::data::map::TilePos;
@@ -13,17 +15,20 @@ use aok_engine::data::{GameData, TechId, UnitKind};
 use aok_engine::modifier::cost::{CostKind, effective_cost};
 use aok_engine::state::{AttackTarget, BuildingId, GameState, UnitId};
 use aok_engine::systems::building::train_cost;
+use aok_engine::systems::combat::preview_battle;
+use aok_engine::systems::monk::convert_chance;
 
 use crate::encode::BUILDING_KINDS;
 
 pub const ACTION_INTS: usize = 6;
 pub const ACTION_FLOATS: usize = 4;
+pub const ACTION_FLOATS_V2: usize = ACTION_FLOATS + 8;
 /// Command variants (see `type_index`).
 pub const ACTION_TYPES: usize = 21;
 
 /// Item vocabulary: 0 none; then unit kinds, building kinds, techs, hero powers, resources and
 /// relic sources, one range after another.
-const UNIT_ITEMS: usize = 1;
+pub const UNIT_ITEMS: usize = 1;
 const BUILDING_ITEMS: usize = UNIT_ITEMS + UnitKind::COUNT;
 const TECH_ITEMS: usize = BUILDING_ITEMS + BUILDING_KINDS;
 const POWER_ITEMS: usize = TECH_ITEMS + TechId::COUNT;
@@ -58,19 +63,89 @@ pub fn type_index(cmd: &Command) -> usize {
     }
 }
 
-/// Encodes `cmds` into `ints` and `floats` (appended).
+/// Encodes `cmds` into `ints` and `floats` (appended); `version` 2 adds the outcome floats.
 pub fn encode_actions(
     state: &GameState,
     data: &GameData,
     cmds: &[Command],
     ints: &mut Vec<i16>,
     floats: &mut Vec<f32>,
+    version: u8,
 ) {
     for cmd in cmds {
         let (i, f) = encode_action(state, data, cmd);
         ints.extend(i);
         floats.extend(f);
+        if version >= 2 {
+            floats.extend(outcome_floats(state, data, cmd));
+        }
     }
+}
+
+/// What a unit or building is worth: its base cost (a hero counts 400).
+fn worth(state: &GameState, data: &GameData, target: AttackTarget) -> f32 {
+    match target {
+        AttackTarget::Unit(id) => state.units.get(&id).map_or(0.0, |u| {
+            let r = &data.units[&u.kind];
+            if r.is_hero {
+                400.0
+            } else {
+                (r.cost_food + r.cost_gold) as f32
+            }
+        }),
+        AttackTarget::Building(id) => state.buildings.get(&id).map_or(0.0, |b| {
+            let r = &data.buildings[&b.kind];
+            (r.cost_food + r.cost_gold) as f32
+        }),
+    }
+}
+
+/// The outcome of an action, as the game shows it before it is played (REQUIREMENTS.md §9.2,
+/// §10): for `Attack`, attacker and defender HP after / 100, defender destroyed, attacker
+/// destroyed, worth destroyed and worth lost (cost × HP lost / 100, / 300); for `Convert`, the
+/// chance; for `Heal`, the HP restored / 100. Zero elsewhere.
+fn outcome_floats(state: &GameState, data: &GameData, cmd: &Command) -> [f32; 8] {
+    let mut f = [0.0; 8];
+    let flag = |b: bool| if b { 1.0 } else { 0.0 };
+    match cmd {
+        Command::Attack {
+            attacker_id,
+            target,
+        } => {
+            let exists = match target {
+                AttackTarget::Unit(u) => state.units.contains_key(u),
+                AttackTarget::Building(b) => state.buildings.contains_key(b),
+            };
+            if !state.units.contains_key(attacker_id) || !exists {
+                return f;
+            }
+            let r = preview_battle(state, data, *attacker_id, *target);
+            f[0] = r.attacker_new_hp as f32 / 100.0;
+            f[1] = r.defender_new_hp as f32 / 100.0;
+            f[2] = flag(r.defender_killed);
+            f[3] = flag(r.attacker_killed);
+            let lost = |hp: u32| hp.min(100) as f32 / 100.0;
+            f[4] = worth(state, data, *target) * lost(r.damage_to_defender) / 300.0;
+            f[5] = worth(state, data, AttackTarget::Unit(*attacker_id)) * lost(r.damage_to_attacker)
+                / 300.0;
+        }
+        Command::Convert { monk_id, target_id } => {
+            if let (Some(m), Some(t)) = (state.units.get(monk_id), state.units.get(target_id)) {
+                f[6] = convert_chance(state, data, m, t).clamp(0, 100) as f32 / 100.0;
+            }
+        }
+        Command::Heal {
+            healer_id,
+            target_id,
+        } => {
+            if let (Some(h), Some(t)) = (state.units.get(healer_id), state.units.get(target_id)) {
+                let amount = u32::from(data.units[&h.kind].heal_amount);
+                f[7] = amount.min(100u32.saturating_sub(t.hp)) as f32 / 100.0;
+            }
+        }
+        _ => {}
+    }
+    f
 }
 
 fn encode_action(

@@ -2,12 +2,17 @@
 
 use aok_engine::ai::AiData;
 use aok_engine::command::Command;
-use aok_engine::data::GameData;
+use aok_engine::data::{Age, GameData};
+use aok_engine::state::{VictoryCondition, VisibilityState};
 use aok_engine::prng::PrngState;
-use aok_rl::action::{ACTION_FLOATS, ACTION_INTS};
-use aok_rl::encode::{CAT_PLANES, GLOBALS, NUM_PLANES};
+use aok_rl::action::{ACTION_FLOATS, ACTION_FLOATS_V2, ACTION_INTS};
+use aok_rl::encode::{
+    CAT_PLANES, CAT_PLANES_V2, GLOBALS, MODE_GLOBALS, NUM_PLANES, NUM_PLANES_V2, SCORE_GLOBALS,
+    UNIT_TABLE_COLS, unit_table,
+};
 use aok_rl::env::Control;
 use aok_rl::{Env, EnvConfig, Observation, VecEnv};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 fn config(seats: &[&str], rounds: u32) -> EnvConfig {
@@ -167,4 +172,293 @@ fn vec_env_resets_finished_episodes() {
         }
     }
     panic!("only {ended} episodes ended");
+}
+
+/// In a Time Limit match between two agents, the score reward adds up to each seat's final
+/// score margin, the higher score wins, and the score features are appended to the globals.
+#[test]
+fn score_rewards_add_up_to_the_final_margin() {
+    let mut c = config(&["agent", "agent"], 6);
+    c.victory = "time_limit".into();
+    c.score_reward = 1.0;
+    c.score_globals = true;
+    let mut e = env(&c);
+    let mut o = e.reset(4).unwrap();
+    let mut earned = [0.0f32; 2];
+    while !o.done {
+        let p = o.planes.as_ref().unwrap();
+        assert_eq!(p.globals.len(), GLOBALS + SCORE_GLOBALS);
+        earned[usize::from(o.seat)] += o.reward;
+        o = e.step(-1).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    let winner = out.winner.expect("a Time Limit match has a winner");
+    let s = &out.scores;
+    assert!(s[usize::from(winner)] >= s[1 - usize::from(winner)], "{s:?}");
+    for i in 0..2 {
+        let margin = (f32::from(s[i]) - f32::from(s[1 - i])) / 1000.0;
+        let end = if usize::from(winner) == i { 1.0 } else { -1.0 };
+        let total = earned[i] + out.rewards[i];
+        assert!((total - (margin + end)).abs() < 1e-4, "seat {i}: {total} vs {margin} + {end}");
+    }
+}
+
+/// With `score_potential`, the score reward is taken back at the end: each seat's return is
+/// its win or loss alone.
+#[test]
+fn score_potential_returns_only_the_result() {
+    let mut c = config(&["agent", "agent"], 6);
+    c.victory = "time_limit".into();
+    c.score_reward = 1.0;
+    c.score_potential = true;
+    let mut e = env(&c);
+    let mut o = e.reset(4).unwrap();
+    let mut earned = [0.0f32; 2];
+    let mut guided = false;
+    while !o.done {
+        earned[usize::from(o.seat)] += o.reward;
+        guided |= o.reward != 0.0;
+        o = e.step(-1).unwrap();
+    }
+    assert!(guided, "the score reward still pays along the way");
+    let out = o.outcome.unwrap();
+    let winner = usize::from(out.winner.expect("a Time Limit match has a winner"));
+    for i in 0..2 {
+        let end = if winner == i { 1.0 } else { -1.0 };
+        let total = earned[i] + out.rewards[i];
+        assert!((total - end).abs() < 1e-4, "seat {i}: {total} vs {end}");
+    }
+}
+
+/// With `survival_reward`, a loss pays −1 plus the share of the rounds survived; a win is
+/// unchanged. A Time Limit loss lasts the whole match: −1 + 0.5.
+#[test]
+fn survival_reward_softens_a_late_loss() {
+    let mut c = config(&["agent", "agent"], 6);
+    c.victory = "time_limit".into();
+    c.survival_reward = 0.5;
+    let mut e = env(&c);
+    let mut o = e.reset(4).unwrap();
+    while !o.done {
+        o = e.step(-1).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    assert_eq!(out.rounds, 6);
+    let winner = usize::from(out.winner.expect("a Time Limit match has a winner"));
+    for i in 0..2 {
+        let end = if winner == i { 1.0 } else { -0.5 };
+        assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+    }
+}
+
+/// With `speed_reward`, a win pays 1 plus the share of the round limit left, and the loss the
+/// share survived: an Agincourt conquest ends well inside 200 rounds.
+#[test]
+fn speed_reward_pays_a_fast_win_more() {
+    let mut c = config(&["agent", "agent"], 200);
+    c.maps = vec!["agincourt".into()];
+    c.age = "castle".into();
+    c.speed_reward = 0.5;
+    c.survival_reward = 0.5;
+    let mut e = env(&c);
+    let mut o = e.reset(3).unwrap();
+    while !o.done {
+        o = e.step(-1).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    let winner = usize::from(out.winner.expect("the battle is won"));
+    assert!(out.rounds < 200, "a conquest before the limit");
+    let took = out.rounds as f32 / 200.0;
+    for i in 0..2 {
+        let end = if winner == i { 1.0 + 0.5 * (1.0 - took) } else { -1.0 + 0.5 * took };
+        assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+    }
+    assert!(out.rewards[winner] > 1.0);
+}
+
+/// `reward_rounds` sets the pace of both bonuses apart from the round limit: the same battle
+/// pays its winner 1 + 0.5 × (1 − rounds / 60), and survival is capped at the pace.
+#[test]
+fn reward_rounds_sets_the_bonus_pace() {
+    let mut c = config(&["agent", "agent"], 300);
+    c.maps = vec!["agincourt".into()];
+    c.age = "castle".into();
+    c.speed_reward = 0.5;
+    c.survival_reward = 0.5;
+    c.reward_rounds = 60;
+    let mut e = env(&c);
+    let mut o = e.reset(3).unwrap();
+    while !o.done {
+        o = e.step(-1).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    assert_eq!(out.map, "agincourt");
+    let mut sides = out.positions.clone();
+    sides.sort();
+    assert_eq!(sides, vec![0, 1], "each army found on its side");
+    let winner = usize::from(out.winner.expect("the battle is won"));
+    let took = out.rounds.min(60) as f32 / 60.0;
+    for i in 0..2 {
+        let end = if winner == i { 1.0 + 0.5 * (1.0 - took) } else { -1.0 + 0.5 * took };
+        assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+    }
+}
+
+/// Heroes and civilization bonuses can be switched off; they are on by default.
+#[test]
+fn heroes_and_civ_specials_can_be_switched_off() {
+    let mut c = config(&["agent", "ai:ave:easy"], 3);
+    let mut e = env(&c);
+    e.reset(2).unwrap();
+    let on = &e.state().unwrap().config;
+    assert!(on.heroes_enabled && on.civ_specials);
+    c.heroes = false;
+    c.civ_specials = false;
+    let mut e = env(&c);
+    e.reset(2).unwrap();
+    let state = e.state().unwrap();
+    assert!(!state.config.heroes_enabled && !state.config.civ_specials);
+    assert!(state.units.values().all(|u| !e.data().units[&u.kind].is_hero), "no hero starts");
+    let mut o = e.reset(5).unwrap();
+    while !o.done {
+        o = e.step(-1).unwrap();
+    }
+}
+
+/// Mixed settings: each episode draws its victory, age, fog of war and blackmap, the match is
+/// set up with them, and the mode features report them.
+#[test]
+fn mixed_settings_vary_and_are_observed() {
+    let mut c = config(&["agent", "ai:ave:easy"], 3);
+    c.victory = "conquest,time_limit".into();
+    c.age = "dark,imperial".into();
+    c.fog_of_war = "random".into();
+    c.blackmap = "random".into();
+    c.score_globals = true;
+    c.mode_globals = true;
+    let mut e = env(&c);
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let o = e.reset(seed).unwrap();
+        let g = &o.planes.as_ref().unwrap().globals;
+        assert_eq!(g.len(), GLOBALS + SCORE_GLOBALS + MODE_GLOBALS);
+        let mode = &g[g.len() - MODE_GLOBALS..];
+        let cfg = &e.state().unwrap().config;
+        let time_limit = matches!(cfg.victory_condition, VictoryCondition::TimeLimit { .. });
+        assert_eq!(mode[2] == 1.0, time_limit);
+        assert_eq!(mode[0] == 1.0, !time_limit);
+        assert_eq!(mode[3] == 1.0, cfg.fog_of_war);
+        assert_eq!(mode[4] == 1.0, cfg.blackmap);
+        assert!(mode[5] > 0.0 && mode[6] > 0.0);
+        if !cfg.blackmap {
+            let vis = &e.state().unwrap().visibility;
+            assert!(vis.values().all(|v| v.tiles.iter().all(|t| *t != VisibilityState::Blackmap)));
+        }
+        seen.insert((time_limit, cfg.fog_of_war, cfg.blackmap, cfg.starting_age == Age::Imperial));
+    }
+    assert!(seen.len() >= 12, "only {} of 16 combinations in 40 episodes", seen.len());
+}
+
+/// `MAP@AGE` fixes that map's age; other maps draw theirs from `age`.
+#[test]
+fn a_map_can_fix_its_age() {
+    let mut c = config(&["agent", "ai:ave:easy"], 3);
+    c.maps = vec!["agincourt@imperial".into(), "random:continental:20".into()];
+    c.age = "dark,feudal".into();
+    let mut e = env(&c);
+    for seed in 0..12 {
+        e.reset(seed).unwrap();
+        let st = e.state().unwrap();
+        if st.map.width == 22 {
+            assert_eq!(st.config.starting_age, Age::Imperial);
+        } else {
+            assert!(matches!(st.config.starting_age, Age::Dark | Age::Feudal));
+        }
+    }
+}
+
+/// Version 2 observations: the map's own size, bounded vocabularies, the unit table, ghosts of
+/// enemies out of sight, and attack outcomes that match the battle that follows.
+#[test]
+fn version_2_observations_are_well_formed() {
+    let mut c = config(&["agent", "ai:attila:hard"], 25);
+    c.obs_version = 2;
+    c.maps = vec!["agincourt@imperial".into(), "bastion".into()];
+    let mut e = env(&c);
+    let table = unit_table(e.data());
+    assert!(table.iter().all(|r| r.len() == UNIT_TABLE_COLS));
+    let mut pick = PrngState::from_seed(7);
+    let (mut ghosts, mut attacks, mut kills_predicted) = (0, 0, 0);
+    for seed in [1, 2] {
+        let mut o = e.reset(seed).unwrap();
+        let map = &e.state().unwrap().map;
+        let (w, h) = (usize::from(map.width), usize::from(map.height));
+        while !o.done {
+            let p = o.planes.as_ref().unwrap();
+            assert_eq!((p.width, p.height), (w, h));
+            assert_eq!(p.cat.len(), CAT_PLANES_V2.len() * w * h);
+            assert_eq!(p.num.len(), NUM_PLANES_V2.len() * w * h);
+            for (k, &(_, vocab)) in CAT_PLANES_V2.iter().enumerate() {
+                assert!(p.cat[k * w * h..(k + 1) * w * h].iter().all(|&v| usize::from(v) < vocab));
+            }
+            let remembered = NUM_PLANES_V2.iter().position(|n| *n == "unit_remembered").unwrap();
+            ghosts += p.num[remembered * w * h..(remembered + 1) * w * h]
+                .iter()
+                .filter(|&&v| v > 0)
+                .count();
+            assert_eq!(o.action_floats.len(), o.num_actions * ACTION_FLOATS_V2);
+            assert!(o.action_floats.iter().all(|f| f.is_finite()));
+            // Prefer attacks, to check their predicted outcome against the real one.
+            let attack = (0..o.num_actions)
+                .find(|&a| matches!(e.command(a), Some(Command::Attack { .. })));
+            let a = match attack {
+                Some(a) if pick.roll_percent(80) => a,
+                _ if pick.roll_percent(30) => o.num_actions - 1,
+                _ => pick.pick_one(o.num_actions as u32) as usize,
+            };
+            if let Some(Command::Attack { target, .. }) = e.command(a).cloned() {
+                let f = &o.action_floats[a * ACTION_FLOATS_V2..(a + 1) * ACTION_FLOATS_V2];
+                let killed = f[ACTION_FLOATS + 2] == 1.0;
+                o = e.step(a as i64).unwrap();
+                attacks += 1;
+                if killed && !o.done {
+                    kills_predicted += 1;
+                    let gone = match target {
+                        aok_engine::state::AttackTarget::Unit(u) => !e.state().unwrap().units.contains_key(&u),
+                        aok_engine::state::AttackTarget::Building(b) => {
+                            !e.state().unwrap().buildings.contains_key(&b)
+                        }
+                    };
+                    assert!(gone, "a predicted kill left its target alive");
+                }
+            } else {
+                o = e.step(a as i64).unwrap();
+            }
+        }
+    }
+    assert!(attacks > 5, "{attacks} attacks");
+    assert!(kills_predicted > 0, "no attack was predicted to kill");
+    assert!(ghosts > 0, "no ghost in two fogged games");
+}
+
+/// With shuffled seats the agent starts on either side of an asymmetric map and moves first or
+/// second, each about half the time, and the two vary independently.
+#[test]
+fn shuffled_seats_vary_the_side_and_the_turn_order() {
+    let mut c = config(&["agent", "ai:ave:easy"], 2);
+    c.maps = vec!["hastings".into()];
+    c.age = "castle".into();
+    let mut counts = BTreeMap::new();
+    for seed in 0..80u64 {
+        let mut e = env(&c);
+        let mut o = e.reset(seed).unwrap();
+        let agent = e.controls().iter().position(|x| *x == Control::Agent).unwrap();
+        while !o.done {
+            o = e.step(-1).unwrap();
+        }
+        let side = o.outcome.unwrap().positions[agent];
+        *counts.entry((agent, side)).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), 4, "every seat and side combination: {counts:?}");
+    assert!(counts.values().all(|&n| n >= 10), "{counts:?}");
 }

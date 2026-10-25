@@ -1,8 +1,8 @@
 //! The Python module `aokrl._env` (built by maturin; see aok-rl/README.md). Python wraps it in
 //! `aokrl.env`.
 
-use crate::action::{ACTION_FLOATS, ACTION_INTS};
-use crate::encode::{CAT_PLANES, NUM_PLANES, Spec};
+use crate::action::{ACTION_FLOATS, ACTION_FLOATS_V2, ACTION_INTS};
+use crate::encode::{CAT_PLANES, CAT_PLANES_V2, Extras, NUM_PLANES, NUM_PLANES_V2, Spec};
 use crate::env::{EnvConfig, Outcome};
 use crate::vec_env::{Step, VecEnv as Inner};
 use numpy::{IntoPyArray, PyArrayMethods};
@@ -15,6 +15,8 @@ use pyo3::types::PyDict;
 struct VecEnv {
     inner: Inner,
     size: usize,
+    extras: Extras,
+    version: u8,
 }
 
 fn err(e: String) -> PyErr {
@@ -33,29 +35,31 @@ fn outcome_dict<'py>(py: Python<'py>, o: &Outcome) -> PyResult<Bound<'py, PyDict
     s.set_item("forced_end_turns", o.stats.forced_end_turns)?;
     s.set_item("ai_failures", o.stats.ai_failures)?;
     d.set_item("stats", s)?;
+    d.set_item("map", &o.map)?;
+    d.set_item("positions", o.positions.clone())?;
     Ok(d)
 }
 
-fn step_dict(py: Python<'_>, step: Step, size: usize) -> PyResult<PyObject> {
+fn step_dict(py: Python<'_>, step: Step, version: u8) -> PyResult<PyObject> {
     let o = step.obs;
     let d = PyDict::new(py);
     d.set_item("seat", o.seat)?;
     let planes = o.planes.ok_or_else(|| {
         PyRuntimeError::new_err("a vector environment never returns a done observation")
     })?;
+    let (cats, nums, floats) = if version >= 2 {
+        (CAT_PLANES_V2.len(), NUM_PLANES_V2.len(), ACTION_FLOATS_V2)
+    } else {
+        (CAT_PLANES.len(), NUM_PLANES.len(), ACTION_FLOATS)
+    };
+    let (h, w) = (planes.height, planes.width);
     d.set_item(
         "cat",
-        planes
-            .cat
-            .into_pyarray(py)
-            .reshape([CAT_PLANES.len(), size, size])?,
+        planes.cat.into_pyarray(py).reshape([cats, h, w])?,
     )?;
     d.set_item(
         "num",
-        planes
-            .num
-            .into_pyarray(py)
-            .reshape([NUM_PLANES.len(), size, size])?,
+        planes.num.into_pyarray(py).reshape([nums, h, w])?,
     )?;
     d.set_item("globals", planes.globals.into_pyarray(py))?;
     d.set_item(
@@ -68,7 +72,7 @@ fn step_dict(py: Python<'_>, step: Step, size: usize) -> PyResult<PyObject> {
         "action_floats",
         o.action_floats
             .into_pyarray(py)
-            .reshape([o.num_actions, ACTION_FLOATS])?,
+            .reshape([o.num_actions, floats])?,
     )?;
     d.set_item("reward", o.reward)?;
     d.set_item("expert", o.expert)?;
@@ -92,6 +96,11 @@ impl VecEnv {
         Ok(Self {
             inner,
             size: cfg.obs_size,
+            extras: Extras {
+                score_globals: cfg.score_globals,
+                mode_globals: cfg.mode_globals,
+            },
+            version: cfg.obs_version,
         })
     }
 
@@ -102,7 +111,9 @@ impl VecEnv {
 
     /// The array layout, as JSON.
     fn spec(&self) -> String {
-        serde_json::to_string(&Spec::new(self.size)).expect("spec serialises")
+        let data = self.inner.env(0).expect("at least one environment").data();
+        serde_json::to_string(&Spec::new(self.size, self.extras, self.version, data))
+            .expect("spec serialises")
     }
 
     /// Starts a new episode everywhere; one observation dict per environment.
@@ -110,7 +121,7 @@ impl VecEnv {
         let steps = py.allow_threads(|| self.inner.reset()).map_err(err)?;
         steps
             .into_iter()
-            .map(|s| step_dict(py, s, self.size))
+            .map(|s| step_dict(py, s, self.version))
             .collect()
     }
 
@@ -121,7 +132,7 @@ impl VecEnv {
             .map_err(err)?;
         steps
             .into_iter()
-            .map(|s| step_dict(py, s, self.size))
+            .map(|s| step_dict(py, s, self.version))
             .collect()
     }
 

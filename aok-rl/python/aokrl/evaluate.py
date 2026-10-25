@@ -28,6 +28,10 @@ def main(argv=None):
     p.add_argument("--expert", default=None,
                    help="PERSONALITY:DIFFICULTY: play the scripted AI as the agent (a reference)")
     p.add_argument("--max-rounds", type=int, default=80)
+    p.add_argument("--victory", default="conquest", help="conquest, wonder or time_limit")
+    p.add_argument("--age", default="dark", help="starting age: dark, feudal, castle or imperial")
+    p.add_argument("--fog", default="on", help="fog of war: on, off or random (per episode)")
+    p.add_argument("--blackmap", default="on", help="blackmap: on, off or random (per episode)")
     p.add_argument("--maps", default=None)
     p.add_argument("--seed", type=int, default=12345)
     p.add_argument("--device", default=None)
@@ -35,20 +39,25 @@ def main(argv=None):
     if args.checkpoint is None and args.expert is None:
         raise SystemExit("give a checkpoint, or --expert to measure the scripted AI")
 
-    config = {"seats": ["agent", args.opponent], "max_rounds": args.max_rounds}
-    if args.expert:
-        config["expert"] = args.expert
-    if args.maps:
-        config["maps"] = args.maps.split(",")
-    env = VecEnv(config, num_envs=args.envs, seed=args.seed)
     device = M.pick_device(args.device)
     net = None
     if args.checkpoint:
         net, _ = M.load(args.checkpoint, device)
         net.eval()
+    # The environment gives the checkpoint the observations it was trained on.
+    spec = net.spec if net else {}
+    config = {"seats": ["agent", args.opponent], "max_rounds": args.max_rounds,
+              "victory": args.victory, "age": args.age, "fog_of_war": args.fog, "blackmap": args.blackmap,
+              "score_globals": bool(spec.get("score_globals")), "mode_globals": bool(spec.get("mode_globals")),
+              "obs_size": spec.get("size", 32), "obs_version": spec.get("version", 1 if net else 2)}
+    if args.expert:
+        config["expert"] = args.expert
+    if args.maps:
+        config["maps"] = args.maps.split(",")
+    env = VecEnv(config, num_envs=args.envs, seed=args.seed)
 
     wins = losses = draws = 0
-    rounds, stats = [], {}
+    rounds, margins, stats = [], [], {}
     obs = env.reset()
     seat = [o["seat"] for o in obs]
     while wins + losses + draws < args.episodes:
@@ -63,6 +72,8 @@ def main(argv=None):
                 else:
                     losses += 1
                 rounds.append(end["rounds"])
+                sc = end["scores"]
+                margins.append(sc[seat[i]] - max(x for k, x in enumerate(sc) if k != seat[i]))
                 for k, v in end["stats"].items():
                     stats[k] = stats.get(k, 0) + v
                 seat[i] = o["seat"]
@@ -76,7 +87,8 @@ def main(argv=None):
     points = (wins + 0.5 * draws) / n
     margin = 1.96 * math.sqrt(points * (1 - points) / n)
     print(f"{n} episodes vs {args.opponent}: {wins} wins, {losses} losses, {draws} draws; "
-          f"points {points:.3f} ± {margin:.3f}; mean {np.mean(rounds):.1f} rounds")
+          f"points {points:.3f} ± {margin:.3f}; mean {np.mean(rounds):.1f} rounds; "
+          f"mean score margin {np.mean(margins):+.0f}")
     print("stats:", stats)
 
 

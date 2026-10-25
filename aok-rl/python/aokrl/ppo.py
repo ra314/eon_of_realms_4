@@ -4,11 +4,16 @@
     python -m aokrl.ppo --init runs/bc.pt --opponent ai:ave:hard --out runs/ppo
     # self-play against a pool of the policy's past snapshots
     python -m aokrl.ppo --init runs/bc.pt --opponent self --out runs/selfplay
+    # self-play from scratch on the game's score: Time Limit rules, zero-sum score reward
+    python -m aokrl.ppo --opponent self --victory time_limit --score-reward 1 --out runs/score
+    # a mix of opponents: the environments are split evenly between them
+    python -m aokrl.ppo --init runs/score/last.pt --opponent ai:ave:hard,ai:attila:hard,self --out runs/mix
 
 Turns are many decisions long and several seats may be agents, so transitions are kept per
-environment for the learner's seat: a transition's reward is what the seat earned until its next
+environment and learning seat: a transition's reward is what the seat earned until its next
 decision, and its bootstrap value is the value at that decision (GAE over each seat's own
-decisions). See aok-rl/README.md.
+decisions). In self-play against the current policy both seats learn; against a snapshot, only
+the learner's. See aok-rl/README.md.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ import torch
 import torch.nn.functional as F
 
 from . import model as M
-from .env import VecEnv
+from .env import MultiEnv
 
 
 def gae(transitions: list[dict], gamma: float, lam: float):
@@ -41,12 +46,33 @@ def gae(transitions: list[dict], gamma: float, lam: float):
         tr["adv"], tr["ret"] = adv, adv + tr["value"]
 
 
+def size_buckets(batch: list[dict], minibatch: int, rng: random.Random) -> list[list[dict]]:
+    """Minibatches of similar map sizes (version 2 boards are padded to the largest in a
+    minibatch): shuffled, sorted by area, cut, and the minibatches shuffled."""
+    batch = batch[:]
+    rng.shuffle(batch)
+    batch.sort(key=lambda tr: tr["obs"]["cat"].shape[1] * tr["obs"]["cat"].shape[2])
+    mbs = [batch[s:s + minibatch] for s in range(0, len(batch), minibatch)]
+    rng.shuffle(mbs)
+    return mbs
+
+
+def anchor_kl(anchor_logits: torch.Tensor, logits: torch.Tensor) -> torch.Tensor:
+    """Mean KL(anchor || policy) over a minibatch; -inf logits (no action) count as 0."""
+    pa = F.log_softmax(anchor_logits, -1)
+    lp = F.log_softmax(logits, -1)
+    valid = torch.isfinite(anchor_logits) & torch.isfinite(logits)
+    terms = torch.where(valid, pa.exp() * (pa - lp), torch.zeros_like(lp))
+    return terms.sum(-1).mean()
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--init", default=None, help="checkpoint to start from (e.g. behaviour cloning)")
     p.add_argument("--resume", action="store_true", help="continue OUT/last.pt")
     p.add_argument("--out", default="runs/ppo")
-    p.add_argument("--opponent", default="ai:ave:hard", help="ai:PERSONALITY:DIFFICULTY or self")
+    p.add_argument("--opponent", default="ai:ave:hard",
+                   help="ai:PERSONALITY:DIFFICULTY or self; several, comma-separated, split the environments")
     p.add_argument("--envs", type=int, default=16)
     p.add_argument("--steps", type=int, default=128, help="decisions per environment per update")
     p.add_argument("--updates", type=int, default=2000)
@@ -68,6 +94,33 @@ def main(argv=None):
     p.add_argument("--expert", default="ave:hard")
     p.add_argument("--shaping", type=float, default=0.0)
     p.add_argument("--draw-score-weight", type=float, default=0.0)
+    p.add_argument("--survival-reward", type=float, default=0.0,
+                   help="a loss earns -1 + this x rounds survived / pace (--reward-rounds), so lasting longer pays")
+    p.add_argument("--speed-reward", type=float, default=0.0,
+                   help="a win earns 1 + this x (1 - rounds taken / pace), so winning sooner pays")
+    p.add_argument("--reward-rounds", type=int, default=0,
+                   help="the pace of --survival-reward and --speed-reward in rounds, in place of --max-rounds")
+    p.add_argument("--score-reward", type=float, default=0.0,
+                   help="weight of the zero-sum score reward (change of own minus enemy score, in thousands)")
+    p.add_argument("--score-potential", action="store_true",
+                   help="take the score reward back at the match's end, so it only guides and the "
+                        "return is the result alone (a lead never turned into a win earns nothing)")
+    p.add_argument("--victory", default="conquest",
+                   help="conquest, wonder or time_limit; several, comma-separated, for one per episode")
+    p.add_argument("--age", default="dark",
+                   help="starting age: dark, feudal, castle or imperial; several, comma-separated, for one per episode")
+    p.add_argument("--fog", default="on", help="fog of war: on, off or random (per episode)")
+    p.add_argument("--blackmap", default="on", help="blackmap: on, off or random (per episode)")
+    p.add_argument("--heroes", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--civ-specials", action=argparse.BooleanOptionalAction, default=True,
+                   help="civilization bonuses; with --no-heroes too, the civilizations play alike")
+    p.add_argument("--obs-size", type=int, default=32, help="version 1: observation grid; maps must fit in it")
+    p.add_argument("--obs-version", type=int, default=2,
+                   help="observations of a fresh network: 2 (aok-rl/NETWORK.md) or 1")
+    p.add_argument("--score-globals", action=argparse.BooleanOptionalAction, default=True,
+                   help="show the network both players' scores (an --init checkpoint without them is widened)")
+    p.add_argument("--mode-globals", action=argparse.BooleanOptionalAction, default=True,
+                   help="show the network the match's settings: victory, fog, blackmap, map size")
     p.add_argument("--max-rounds", type=int, default=80)
     p.add_argument("--max-commands-per-turn", type=int, default=200)
     p.add_argument("--maps", default=None)
@@ -77,48 +130,102 @@ def main(argv=None):
     p.add_argument("--latest-prob", type=float, default=0.5,
                    help="self-play: chance an episode is against the current policy, not a snapshot")
     p.add_argument("--channels", type=int, default=64)
-    p.add_argument("--blocks", type=int, default=4)
+    p.add_argument("--blocks", type=int, default=None, help="default: 8 for version 2, 4 for version 1")
+    p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True,
+                   help="fp16 autocast on a GPU")
+    p.add_argument("--anchor-coef", type=float, default=0.0,
+                   help="weight of KL(starting policy || policy): keeps --init's behaviour (AlphaStar)")
+    p.add_argument("--anchor-decay", type=float, default=0.999, help="per update")
     p.add_argument("--device", default=None)
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args(argv)
 
-    selfplay = args.opponent == "self"
+    opponents = args.opponent.split(",")
+    selfplay = "self" in opponents
+    os.makedirs(args.out, exist_ok=True)
+    device = M.pick_device(args.device)
+    last = os.path.join(args.out, "last.pt")
+    net = ckpt = None
+    if args.resume:
+        net, ckpt = M.load(last, device)
+    elif args.init:
+        net, _ = M.load(args.init, device)
+    # A resumed run, or a version 2 network, keeps the observations it was trained on.
+    if args.resume or (net is not None and net.spec.get("version", 1) >= 2):
+        score_globals = net.spec.get("score_globals", False)
+        mode_globals = net.spec.get("mode_globals", False)
+        obs_size = net.spec["size"]
+        version = net.spec.get("version", 1)
+    else:
+        score_globals, mode_globals, obs_size = args.score_globals, args.mode_globals, args.obs_size
+        version = net.spec.get("version", 1) if net is not None else args.obs_version
     config = {
-        "seats": ["agent", "agent"] if selfplay else ["agent", args.opponent],
         "max_rounds": args.max_rounds,
         "max_commands_per_turn": args.max_commands_per_turn,
         "shaping": args.shaping,
         "draw_score_weight": args.draw_score_weight,
+        "survival_reward": args.survival_reward,
+        "speed_reward": args.speed_reward,
+        "reward_rounds": args.reward_rounds,
+        "score_reward": args.score_reward,
+        "score_potential": args.score_potential,
+        "score_globals": score_globals,
+        "mode_globals": mode_globals,
+        "obs_size": obs_size,
+        "obs_version": version,
+        "victory": args.victory,
+        "age": args.age,
+        "fog_of_war": args.fog,
+        "blackmap": args.blackmap,
+        "heroes": args.heroes,
+        "civ_specials": args.civ_specials,
     }
     if args.expert_coef > 0:
         config["expert"] = args.expert
     if args.maps:
         config["maps"] = args.maps.split(",")
-    os.makedirs(args.out, exist_ok=True)
-    device = M.pick_device(args.device)
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
-    env = VecEnv(config, num_envs=args.envs, seed=args.seed * 1_000_003 + 17)
+    # The environments split evenly between the opponents (the first ones get any remainder).
+    counts = [args.envs // len(opponents) + (k < args.envs % len(opponents)) for k in range(len(opponents))]
+    env = MultiEnv([({**config, "seats": ["agent", "agent"] if o == "self" else ["agent", o]}, c)
+                    for o, c in zip(opponents, counts)], seed=args.seed * 1_000_003 + 17)
+    # Each environment's opponent, and whether it is self-play.
+    opp_of = [o for o, c in zip(opponents, counts) for _ in range(c)]
+    is_self = [o == "self" for o in opp_of]
 
-    last = os.path.join(args.out, "last.pt")
     start, pool_states = 0, []
     if args.resume:
-        net, ckpt = M.load(last, device)
         start, pool_states = ckpt["update"], ckpt.get("pool", [])
         args.expert_coef = ckpt.get("expert_coef", args.expert_coef)
     elif args.init:
-        net, _ = M.load(args.init, device)
+        if version < 2:
+            M.fit_to_spec(net, env.spec)
     else:
-        net = M.Policy(env.spec, channels=args.channels, blocks=args.blocks).to(device)
+        blocks = args.blocks or (8 if version >= 2 else 4)
+        net = M.build(env.spec, channels=args.channels, blocks=blocks).to(device)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
     if args.resume:
         opt.load_state_dict(ckpt["opt"])
+        args.anchor_coef = ckpt.get("anchor_coef", args.anchor_coef)
     critic_opt = torch.optim.Adam(net.value.parameters(), lr=args.lr, eps=1e-5)
+    amp = args.amp and device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    # The policy to stay near (--anchor-coef): the starting checkpoint, frozen.
+    anchor = None
+    if args.anchor_coef > 0:
+        src = ckpt.get("anchor") if args.resume else None
+        if src is None and args.init:
+            src = M.load(args.init, device)[0].state_dict()
+        if src is not None:
+            anchor = M.build(net.spec, **net.hparams).to(device)
+            anchor.load_state_dict(src)
+            anchor.eval()
     if selfplay and not pool_states:
         pool_states.append(copy.deepcopy(net.state_dict()))
 
-    def pool_model(k: int) -> M.Policy:
-        m = M.Policy(net.spec, **net.hparams).to(device)
+    def pool_model(k: int):
+        m = M.build(net.spec, **net.hparams).to(device)
         m.load_state_dict(pool_states[k])
         m.eval()
         return m
@@ -127,16 +234,25 @@ def main(argv=None):
     n = env.num_envs
     learner_seat = [0] * n
     opponent = [None] * n  # self-play: None for the live policy, else a pool index
-    open_tr: list[dict | None] = [None] * n
-    complete: list[list[dict]] = [[] for _ in range(n)]
+    # Per environment and seat: the transition awaiting its reward, and the complete ones.
+    open_tr: list[dict[int, dict]] = [{} for _ in range(n)]
+    complete: list[dict[int, list[dict]]] = [{} for _ in range(n)]
     results = deque(maxlen=200)  # 1 win, 0 draw, -1 loss, for the learner
     lengths = deque(maxlen=200)
+    margins = deque(maxlen=200)  # the learner's final score minus the opponent's
+    by_opponent = {o: deque(maxlen=100) for o in opponents}  # results per opponent
+    by_case = {}  # results per opponent, map, the learner's starting position and turn order
+
+    def learning(i: int, seat: int) -> bool:
+        return seat == learner_seat[i] or (is_self[i] and opponent[i] is None)
     stats_sum = {"hidden_refusals": 0, "forced_end_turns": 0, "ai_failures": 0, "agent_commands": 0}
+    # Learner decisions where an attack was legal, and how many of them attacked.
+    attack_legal = deque(maxlen=20000)
     log = open(os.path.join(args.out, "log.jsonl"), "a")
 
     def new_episode(i: int, o: dict):
-        learner_seat[i] = rng.randrange(2) if selfplay else o["seat"]
-        if selfplay:
+        learner_seat[i] = rng.randrange(2) if is_self[i] else o["seat"]
+        if is_self[i]:
             opponent[i] = None if rng.random() < args.latest_prob else rng.randrange(len(pool))
 
     obs = env.reset()
@@ -153,35 +269,45 @@ def main(argv=None):
                 if end is None:
                     continue
                 me = learner_seat[i]
-                if open_tr[i] is not None:
-                    tr = open_tr[i]
-                    tr["reward"] += end["rewards"][me]
+                for seat, tr in open_tr[i].items():
+                    tr["reward"] += end["rewards"][seat]
                     tr["next_value"], tr["done"] = 0.0, True
-                    complete[i].append(tr)
-                    open_tr[i] = None
+                    complete[i].setdefault(seat, []).append(tr)
+                open_tr[i] = {}
                 w = end["winner"]
-                results.append(0 if w is None else (1 if w == me else -1))
+                result = 0 if w is None else (1 if w == me else -1)
+                results.append(result)
+                by_opponent[opp_of[i]].append(result)
+                order = "first" if me == 0 else "second"  # seat 0 moves first
+                case = f"{opp_of[i]}|{end['map']}|side {end['positions'][me] + 1}|{order}"
+                by_case.setdefault(case, deque(maxlen=60)).append(result)
                 lengths.append(end["rounds"])
+                sc = end["scores"]
+                margins.append(sc[me] - max(x for k, x in enumerate(sc) if k != me))
                 for k in stats_sum:
                     stats_sum[k] += end["stats"][k]
                 new_episode(i, o)
 
             actions = np.zeros(n, np.int64)
-            mine = [i for i in range(n) if obs[i]["seat"] == learner_seat[i]]
+            mine = [i for i in range(n) if learning(i, obs[i]["seat"])]
             if mine:
                 a, logp, v = M.act(net, [obs[i] for i in mine], device)
                 for j, i in enumerate(mine):
                     o = obs[i]
-                    if open_tr[i] is not None:
-                        tr = open_tr[i]
+                    seat = o["seat"]
+                    if seat in open_tr[i]:
+                        tr = open_tr[i][seat]
                         tr["reward"] += o["reward"]
                         tr["next_value"], tr["done"] = float(v[j]), False
-                        complete[i].append(tr)
-                    open_tr[i] = {"obs": o, "action": int(a[j]), "logp": float(logp[j]),
-                                  "value": float(v[j]), "reward": 0.0, "expert": int(o["expert"])}
+                        complete[i].setdefault(seat, []).append(tr)
+                    open_tr[i][seat] = {"obs": o, "action": int(a[j]), "logp": float(logp[j]),
+                                        "value": float(v[j]), "reward": 0.0, "expert": int(o["expert"])}
+                    types = o["action_ints"][:, 0]
+                    if (types == 1).any():
+                        attack_legal.append(int(types[a[j]] == 1))
                     actions[i] = a[j]
                 collected += len(mine)
-            others = [i for i in range(n) if obs[i]["seat"] != learner_seat[i]]
+            others = [i for i in range(n) if not learning(i, obs[i]["seat"])]
             groups: dict = {}
             for i in others:
                 groups.setdefault(opponent[i], []).append(i)
@@ -193,9 +319,10 @@ def main(argv=None):
 
         batch = []
         for i in range(n):
-            gae(complete[i], args.gamma, args.lam)
-            batch.extend(complete[i])
-            complete[i] = []
+            for trs in complete[i].values():
+                gae(trs, args.gamma, args.lam)
+                batch.extend(trs)
+            complete[i] = {}
         collect_s = time.time() - t0
         if not batch:
             continue
@@ -205,17 +332,18 @@ def main(argv=None):
             tr["adv_n"] = float(a_)
 
         net.train()
-        sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "expert": 0.0, "kl": 0.0, "clipfrac": 0.0}
-        count = 0
+        sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "expert": 0.0, "anchor": 0.0, "kl": 0.0,
+                "clipfrac": 0.0}
+        count = nonfinite = 0
         warmup = update <= args.critic_warmup
         for _ in range(args.epochs):
             if args.target_kl is not None and count and sums["kl"] / count > args.target_kl:
                 break
-            rng.shuffle(batch)
-            for s in range(0, len(batch), args.minibatch):
-                mb = batch[s:s + args.minibatch]
+            for mb in size_buckets(batch, args.minibatch, rng):
                 b = M.collate([tr["obs"] for tr in mb], device)
-                logits, value = net(b)
+                with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
+                    logits, value = net(b)
+                logits, value = logits.float(), value.float()
                 dist = torch.distributions.Categorical(logits=logits)
                 act_t = torch.tensor([tr["action"] for tr in mb], device=device)
                 old = torch.tensor([tr["logp"] for tr in mb], device=device)
@@ -233,17 +361,29 @@ def main(argv=None):
                 if args.expert_coef > 0 and has.any():
                     el = F.cross_entropy(logits[has], exp_t[has])
                     loss = loss + args.expert_coef * el
+                al = torch.zeros((), device=device)
+                if anchor is not None and args.anchor_coef > 0:
+                    with torch.no_grad(), (M.autocast(device) if amp else torch.autocast("cpu", enabled=False)):
+                        anchor_logits = anchor(b)[0].float()
+                    al = anchor_kl(anchor_logits, logits)
+                    loss = loss + args.anchor_coef * al
+                if not torch.isfinite(loss):
+                    nonfinite += 1
+                    continue
                 if warmup:
                     # Only the value head learns, so the policy keeps its starting behaviour.
                     critic_opt.zero_grad()
-                    vl.backward()
+                    scaler.scale(vl).backward()
+                    scaler.unscale_(critic_opt)
                     torch.nn.utils.clip_grad_norm_(net.value.parameters(), 0.5)
-                    critic_opt.step()
+                    scaler.step(critic_opt)
                 else:
                     opt.zero_grad()
-                    loss.backward()
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(opt)
                     torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
-                    opt.step()
+                    scaler.step(opt)
+                scaler.update()
                 with torch.no_grad():
                     sums["kl"] += (old - logp).mean().item()
                     sums["clipfrac"] += ((ratio - 1).abs() > args.clip).float().mean().item()
@@ -251,8 +391,10 @@ def main(argv=None):
                 sums["value"] += vl.item()
                 sums["entropy"] += ent.item()
                 sums["expert"] += el.item()
+                sums["anchor"] += al.item()
                 count += 1
         args.expert_coef *= args.expert_decay
+        args.anchor_coef *= args.anchor_decay
 
         r = list(results)
         row = {
@@ -262,8 +404,18 @@ def main(argv=None):
             "win_rate": (sum(x == 1 for x in r) / len(r)) if r else None,
             "draw_rate": (sum(x == 0 for x in r) / len(r)) if r else None,
             "mean_rounds": float(np.mean(lengths)) if lengths else None,
+            "mean_margin": float(np.mean(margins)) if margins else None,
+            "win_rate_by_opponent": {o: (sum(x == 1 for x in d) / len(d)) if d else None
+                                     for o, d in by_opponent.items()},
+            "episodes_by_opponent": {o: len(d) for o, d in by_opponent.items()},
+            # [wins, losses, draws] over each case's last 60 games
+            "wld_by_case": {c: [sum(x == 1 for x in d), sum(x == -1 for x in d), sum(x == 0 for x in d)]
+                            for c, d in sorted(by_case.items())},
             **{k: v / max(count, 1) for k, v in sums.items()},
             "expert_coef": args.expert_coef,
+            "anchor_coef": args.anchor_coef,
+            "nonfinite_minibatches": nonfinite,
+            "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
             **stats_sum,
             "collect_s": round(collect_s, 1),
             "update_s": round(time.time() - t0 - collect_s, 1),
@@ -271,9 +423,15 @@ def main(argv=None):
         log.write(json.dumps(row) + "\n")
         log.flush()
         wr = "-" if row["win_rate"] is None else f"{row['win_rate']:.2f}"
+        mg = "-" if row["mean_margin"] is None else f"{row['mean_margin']:+.0f}"
         print(f"update {update}: {len(batch)} decisions, win rate {wr} over the last {len(r)} episodes, "
-              f"entropy {row['entropy']:.2f}, value loss {row['value']:.3f}, kl {row['kl']:.4f}, "
-              f"{row['collect_s']} + {row['update_s']} s", flush=True)
+              f"score margin {mg}, "
+              + ("" if len(opponents) == 1 else "by opponent " + ", ".join(
+                  f"{o} {'-' if v is None else f'{v:.2f}'}" for o, v in row["win_rate_by_opponent"].items()) + ", ")
+              + f"entropy {row['entropy']:.2f}, value loss {row['value']:.3f}, kl {row['kl']:.4f}, "
+              + ("" if row["attack_rate"] is None else f"attack rate {row['attack_rate']:.3f}, ")
+              + ("" if anchor is None else f"anchor kl {row['anchor']:.3f}, ")
+              + f"{row['collect_s']} + {row['update_s']} s", flush=True)
 
         if selfplay and update % args.snapshot_every == 0:
             pool_states.append(copy.deepcopy(net.state_dict()))
@@ -285,7 +443,9 @@ def main(argv=None):
                     opponent[i] = None
         if update % args.save_every == 0 or update == args.updates:
             extra = {"kind": "ppo", "update": update, "opt": opt.state_dict(),
-                     "expert_coef": args.expert_coef, "config": config}
+                     "expert_coef": args.expert_coef, "anchor_coef": args.anchor_coef, "config": config}
+            if anchor is not None:
+                extra["anchor"] = anchor.state_dict()
             if selfplay:
                 extra["pool"] = pool_states
             M.save(last, net, extra)

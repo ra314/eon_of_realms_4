@@ -19,15 +19,43 @@ import torch.nn.functional as F
 from . import model as M
 
 
-def shard_batches(path: str, batch_size: int, rng: random.Random):
-    """Minibatches of one shard, shuffled, as lists of observation dicts plus targets."""
+def shard_boards(z) -> tuple[list, list]:
+    """Each decision's `cat` and `num` boards of a shard (stacked, or flattened with `hw`)."""
+    if "cat" in z:
+        return list(z["cat"]), list(z["num"])
+    hw, cf, nf = z["hw"], z["cat_flat"], z["num_flat"]
+    area = hw[:, 0] * hw[:, 1]
+    nc, nn_ = len(cf) // area.sum(), len(nf) // area.sum()
+    co = np.concatenate([[0], np.cumsum(area * nc)])
+    no = np.concatenate([[0], np.cumsum(area * nn_)])
+    cats = [cf[co[i]:co[i + 1]].reshape(nc, *hw[i]) for i in range(len(hw))]
+    nums = [nf[no[i]:no[i + 1]].reshape(nn_, *hw[i]) for i in range(len(hw))]
+    return cats, nums
+
+
+def shard_batches(path: str, batch_size: int, rng: random.Random, max_tiles: int = 0):
+    """Minibatches of one shard, shuffled, as lists of observation dicts plus targets. Boards of
+    several sizes are grouped by size, so a minibatch pads little. With `max_tiles`, a minibatch of
+    large maps is cut short so that its padded board area stays under it."""
     z = np.load(path)
     off = z["action_offsets"]
     idx = list(range(len(z["expert"])))
     rng.shuffle(idx)
-    cat, num, glob_, ai, af = z["cat"], z["num"], z["globals"], z["action_ints"], z["action_floats"]
-    for s in range(0, len(idx), batch_size):
-        part = idx[s:s + batch_size]
+    cat, num = shard_boards(z)
+    glob_, ai, af = z["globals"], z["action_ints"], z["action_floats"]
+    area = lambda i: cat[i].shape[1] * cat[i].shape[2]
+    idx.sort(key=area)
+    parts, cur = [], []
+    for i in idx:
+        # Sorted by area, so the newest board is the batch's largest.
+        if cur and (len(cur) >= batch_size or (max_tiles and (len(cur) + 1) * area(i) > max_tiles)):
+            parts.append(cur)
+            cur = []
+        cur.append(i)
+    if cur:
+        parts.append(cur)
+    rng.shuffle(parts)
+    for part in parts:
         obs = [{"cat": cat[i], "num": num[i], "globals": glob_[i],
                 "action_ints": ai[off[i]:off[i + 1]], "action_floats": af[off[i]:off[i + 1]]} for i in part]
         yield obs, z["expert"][part], z["ret"][part]
@@ -40,11 +68,16 @@ def main(argv=None):
     p.add_argument("--init", default=None, help="checkpoint to continue from")
     p.add_argument("--epochs", type=int, default=5)
     p.add_argument("--batch-size", type=int, default=128)
+    p.add_argument("--max-tiles", type=int, default=150_000,
+                   help="cap on a minibatch's padded board area (batch × height × width); 0 for none")
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--value-coef", type=float, default=0.5)
+    p.add_argument("--z-coef", type=float, default=1e-4,
+                   help="weight of logsumexp(logits)², which keeps the action scores near zero")
     p.add_argument("--holdout", type=int, default=1, help="shards kept for validation")
     p.add_argument("--channels", type=int, default=64)
-    p.add_argument("--blocks", type=int, default=4)
+    p.add_argument("--blocks", type=int, default=None, help="default: 8 for version 2, 4 for version 1")
+    p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True, help="fp16 autocast on a GPU")
     p.add_argument("--device", default=None)
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args(argv)
@@ -62,29 +95,48 @@ def main(argv=None):
         net, _ = M.load(args.init, device)
     else:
         from .env import VecEnv
-        spec = VecEnv({}, num_envs=1).spec
-        net = M.Policy(spec, channels=args.channels, blocks=args.blocks).to(device)
+        z = np.load(shards[0])
+        version = 1 if "cat" in z and z["cat"].shape[1] == 6 else 2
+        g = z["globals"].shape[1]
+        spec = VecEnv({"obs_version": version, "score_globals": version >= 2, "mode_globals": version >= 2},
+                      num_envs=1).spec
+        if spec["globals"] != g:
+            raise SystemExit(f"the shards have {g} globals, the environment {spec['globals']}")
+        blocks = args.blocks or (8 if version >= 2 else 4)
+        net = M.build(spec, channels=args.channels, blocks=blocks).to(device)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr)
+    amp = args.amp and device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=amp)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+
+    skipped = 0
 
     def run(paths, training: bool):
         net.train(training)
+        nonlocal skipped
         tot = n = correct = 0
         vloss = 0.0
         for path in paths:
-            for obs, expert, ret in shard_batches(path, args.batch_size, rng):
+            for obs, expert, ret in shard_batches(path, args.batch_size, rng, args.max_tiles):
                 batch = M.collate(obs, device)
                 target = torch.from_numpy(expert).to(device)
                 with torch.set_grad_enabled(training):
-                    logits, value = net(batch)
+                    with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
+                        logits, value = net(batch)
+                    logits, value = logits.float(), value.float()
                     pl = F.cross_entropy(logits, target)
                     vl = F.mse_loss(value, torch.from_numpy(ret).to(device))
-                    loss = pl + args.value_coef * vl
+                    loss = pl + args.value_coef * vl + args.z_coef * logits.logsumexp(-1).square().mean()
+                if training and not torch.isfinite(loss):
+                    skipped += 1
+                    continue
                 if training:
                     opt.zero_grad()
-                    loss.backward()
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(opt)
                     torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-                    opt.step()
+                    scaler.step(opt)
+                    scaler.update()
                 tot += pl.item() * len(obs)
                 vloss += vl.item() * len(obs)
                 correct += (logits.argmax(-1) == target).sum().item()
@@ -96,6 +148,8 @@ def main(argv=None):
         rng.shuffle(train)
         loss, vl, acc = run(train, True)
         line = f"epoch {epoch}: train loss {loss:.3f}, value {vl:.3f}, expert match {acc:.1%}"
+        if skipped:
+            line += f" ({skipped} non-finite minibatches skipped)"
         if held:
             hl, hv, hacc = run(held, False)
             line += f" | held-out loss {hl:.3f}, value {hv:.3f}, expert match {hacc:.1%}"

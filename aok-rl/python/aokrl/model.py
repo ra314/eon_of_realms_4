@@ -88,15 +88,180 @@ class Policy(nn.Module):
         return logits, value
 
 
+def symlog(x: torch.Tensor) -> torch.Tensor:
+    return torch.sign(x) * torch.log1p(x.abs())
+
+
+def masked_pool(h: torch.Tensor, mask: torch.Tensor, area: torch.Tensor) -> torch.Tensor:
+    """Pools [B, C, H, W] over the on-map tiles only: mean, mean scaled by map size (KataGo),
+    max. `area` [B] is the number of on-map tiles. Computed in float32."""
+    h = h.float()
+    mean = (h * mask).sum((2, 3)) / area[:, None]
+    scaled = mean * ((area.sqrt() - 30.0) / 10.0)[:, None]
+    big = torch.finfo(h.dtype).max
+    mx = torch.where(mask > 0, h, -big).amax((2, 3))
+    return torch.cat([mean, scaled, mx], dim=1)
+
+
+class TileNorm(nn.LayerNorm):
+    """LayerNorm over the channels of each tile of [B, C, H, W]: no batch statistics, so padding
+    and train/eval modes don't matter. Off-map tiles stay zero."""
+
+    def forward(self, x, mask):
+        return super().forward(x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2) * mask
+
+
+class ResBlockV2(nn.Module):
+    """Pre-activation residual block (norm, ReLU, conv, twice); with `gpool`, a bias from the
+    pooled input after the first convolution (KataGo's global pooling). The last convolution
+    starts at zero, so the block starts as the identity. Without the norms, 8 blocks diverged
+    in the third epoch of behaviour cloning."""
+
+    def __init__(self, c: int, gpool: bool):
+        super().__init__()
+        self.na, self.nb = TileNorm(c), TileNorm(c)
+        self.a = nn.Conv2d(c, c, 3, padding=1)
+        self.b = nn.Conv2d(c, c, 3, padding=1)
+        nn.init.zeros_(self.b.weight)
+        nn.init.zeros_(self.b.bias)
+        self.gp = nn.Linear(3 * c, c) if gpool else None
+
+    def forward(self, x, mask, area):
+        u = F.relu(self.na(x, mask))
+        y = self.a(u)
+        if self.gp is not None:
+            y = y + self.gp(masked_pool(u, mask, area)).to(y.dtype)[:, :, None, None]
+        return (x + self.b(F.relu(self.nb(y, mask)))) * mask
+
+
+class PolicyV2(nn.Module):
+    """The network of aok-rl/NETWORK.md, for version 2 observations.
+
+    Per tile: embeddings (a unit kind is a learned vector plus a projection of its record in the
+    unit table), the numeric planes and coordinates go through a per-tile MLP; the globals,
+    symlog-scaled, through an MLP whose output also biases every tile. A residual trunk with
+    global-pooling blocks follows, masked to the map. The value and the action scorer are as in
+    `Policy`, with the actions' outcome floats and the actor-to-target offset.
+    1×1 layers are `nn.Linear` on channels-last tensors (GEMMs, not MIOpen convolutions)."""
+
+    def __init__(self, spec: dict[str, Any], channels: int = 64, blocks: int = 8, hidden: int = 256,
+                 action_hidden: int = 128, gpool_blocks: tuple[int, ...] = (2, 5)):
+        super().__init__()
+        self.spec = spec
+        self.hparams = dict(arch="v2", channels=channels, blocks=blocks, hidden=hidden,
+                            action_hidden=action_hidden, gpool_blocks=tuple(gpool_blocks))
+        vocab = dict(spec["cat_planes"])
+        table = torch.tensor(spec["unit_table"], dtype=torch.float32)
+        self.register_buffer("unit_table", table, persistent=False)
+        self.terrain = nn.Embedding(vocab["terrain"], 8)
+        self.unit_kind = nn.Embedding(vocab["unit_kind"], 16)
+        self.unit_proj = nn.Linear(table.shape[1], 16)
+        self.building_kind = nn.Embedding(vocab["building_kind"], 8)
+        self.map_object = nn.Embedding(vocab["map_object"], 4)
+        in_ch = 8 + 16 + 8 + 4 + len(spec["num_planes"]) + 2
+        c = channels
+        self.tile = nn.Sequential(nn.Linear(in_ch, 2 * c), nn.ReLU(), nn.Linear(2 * c, c))
+        g = spec["globals"]
+        self.glob = nn.Sequential(nn.Linear(g, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU())
+        self.glob_bias = nn.Linear(hidden, c)
+        self.blocks = nn.ModuleList(ResBlockV2(c, k in gpool_blocks) for k in range(blocks))
+        self.final_norm = TileNorm(c)
+        self.state = nn.Sequential(nn.Linear(3 * c + hidden, hidden), nn.ReLU())
+        self.value = nn.Sequential(nn.Linear(hidden, hidden), nn.ReLU(), nn.Linear(hidden, 1))
+        h = action_hidden
+        self.actor_tile = nn.Linear(c, h)
+        self.target_tile = nn.Linear(c, h)
+        self.no_actor = nn.Parameter(torch.zeros(h))
+        self.no_target = nn.Parameter(torch.zeros(h))
+        self.type_embed = nn.Embedding(spec["action_types"], h)
+        self.item_embed = nn.Embedding(spec["action_items"], h)
+        self.item_unit = nn.Linear(16, h)
+        self.action_floats = nn.Linear(spec["action_floats"] + 3, h)
+        self.action_state = nn.Linear(hidden, h)
+        self.act = nn.Sequential(nn.ReLU(), nn.Linear(h, h), nn.ReLU(), nn.Linear(h, 1))
+
+    def kind_vectors(self) -> torch.Tensor:
+        """[unit kinds + 1, 16]: each kind's learned vector plus its record's projection."""
+        return self.unit_kind.weight + self.unit_proj(self.unit_table)
+
+    def forward(self, batch: dict[str, torch.Tensor]):
+        """Returns (logits [B, A] float32 with -inf past each observation's actions, value [B])."""
+        cat, num = batch["cat"].long(), batch["num"].float() / 255.0
+        B, _, H, W = num.shape
+        mask = num[:, :1]  # on_map
+        area = mask.sum((1, 2, 3)).clamp(min=1.0)
+        hw = batch["hw"].float()  # [B, 2]: each map's height and width
+        ys = (torch.arange(H, device=num.device).float() + 0.5)[None, :, None] / hw[:, 0, None, None]
+        xs = (torch.arange(W, device=num.device).float() + 0.5)[None, None, :] / hw[:, 1, None, None]
+        kinds = self.kind_vectors()
+        x = torch.cat([
+            self.terrain(cat[:, 0]), F.embedding(cat[:, 1], kinds), self.building_kind(cat[:, 2]),
+            self.map_object(cat[:, 3]), num.permute(0, 2, 3, 1),
+            ys.expand(B, H, W)[..., None], xs.expand(B, H, W)[..., None],
+        ], dim=-1)  # [B, H, W, in]
+        g = self.glob(symlog(batch["globals"]))
+        x = (self.tile(x) + self.glob_bias(g)[:, None, None, :]).permute(0, 3, 1, 2) * mask
+        for blk in self.blocks:
+            x = blk(x, mask, area)
+        h = F.relu(self.final_norm(x, mask))  # [B, C, H, W], zero off the map
+        s = self.state(torch.cat([masked_pool(h, mask, area).to(g.dtype), g], dim=1))
+        value = self.value(s).squeeze(-1).float()
+
+        # The action scorer runs in float32: softmax ignores a shift shared by all scores, so
+        # nothing stops them drifting, and in behaviour cloning they passed fp16's 65,504.
+        return self._score(batch, h.float(), s.float(), kinds.float(), B, H, W), value
+
+    @torch.autocast("cuda", enabled=False)
+    def _score(self, batch, h, s, kinds, B, H, W):
+        ai, owner, slot = batch["action_ints"].long(), batch["action_owner"], batch["action_slot"]
+        grid = h.permute(0, 2, 3, 1).reshape(B, H * W, -1)
+
+        def tile(lin, missing, x, y):
+            idx = (y.clamp(min=0) * W + x.clamp(min=0)).clamp(max=H * W - 1)
+            f = lin(grid[owner, idx])
+            return torch.where((x < 0).unsqueeze(-1), missing.to(f.dtype).expand_as(f), f)
+
+        both = ((ai[:, 2] >= 0) & (ai[:, 4] >= 0)).float()
+        dx, dy = (ai[:, 4] - ai[:, 2]).float() * both, (ai[:, 5] - ai[:, 3]).float() * both
+        offset = torch.stack([dx / 16, dy / 16, (dx.abs() + dy.abs()) / 16], dim=1)
+        item = ai[:, 1]
+        first = self.spec["unit_items"]
+        is_unit = (item >= first) & (item < first + kinds.shape[0] - 1)
+        unit_vec = self.item_unit(kinds[(item - first + 1).clamp(0, kinds.shape[0] - 1)])
+        z = (tile(self.actor_tile, self.no_actor, ai[:, 2], ai[:, 3])
+             + tile(self.target_tile, self.no_target, ai[:, 4], ai[:, 5])
+             + self.type_embed(ai[:, 0]) + self.item_embed(item)
+             + unit_vec * is_unit.unsqueeze(-1).to(unit_vec.dtype)
+             + self.action_floats(torch.cat([batch["action_floats"].float(), offset], dim=1))
+             + self.action_state(s)[owner])
+        scores = self.act(z).squeeze(-1)
+        logits = torch.full((B, batch["max_actions"]), float("-inf"), device=s.device)
+        logits[owner, slot] = scores
+        return logits
+
+
 def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
-    """Stacks observation dicts into a batch; the actions of all observations go in one list."""
+    """Stacks observation dicts into a batch; the actions of all observations go in one list.
+    Boards of different sizes (version 2) are padded to the largest, with zeros (off the map)."""
     counts = [o["action_ints"].shape[0] for o in obs]
     owner = np.repeat(np.arange(len(obs)), counts)
     slot = np.concatenate([np.arange(c) for c in counts])
-    t = lambda x: torch.from_numpy(np.ascontiguousarray(x)).to(device)
+    t = lambda x: torch.from_numpy(np.ascontiguousarray(x)).to(device, non_blocking=True)
+    hw = np.array([o["cat"].shape[1:] for o in obs], np.int64)
+    H, W = hw.max(0)
+    if (hw == (H, W)).all():
+        cat, num = np.stack([o["cat"] for o in obs]), np.stack([o["num"] for o in obs])
+    else:
+        cat = np.zeros((len(obs), obs[0]["cat"].shape[0], H, W), np.uint8)
+        num = np.zeros((len(obs), obs[0]["num"].shape[0], H, W), np.uint8)
+        for k, o in enumerate(obs):
+            h, w = o["cat"].shape[1:]
+            cat[k, :, :h, :w] = o["cat"]
+            num[k, :, :h, :w] = o["num"]
     return {
-        "cat": t(np.stack([o["cat"] for o in obs])),
-        "num": t(np.stack([o["num"] for o in obs])),
+        "cat": t(cat),
+        "num": t(num),
+        "hw": t(hw),
         "globals": t(np.stack([o["globals"] for o in obs])),
         "action_ints": t(np.concatenate([o["action_ints"] for o in obs])),
         "action_floats": t(np.concatenate([o["action_floats"] for o in obs])),
@@ -106,16 +271,55 @@ def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
     }
 
 
-def save(path: str, model: Policy, extra: dict[str, Any] | None = None):
+def build(spec: dict[str, Any], **hparams) -> nn.Module:
+    """The network for `spec`'s observation version: `PolicyV2` for version 2, else `Policy`."""
+    if hparams.pop("arch", "v2" if spec.get("version", 1) >= 2 else "v1") == "v2":
+        return PolicyV2(spec, **hparams)
+    return Policy(spec, **hparams)
+
+
+def save(path: str, model: nn.Module, extra: dict[str, Any] | None = None):
     torch.save({"spec": model.spec, "hparams": model.hparams, "state": model.state_dict(),
                 **(extra or {})}, path)
 
 
-def load(path: str, device="cpu") -> tuple[Policy, dict[str, Any]]:
+def load(path: str, device="cpu") -> tuple[nn.Module, dict[str, Any]]:
     ckpt = torch.load(path, map_location=device, weights_only=False)
-    model = Policy(ckpt["spec"], **ckpt["hparams"]).to(device)
+    model = build(ckpt["spec"], **ckpt["hparams"]).to(device)
     model.load_state_dict(ckpt["state"])
     return model, ckpt
+
+
+# The optional global features, in the order they are appended (aok-rl/src/encode.rs).
+EXTRAS = ("score_globals", "mode_globals")
+
+
+def fit_to_spec(model: Policy, spec: dict[str, Any]) -> Policy:
+    """Fits a checkpoint to an environment with more optional global features or another grid
+    size. New globals (appended last) get zero weights, so the network plays exactly as before
+    until it learns to use them. The CNN works on any grid, so a new size needs no new weights."""
+    old_flags = [bool(model.spec.get(k)) for k in EXTRAS]
+    new_flags = [bool(spec.get(k)) for k in EXTRAS]
+    old, new = model.spec["globals"], spec["globals"]
+    # The old features must be a prefix of the new ones: every extra the network has, the
+    # environment has, and none it lacks comes before one it has.
+    keeps = all(n or not o for o, n in zip(old_flags, new_flags))
+    prefix = all(o or not any(old_flags[k + 1:]) for k, o in enumerate(old_flags))
+    if not (keeps and prefix and old <= new):
+        raise ValueError(f"cannot fit a network with {dict(zip(EXTRAS, old_flags))} to "
+                         f"{dict(zip(EXTRAS, new_flags))}")
+    if new > old:
+        lin = model.glob[0]
+        wide = nn.Linear(new, lin.out_features).to(lin.weight.device)
+        with torch.no_grad():
+            wide.weight.zero_()
+            wide.weight[:, :old] = lin.weight
+            wide.bias.copy_(lin.bias)
+        model.glob[0] = wide
+    model.size = spec["size"]
+    model.spec = {**model.spec, "globals": new, "size": spec["size"],
+                  **{k: f for k, f in zip(EXTRAS, new_flags)}}
+    return model
 
 
 def pick_device(name: str | None = None) -> torch.device:
@@ -128,11 +332,20 @@ def pick_device(name: str | None = None) -> torch.device:
     return torch.device("cpu")
 
 
+def autocast(device) -> torch.autocast:
+    """fp16 autocast on a GPU (3× faster convolutions on ROCm; bf16 crashes there,
+    aok-rl/NETWORK.md "Hardware"); a no-op elsewhere."""
+    return torch.autocast(device_type="cuda", dtype=torch.float16,
+                          enabled=torch.device(device).type == "cuda")
+
+
 @torch.no_grad()
-def act(model: Policy, obs: list[dict[str, Any]], device, greedy: bool = False):
+def act(model: nn.Module, obs: list[dict[str, Any]], device, greedy: bool = False):
     """Samples (or takes the best) action for each observation; returns actions, log-probs,
     values (numpy)."""
-    logits, value = model(collate(obs, device))
+    with autocast(device):
+        logits, value = model(collate(obs, device))
+    logits, value = logits.float(), value.float()
     dist = torch.distributions.Categorical(logits=logits)
     action = logits.argmax(-1) if greedy else dist.sample()
     return (action.cpu().numpy(), dist.log_prob(action).cpu().numpy(), value.cpu().numpy())

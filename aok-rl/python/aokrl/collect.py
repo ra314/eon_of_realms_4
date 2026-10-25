@@ -20,12 +20,19 @@ from .env import VecEnv
 
 
 def save_shard(path: str, samples: list[tuple[dict, int, float]]):
+    """Boards of one size are stacked (`cat`, `num`); boards of several sizes (version 2) are
+    flattened one after another (`cat_flat`, `num_flat`), with each one's `hw`."""
     obs = [s[0] for s in samples]
     counts = np.array([o["action_ints"].shape[0] for o in obs], np.int64)
+    hw = np.array([o["cat"].shape[1:] for o in obs], np.int64)
+    if (hw == hw[0]).all():
+        boards = {"cat": np.stack([o["cat"] for o in obs]), "num": np.stack([o["num"] for o in obs])}
+    else:
+        boards = {"cat_flat": np.concatenate([o["cat"].ravel() for o in obs]),
+                  "num_flat": np.concatenate([o["num"].ravel() for o in obs]), "hw": hw}
     np.savez_compressed(
         path,
-        cat=np.stack([o["cat"] for o in obs]),
-        num=np.stack([o["num"] for o in obs]),
+        **boards,
         globals=np.stack([o["globals"] for o in obs]),
         action_ints=np.concatenate([o["action_ints"] for o in obs]),
         action_floats=np.concatenate([o["action_floats"] for o in obs]),
@@ -43,6 +50,11 @@ def main(argv=None):
     p.add_argument("--opponent", default="self",
                    help="'self' (both seats are the expert, both recorded) or ai:PERSONALITY:DIFFICULTY")
     p.add_argument("--maps", default=None, help="comma-separated maps (default: the env's five generated styles)")
+    p.add_argument("--obs-version", type=int, default=2)
+    p.add_argument("--age", default="dark", help="starting ages, comma-separated, one per episode")
+    p.add_argument("--victory", default="conquest", help="conquest, wonder, time_limit; comma-separated")
+    p.add_argument("--fog", default="on", help="on, off or random")
+    p.add_argument("--blackmap", default="on", help="on, off or random")
     p.add_argument("--max-rounds", type=int, default=80)
     p.add_argument("--envs", type=int, default=os.cpu_count() or 4)
     p.add_argument("--seed", type=int, default=1)
@@ -50,7 +62,10 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     seats = ["agent", "agent"] if args.opponent == "self" else ["agent", args.opponent]
-    config = {"seats": seats, "expert": args.expert, "max_rounds": args.max_rounds}
+    config = {"seats": seats, "expert": args.expert, "max_rounds": args.max_rounds,
+              "obs_version": args.obs_version, "age": args.age, "victory": args.victory,
+              "fog_of_war": args.fog, "blackmap": args.blackmap,
+              "score_globals": args.obs_version >= 2, "mode_globals": args.obs_version >= 2}
     if args.maps:
         config["maps"] = args.maps.split(",")
     env = VecEnv(config, num_envs=args.envs, seed=args.seed)

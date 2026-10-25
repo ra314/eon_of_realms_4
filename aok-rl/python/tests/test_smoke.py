@@ -1,6 +1,6 @@
 """End-to-end smoke test of the training pipeline on tiny settings (a minute or two on a CPU):
 collect demonstrations, behaviour cloning, PPO against the scripted AI and by self-play,
-resuming, evaluation.
+score self-play, resuming, evaluation.
 
     python -m unittest discover -s aok-rl/python/tests -v
 """
@@ -55,6 +55,28 @@ class Pipeline(unittest.TestCase):
             ppo.main(["--resume", "--opponent", "self", "--updates", "2", "--snapshot-every", "1",
                       "--save-every", "1", "--out", sp, *tiny])
             self.assertTrue(os.path.exists(os.path.join(sp, "policy-00002.pt")))
+            # Score self-play: from scratch, and from the cloned network (built without the score
+            # features, so widened); both seats learn.
+            score = ["--opponent", "self", "--victory", "time_limit", "--score-reward", "1",
+                     "--updates", "1", "--save-every", "1"]
+            ppo.main([*score, "--channels", "16", "--blocks", "1", "--out", os.path.join(runs, "score"), *tiny])
+            ppo.main([*score, "--init", bc_out, "--out", os.path.join(runs, "score_bc"), *tiny])
+            evaluate.main([os.path.join(runs, "score_bc", "last.pt"), "--opponent", "ai:ave:easy",
+                           "--victory", "time_limit", "--episodes", "2", "--envs", "2", "--max-rounds", "3"])
+            # A mix of opponents: scripted AIs and self-play split the environments.
+            ppo.main(["--init", bc_out, "--opponent", "ai:ave:easy,ai:turtle:easy,self", "--envs", "3",
+                      "--steps", "16", "--minibatch", "32", "--max-rounds", "4", "--updates", "1",
+                      "--snapshot-every", "1", "--out", os.path.join(runs, "mix")])
+            # A general run: mixed settings and a larger grid, from a checkpoint without the mode
+            # features (widened again); then one without either (widened twice over).
+            mixed = ["--opponent", "self", "--victory", "conquest,time_limit", "--age", "dark,imperial",
+                     "--fog", "random", "--blackmap", "random", "--obs-size", "40", "--maps",
+                     "random:continental:36,agincourt", "--updates", "1", "--save-every", "1"]
+            mx = os.path.join(runs, "mixed")
+            ppo.main([*mixed, "--init", os.path.join(runs, "score", "last.pt"), "--out", mx, *tiny])
+            ppo.main([*mixed, "--init", bc_out, "--out", os.path.join(runs, "mixed_bc"), *tiny])
+            evaluate.main([os.path.join(mx, "last.pt"), "--opponent", "ai:ave:easy", "--fog", "off",
+                           "--maps", "random:highlands:36", "--episodes", "2", "--envs", "2", "--max-rounds", "3"])
             evaluate.main([os.path.join(sp, "last.pt"), "--opponent", "ai:ave:easy", "--episodes", "2",
                            "--envs", "2", "--max-rounds", "3"])
 

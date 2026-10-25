@@ -51,3 +51,32 @@ class VecEnv:
     def describe(self, env: int, action: int) -> str:
         """The command behind an action of an environment's current decision."""
         return self._inner.describe(env, action)
+
+
+class MultiEnv:
+    """Several `VecEnv`s with different configs (e.g. opponents) stepped as one: environment
+    `i` of the whole is environment `i - offset` of its part. Every part must give the same
+    observations (`spec`)."""
+
+    def __init__(self, parts: list[tuple[dict[str, Any], int]], seed: int = 0):
+        self.parts = [VecEnv(c, n, seed + 7919 * k) for k, (c, n) in enumerate(parts) if n > 0]
+        self.spec = self.parts[0].spec
+        if any(p.spec != self.spec for p in self.parts):
+            raise ValueError("the parts give different observations")
+        self.num_envs = sum(p.num_envs for p in self.parts)
+        # The part and local index of each environment.
+        self.index = [(k, i) for k, p in enumerate(self.parts) for i in range(p.num_envs)]
+
+    def reset(self) -> list[dict[str, Any]]:
+        return [o for p in self.parts for o in p.reset()]
+
+    def step(self, actions) -> list[dict[str, Any]]:
+        out, at = [], 0
+        for p in self.parts:
+            out.extend(p.step(actions[at:at + p.num_envs]))
+            at += p.num_envs
+        return out
+
+    def describe(self, env: int, action: int) -> str:
+        k, i = self.index[env]
+        return self.parts[k].describe(i, action)

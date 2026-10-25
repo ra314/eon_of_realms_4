@@ -10,18 +10,22 @@
 //! observation; when the match ends, `Outcome::rewards` carries every seat's last reward.
 
 use crate::action::{encode_actions, find_command};
-use crate::encode::{Planes, encode};
+use crate::encode::{Extras, Ghost, Planes, encode, encode_v2, unit_stats};
 use aok_engine::ai::belief_state;
 use aok_engine::ai::{AiData, AiPlayer, EnemyMemory, Evaluator, LinearEvaluator, Refusal};
 use aok_engine::command::Command;
+use aok_engine::data::map::MapFile;
 use aok_engine::data::{Age, CivId, GameData};
 use aok_engine::mutation::world::refresh_visibility;
 use aok_engine::mutation::{apply_command, setup_match};
 use aok_engine::prng::PrngState;
 use aok_engine::query::legal_commands;
-use aok_engine::state::{AiPersonality, Difficulty, GameState, PlayerId, VictoryCondition};
+use aok_engine::state::{
+    AiPersonality, Difficulty, GameState, PlayerId, UnitId, VictoryCondition, VisibilityState,
+};
 use aok_sim::{MapChoice, MatchOptions, MatchSpec, Seat, load_map, match_config, parse_map};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Commands in one scripted AI turn at most; more is a stall (as in `aok-sim`).
@@ -34,18 +38,35 @@ pub struct EnvConfig {
     /// One entry per seat: `"agent"` or `"ai:PERSONALITY[:DIFFICULTY]"`.
     pub seats: Vec<String>,
     /// Maps, one per episode in turn: a file in `maps_dir` by name, or `random:STYLE[:SIDE]`.
+    /// `MAP@AGE` always starts that map in that age, instead of one drawn from `age`.
     pub maps: Vec<String>,
     pub maps_dir: String,
-    /// Observations cover a `obs_size × obs_size` grid; larger maps are refused.
+    /// Version 1 observations cover a `obs_size × obs_size` grid; larger maps are refused.
+    /// Version 2 observations are the map's own size, and `obs_size` is unused.
     pub obs_size: usize,
+    /// 1: `encode::encode`; 2: `encode::encode_v2` and the action outcome floats
+    /// (aok-rl/NETWORK.md).
+    pub obs_version: u8,
     /// The match is a draw after this round.
     pub max_rounds: u32,
-    /// `dark`, `feudal`, `castle` or `imperial`.
+    /// `dark`, `feudal`, `castle` or `imperial`; several, comma-separated, for one per episode
+    /// at random.
     pub age: String,
-    /// `conquest` or `wonder`.
+    /// `conquest`, `wonder` or `time_limit` (the match ends after `max_rounds`, won by the best
+    /// score among the players left: REQUIREMENTS.md §13.6); several, comma-separated, for one
+    /// per episode at random.
     pub victory: String,
+    /// Fog of war: `on`, `off`, or `random` (each episode).
+    pub fog_of_war: String,
+    /// Blackmap (unexplored tiles hidden): `on`, `off`, or `random` (each episode).
+    pub blackmap: String,
     /// Optional rules, as for `aok-sim --options`: `garrison,fire,walls,wrap`.
     pub options: String,
+    /// Heroes: off places a basic unit where each hero would start and disables hero training.
+    pub heroes: bool,
+    /// Civilization bonuses (resources, costs, the bonus tech in the score); off makes the
+    /// civilizations play alike once heroes are off too.
+    pub civ_specials: bool,
     /// One civilization per seat by data name (`FRANKS`); empty for random ones each episode.
     pub civs: Vec<String>,
     /// `PERSONALITY:DIFFICULTY` of a scripted AI that shadows each agent seat and says what it
@@ -60,6 +81,28 @@ pub struct EnvConfig {
     pub shaping_personality: String,
     /// A draw (round limit) rewards `draw_score_weight × (2 × score share − 1)`; win +1, loss −1.
     pub draw_score_weight: f32,
+    /// A loss rewards `−1 + survival_reward × min(rounds survived, T) / T` instead of −1, with T
+    /// `reward_rounds`, so holding out longer earns more even in defeat. Below 1, a loss still
+    /// earns less than a draw.
+    pub survival_reward: f32,
+    /// A win rewards `1 + speed_reward × (1 − min(rounds taken, T) / T)` instead of 1, so a
+    /// faster win earns more. A win still earns more than any draw or loss.
+    pub speed_reward: f32,
+    /// The pace T of the survival and speed rewards, in rounds; 0 means `max_rounds`. Set it
+    /// near a match's usual length when the round limit is far longer.
+    pub reward_rounds: u32,
+    /// Weight of the score reward: the change of the seat's score margin (own total minus the
+    /// leading enemy's, in thousands) between its decisions. Over a match these add up to the
+    /// final margin, so it is zero-sum and pays nothing for a score both sides gain.
+    pub score_reward: f32,
+    /// Take the score reward back at the match's end, so it only guides: an episode's return is
+    /// then its win, draw or loss alone (potential-based shaping, Ng et al. 1999), and a lead
+    /// that is never turned into a win earns nothing.
+    pub score_potential: bool,
+    /// Append the score features (`encode::SCORE_GLOBALS`) to the globals.
+    pub score_globals: bool,
+    /// Append the match-settings features (`encode::MODE_GLOBALS`) to the globals.
+    pub mode_globals: bool,
     /// Rotate the seats by a random amount each episode, so an agent seat does not always
     /// move first (civilizations stay with their seat number).
     pub shuffle_seats: bool,
@@ -78,16 +121,28 @@ impl Default for EnvConfig {
             ],
             maps_dir: "Maps".into(),
             obs_size: 32,
+            obs_version: 1,
             max_rounds: 80,
             age: "dark".into(),
             victory: "conquest".into(),
+            fog_of_war: "on".into(),
+            blackmap: "on".into(),
             options: String::new(),
+            heroes: true,
+            civ_specials: true,
             civs: Vec::new(),
             expert: None,
             max_commands_per_turn: 200,
             shaping: 0.0,
             shaping_personality: "ave".into(),
             draw_score_weight: 0.0,
+            survival_reward: 0.0,
+            speed_reward: 0.0,
+            reward_rounds: 0,
+            score_reward: 0.0,
+            score_potential: false,
+            score_globals: false,
+            mode_globals: false,
             shuffle_seats: true,
         }
     }
@@ -103,20 +158,69 @@ pub enum Control {
 #[derive(Clone, Debug)]
 struct Settings {
     controls: Vec<Control>,
-    maps: Vec<MapChoice>,
+    /// Each map, with the age it always starts in, if any.
+    maps: Vec<(MapChoice, Option<Age>)>,
     maps_dir: String,
     obs_size: usize,
+    obs_version: u8,
     max_rounds: u32,
-    age: Age,
-    victory: VictoryCondition,
+    ages: Vec<Age>,
+    victories: Vec<VictoryCondition>,
+    fog_of_war: Toggle,
+    blackmap: Toggle,
     options: MatchOptions,
+    heroes: bool,
+    civ_specials: bool,
     civs: Vec<CivId>,
     expert: Option<(AiPersonality, Difficulty)>,
     max_commands_per_turn: u32,
     shaping: f32,
     shaping_personality: AiPersonality,
     draw_score_weight: f32,
+    survival_reward: f32,
+    speed_reward: f32,
+    reward_rounds: u32,
+    score_reward: f32,
+    score_potential: bool,
+    extras: Extras,
     shuffle_seats: bool,
+}
+
+/// A match setting that is on, off, or drawn for each episode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toggle {
+    On,
+    Off,
+    Random,
+}
+
+fn toggle(name: &str, s: &str) -> Result<Toggle, String> {
+    match s {
+        "on" => Ok(Toggle::On),
+        "off" => Ok(Toggle::Off),
+        "random" => Ok(Toggle::Random),
+        other => Err(format!("{name}: expected on, off or random, not {other}")),
+    }
+}
+
+impl Toggle {
+    /// Draws from `pick` only when random, so fixed settings replay as before.
+    fn resolve(self, pick: &mut PrngState) -> bool {
+        match self {
+            Toggle::On => true,
+            Toggle::Off => false,
+            Toggle::Random => pick.pick_one(2) == 1,
+        }
+    }
+}
+
+/// One of `items`, drawn from `pick` only when there is a choice.
+fn choose<T: Copy>(items: &[T], pick: &mut PrngState) -> T {
+    if items.len() == 1 {
+        items[0]
+    } else {
+        items[pick.pick_one(items.len() as u32) as usize]
+    }
 }
 
 fn personality(s: &str) -> Result<AiPersonality, String> {
@@ -134,6 +238,16 @@ fn difficulty(s: Option<&str>) -> Result<Difficulty, String> {
         Some("medium") => Ok(Difficulty::Medium),
         Some("easy") => Ok(Difficulty::Easy),
         Some(other) => Err(format!("unknown difficulty {other}")),
+    }
+}
+
+fn parse_age(s: &str) -> Result<Age, String> {
+    match s.trim() {
+        "dark" => Ok(Age::Dark),
+        "feudal" => Ok(Age::Feudal),
+        "castle" => Ok(Age::Castle),
+        "imperial" => Ok(Age::Imperial),
+        a => Err(format!("unknown age {a}")),
     }
 }
 
@@ -168,6 +282,9 @@ impl EnvConfig {
         if self.maps.is_empty() {
             return Err("no maps".into());
         }
+        if !(1..=2).contains(&self.obs_version) {
+            return Err(format!("obs_version {}: expected 1 or 2", self.obs_version));
+        }
         let civs = self
             .civs
             .iter()
@@ -181,32 +298,54 @@ impl EnvConfig {
             maps: self
                 .maps
                 .iter()
-                .map(|m| parse_map(m))
-                .collect::<Result<_, _>>()?,
+                .map(|m| match m.split_once('@') {
+                    Some((map, age)) => Ok((parse_map(map)?, Some(parse_age(age)?))),
+                    None => Ok((parse_map(m)?, None)),
+                })
+                .collect::<Result<_, String>>()?,
             maps_dir: self.maps_dir.clone(),
             obs_size: self.obs_size,
+            obs_version: self.obs_version,
             max_rounds: self.max_rounds,
-            age: match self.age.as_str() {
-                "dark" => Age::Dark,
-                "feudal" => Age::Feudal,
-                "castle" => Age::Castle,
-                "imperial" => Age::Imperial,
-                a => return Err(format!("unknown age {a}")),
-            },
-            victory: match self.victory.as_str() {
-                "conquest" => VictoryCondition::Conquest,
-                "wonder" => VictoryCondition::Wonder {
-                    rounds_required: 15,
-                },
-                v => return Err(format!("unknown victory {v}")),
-            },
+            ages: self
+                .age
+                .split(',')
+                .map(parse_age)
+                .collect::<Result<_, _>>()?,
+            victories: self
+                .victory
+                .split(',')
+                .map(|v| match v.trim() {
+                    "conquest" => Ok(VictoryCondition::Conquest),
+                    "wonder" => Ok(VictoryCondition::Wonder {
+                        rounds_required: 15,
+                    }),
+                    "time_limit" => Ok(VictoryCondition::TimeLimit {
+                        rounds: self.max_rounds,
+                    }),
+                    v => Err(format!("unknown victory {v}")),
+                })
+                .collect::<Result<_, _>>()?,
+            fog_of_war: toggle("fog_of_war", &self.fog_of_war)?,
+            blackmap: toggle("blackmap", &self.blackmap)?,
             options: MatchOptions::parse(&self.options)?,
+            heroes: self.heroes,
+            civ_specials: self.civ_specials,
             civs,
             expert: self.expert.as_deref().map(ai_spec).transpose()?,
             max_commands_per_turn: self.max_commands_per_turn.max(1),
             shaping: self.shaping,
             shaping_personality: personality(&self.shaping_personality)?,
             draw_score_weight: self.draw_score_weight,
+            survival_reward: self.survival_reward,
+            speed_reward: self.speed_reward,
+            reward_rounds: if self.reward_rounds == 0 { self.max_rounds } else { self.reward_rounds },
+            score_reward: self.score_reward,
+            score_potential: self.score_potential,
+            extras: Extras {
+                score_globals: self.score_globals,
+                mode_globals: self.mode_globals,
+            },
             shuffle_seats: self.shuffle_seats,
         })
     }
@@ -215,7 +354,8 @@ impl EnvConfig {
 /// How an episode went.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Outcome {
-    /// The winning seat; `None` for a draw at the round limit.
+    /// The winning seat; `None` for a draw at the round limit (Time Limit matches always have
+    /// a winner).
     pub winner: Option<u8>,
     /// Every seat's last reward (0 for scripted seats): the end of the match plus any shaping
     /// earned since the seat's last observation.
@@ -223,6 +363,10 @@ pub struct Outcome {
     pub rounds: u32,
     pub scores: Vec<u16>,
     pub stats: Stats,
+    /// The map played.
+    pub map: String,
+    /// Each seat's starting position on the map (its side on an asymmetric map).
+    pub positions: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -274,9 +418,16 @@ pub struct Env {
     scripted: Vec<Option<AiPlayer>>,
     experts: Vec<Option<AiPlayer>>,
     memory: Vec<EnemyMemory>,
+    /// Per seat, version 2: the enemy units it has seen, as last seen (`Ghost`).
+    last_seen: Vec<BTreeMap<UnitId, Ghost>>,
     belief_prng: PrngState,
     potential: Vec<Option<f32>>,
+    /// Each seat's score margin when the score reward last paid it (0 at the start).
+    margin: Vec<f32>,
     pending_reward: Vec<f32>,
+    /// This episode's map and each seat's starting position on it.
+    map_id: String,
+    positions: Vec<u8>,
     /// The agent turn under way: its round and seat, its commands, the commands refused in it.
     turn: (u32, u8),
     turn_commands: u32,
@@ -300,9 +451,13 @@ impl Env {
             scripted: Vec::new(),
             experts: Vec::new(),
             memory: Vec::new(),
+            last_seen: Vec::new(),
             belief_prng: PrngState::from_seed(0),
             potential: Vec::new(),
+            margin: Vec::new(),
             pending_reward: Vec::new(),
+            map_id: String::new(),
+            positions: Vec::new(),
             turn: (0, 0),
             turn_commands: 0,
             refused: Vec::new(),
@@ -324,6 +479,18 @@ impl Env {
         self.settings.obs_size
     }
 
+    pub fn obs_version(&self) -> u8 {
+        self.settings.obs_version
+    }
+
+    pub fn data(&self) -> &GameData {
+        &self.data
+    }
+
+    pub fn extras(&self) -> Extras {
+        self.settings.extras
+    }
+
     pub fn state(&self) -> Option<&GameState> {
         self.state.as_ref()
     }
@@ -338,7 +505,10 @@ impl Env {
     pub fn reset(&mut self, seed: u64) -> Result<Observation, String> {
         let s = &self.settings;
         let n = s.controls.len();
-        let mut pick = PrngState::from_seed(seed ^ 0x5EED_C1F5);
+        // Hashed, not XORed: xorshift is linear, so a generator seeded with `seed ^ c` draws the
+        // game's own first bits XOR a constant, and the seat rotation then cancelled the start
+        // position draw (the agent nearly always started in position 0).
+        let mut pick = PrngState::from_seed(splitmix64(seed ^ 0x5EED_C1F5));
         self.controls = s.controls.clone();
         if s.shuffle_seats {
             self.controls.rotate_left(pick.pick_one(n as u32) as usize);
@@ -362,25 +532,40 @@ impl Env {
                     }
                 })
                 .collect();
+        let (map, map_age) = s.maps[(seed % s.maps.len() as u64) as usize].clone();
+        let starting_age = match map_age {
+            Some(age) => age,
+            None => choose(&s.ages, &mut pick),
+        };
+        let victory = choose(&s.victories, &mut pick);
+        let fog_of_war = s.fog_of_war.resolve(&mut pick);
+        let blackmap = s.blackmap.resolve(&mut pick);
         let spec = MatchSpec {
             seed,
-            map: s.maps[(seed % s.maps.len() as u64) as usize].clone(),
+            map,
             seats,
             max_rounds: s.max_rounds,
-            starting_age: s.age,
-            victory: s.victory,
+            starting_age,
+            victory,
             trace: false,
             options: s.options,
         };
         let map = load_map(&spec, &s.maps_dir, &self.data)?;
-        if usize::from(map.width.max(map.height)) > s.obs_size {
+        if s.obs_version < 2 && usize::from(map.width.max(map.height)) > s.obs_size {
             return Err(format!(
                 "map {} is {}×{}, larger than obs_size {}",
                 map.id, map.width, map.height, s.obs_size
             ));
         }
-        let (state, _) = setup_match(match_config(&spec, &map), &map, &self.data)
+        let mut config = match_config(&spec, &map);
+        config.fog_of_war = fog_of_war;
+        config.blackmap = blackmap;
+        config.heroes_enabled = s.heroes;
+        config.civ_specials = s.civ_specials;
+        let (state, _) = setup_match(config, &map, &self.data)
             .map_err(|e| format!("setup: {e}"))?;
+        self.map_id = map.id.as_str().to_string();
+        self.positions = (0..n).map(|i| start_position(&state, &map, PlayerId(i as u8))).collect();
         self.scripted = (0..n)
             .map(|i| match self.controls[i] {
                 Control::Ai(..) => AiPlayer::for_seat(&state, PlayerId(i as u8), &self.ai),
@@ -396,8 +581,10 @@ impl Env {
             })
             .collect();
         self.memory = vec![EnemyMemory::default(); n];
+        self.last_seen = vec![BTreeMap::new(); n];
         self.belief_prng = PrngState::from_seed(seed ^ 0xBE11_EF00);
         self.potential = vec![None; n];
+        self.margin = vec![0.0; n];
         self.pending_reward = vec![0.0; n];
         self.turn = (u32::MAX, 0);
         self.turn_commands = 0;
@@ -478,6 +665,7 @@ impl Env {
     }
 
     fn decide(&mut self, seat: PlayerId) -> Observation {
+        self.pay_margin(seat);
         let state = self.state.as_ref().expect("checked by advance");
         let data = &*self.data;
         let i = usize::from(seat.0);
@@ -486,13 +674,27 @@ impl Env {
         refresh_visibility(&mut belief, data, &mut Vec::new());
         let mut commands = legal_commands(&belief, data);
         commands.retain(|c| !self.refused.contains(c));
-        let planes = encode(
-            &belief,
-            data,
-            seat,
-            self.settings.obs_size,
-            self.settings.max_rounds,
-        );
+        let version = self.settings.obs_version;
+        let planes = if version >= 2 {
+            let ghosts = remember(&mut self.last_seen[i], &belief, data, seat);
+            encode_v2(
+                &belief,
+                data,
+                seat,
+                self.settings.max_rounds,
+                self.settings.extras,
+                &ghosts,
+            )
+        } else {
+            encode(
+                &belief,
+                data,
+                seat,
+                self.settings.obs_size,
+                self.settings.max_rounds,
+                self.settings.extras,
+            )
+        };
         if self.settings.shaping != 0.0 {
             let phi = self.shaping_eval.evaluate(&planes.features);
             if let Some(prev) = self.potential[i] {
@@ -515,6 +717,7 @@ impl Env {
             &commands,
             &mut action_ints,
             &mut action_floats,
+            version,
         );
         let reward = std::mem::take(&mut self.pending_reward[i]);
         let num_actions = commands.len();
@@ -536,7 +739,27 @@ impl Env {
         }
     }
 
+    /// Adds the score reward the seat earned since it was last paid.
+    fn pay_margin(&mut self, seat: PlayerId) {
+        if self.settings.score_reward == 0.0 {
+            return;
+        }
+        let state = self.state.as_ref().expect("a match is on");
+        let i = usize::from(seat.0);
+        let m = score_margin(state, seat);
+        self.pending_reward[i] += self.settings.score_reward * (m - self.margin[i]);
+        self.margin[i] = m;
+    }
+
     fn finish(&mut self) -> Observation {
+        for i in 0..self.seats() {
+            if self.controls[i] == Control::Agent {
+                self.pay_margin(PlayerId(i as u8));
+                if self.settings.score_potential {
+                    self.pending_reward[i] -= self.settings.score_reward * self.margin[i];
+                }
+            }
+        }
         let state = self.state.as_ref().expect("checked by advance");
         let winner = state.outcome.as_ref().map(|o| o.winner);
         let scores: Vec<u16> = state.players.iter().map(|p| p.score.total).collect();
@@ -547,9 +770,14 @@ impl Env {
                     return 0.0;
                 }
                 let me = PlayerId(i as u8);
+                // The share of the reward pace the match took, at most all of it.
+                let pace = self.settings.reward_rounds.max(1);
+                let took = state.round_number.min(pace) as f32 / pace as f32;
                 let end = match winner {
-                    Some(w) if state.are_friendly(w, me) => 1.0,
-                    Some(_) => -1.0,
+                    Some(w) if state.are_friendly(w, me) => {
+                        1.0 + self.settings.speed_reward * (1.0 - took)
+                    }
+                    Some(_) => -1.0 + self.settings.survival_reward * took,
                     None if total > 0.0 => {
                         self.settings.draw_score_weight * (2.0 * f32::from(scores[i]) / total - 1.0)
                     }
@@ -574,9 +802,82 @@ impl Env {
                 rounds: state.round_number.min(self.settings.max_rounds),
                 scores,
                 stats: self.stats,
+                map: self.map_id.clone(),
+                positions: self.positions.clone(),
             }),
         }
     }
+}
+
+/// SplitMix64's finaliser: a non-linear mix of `x`.
+fn splitmix64(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The starting position whose objects `player` holds at the start of a match: a position's
+/// first object tile has one of its units or buildings on it. 255 if none matches.
+fn start_position(state: &GameState, map: &MapFile, player: PlayerId) -> u8 {
+    let holds = |pos| {
+        state.units.values().any(|u| u.owner == player && u.pos == Some(pos))
+            || state.buildings.values().any(|b| b.owner == player && b.pos == pos)
+    };
+    map.starting_positions
+        .iter()
+        .position(|p| p.objects.first().is_some_and(|o| holds(o.pos)))
+        .map_or(u8::MAX, |k| k as u8)
+}
+
+/// Updates `seen` with the enemy units in sight in `belief` (`seat`'s view) and returns the
+/// ghosts: units seen before, out of sight now, whose last tile is out of sight too. A ghost is
+/// forgotten once its tile is in sight again. A unit that reappears elsewhere replaces its ghost,
+/// as a human would recognise it.
+fn remember(
+    seen: &mut BTreeMap<UnitId, Ghost>,
+    belief: &GameState,
+    data: &GameData,
+    seat: PlayerId,
+) -> Vec<Ghost> {
+    let vis = &belief.visibility[&belief.team_of(seat)];
+    let in_sight = |p| vis.get(&belief.map, p) == VisibilityState::Visible;
+    seen.retain(|_, g| !in_sight(g.pos));
+    for u in belief.units.values() {
+        if belief.are_friendly(u.owner, seat) {
+            continue;
+        }
+        let Some(pos) = u.pos.filter(|p| in_sight(*p)) else {
+            continue;
+        };
+        seen.insert(
+            u.id,
+            Ghost {
+                pos,
+                kind: u.kind,
+                owner: u.owner,
+                hp: u.hp,
+                stats: unit_stats(belief, data, u),
+                round: belief.round_number,
+            },
+        );
+    }
+    seen.iter()
+        .filter(|(id, _)| !belief.units.contains_key(id))
+        .map(|(_, g)| g.clone())
+        .collect()
+}
+
+/// `player`'s latest score total minus the best enemy's, in thousands (REQUIREMENTS.md §13.4).
+pub fn score_margin(state: &GameState, player: PlayerId) -> f32 {
+    let best_enemy = state
+        .players
+        .iter()
+        .filter(|q| !state.are_friendly(q.id, player))
+        .map(|q| q.score.total)
+        .max()
+        .unwrap_or(0);
+    (f32::from(state.player(player).score.total) - f32::from(best_enemy)) / 1000.0
 }
 
 /// Plays a scripted AI's whole turn; returns its failures (refusals its own view allowed not,

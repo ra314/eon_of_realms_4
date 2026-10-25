@@ -100,7 +100,24 @@ Once it beats Ave Hard, train against the other personalities too, to avoid over
 python -m aokrl.ppo --init runs/ppo/last.pt --opponent self --out runs/selfplay
 ```
 
-Both seats are the network. The learning seat is random each game. The other seat is the current policy half the time (`--latest-prob`), and otherwise a snapshot from the pool. A snapshot is added every `--snapshot-every` updates and up to `--pool-size` are kept. The pool always keeps the starting policy. Measure progress with `aokrl.evaluate` against the scripted AIs: self-play win rates hover around 50% by design.
+Both seats are the network. The other seat is the current policy half the time (`--latest-prob`), and otherwise a snapshot from the pool. Against the current policy both seats learn; against a snapshot, only the learning seat, which is random each game. A snapshot is added every `--snapshot-every` updates and up to `--pool-size` are kept. The pool always keeps the starting policy. Measure progress with `aokrl.evaluate` against the scripted AIs: self-play win rates hover around 50% by design.
+
+### 6. Mixed opponents, maps and settings
+
+`--opponent` takes a comma-separated list, and the environments are split evenly between its entries. The log then also shows the win rate against each. Maps, ages, victory conditions, fog of war and the blackmap can be mixed per episode too:
+
+```
+python -m aokrl.ppo --opponent ai:ave:easy,ai:attila:hard,self \
+    --maps agincourt@imperial,hastings@imperial,random:continental:30 \
+    --age dark,feudal --victory conquest,time_limit --fog random --blackmap random \
+    --score-reward 0.25 --out runs/general
+```
+
+- `MAP@AGE` always starts that map in that age; other maps draw one from `--age`. Repeat a map in the list to play it more often.
+- `log.jsonl` also records how many games each opponent's win rate covers (`episodes_by_opponent`) and wins, losses and draws over the last 60 games of each opponent, map, starting side and turn order (`wld_by_case`).
+- `--victory time_limit` ends the match after `--max-rounds`; the players left are ranked by score (REQUIREMENTS.md §13.6), so there are no draws.
+- `--score-reward W` pays, each decision, `W ×` the change of (own score − the best enemy score) / 1000. Over a match these add up to the final margin, so it is zero-sum: a score both players gain pays nothing.
+- New networks see both players' scores and the match's settings (`--score-globals`, `--mode-globals`, on by default) and use a `--obs-size` grid. `--init` fits an older checkpoint to these: the new inputs get zero weights, so it plays exactly as before until it learns to use them, and the CNN runs on any grid size.
 
 ### Hardware and time
 
@@ -154,6 +171,25 @@ What these runs taught:
 
 Next steps, in order: make draws not pay (`--draw-score-weight 0`, or a draw penalty, which needs a code change), fix the expert's labels (1. above), and only then move up to Ave Hard. Cap runs with `--updates` and evaluate checkpoints along the way, because later is not always better.
 
+### Third trial (2026-10-23): the score as the reward
+
+All runs `--envs 24 --target-kl 0.02`, Time Limit rules and `--score-reward 0.25`, about 12 s per update.
+
+| Run (`runs/…`) | Settings | Result |
+|---|---|---|
+| `score_scratch` | fresh network, self-play, the five random 30×30 maps, Dark Age | Stopped at update 435. Learned a big peaceful economy (score about 7,700 in self-play, Economy near its cap), but neither side ever eliminated the other. Against Ave Easy at update 250: 1 win in 48, usually eliminated. |
+| `battle` | from `score_scratch` 425; self-play on Agincourt, Hastings and Hannibal's Crossing in the Imperial Age, 40 rounds | Every game ran to the round limit. Stopped at update 199. |
+| `battle_nofog` | from `battle` 175; as `battle` with fog of war and blackmap off | The same: 0% `Attack` commands although an attack was legal in 83% of decisions (the scripted AI attacks with 30% of its commands and ends Agincourt in 10–13 rounds). |
+| `battle_vs_ave` | from `battle_nofog` 25; against Ave Hard | Win rate 0 → 43% by update 343, then 27% at 418, all by holding position: Ave loses units attacking into it and the time limit decides on score. Still no attacks. |
+| `battle_mix_v2` | from `battle_vs_ave` 400; against Ave, Attila and Turtle Hard | Update 257: Ave 44%, Turtle 41%, **Attila 0%**. Still no attacks. |
+| `general_v1` | fresh network; Ave, Attila and Turtle at Easy and Hard; battle maps 3 : 1 normal maps; mixed ages, victory, fog and blackmap; 60 rounds; `--ent-coef 0.003` | Running. |
+
+What these runs taught:
+
+1. **The score is a fair stand-in for winning from mid-game on.** In 60 scripted games, the score leader at round 10 won 54% of conquest games, at round 30 84%, at round 40 91%.
+2. **Pure self-play never discovered fighting.** In a symmetric game, attacking first costs the attacker (counterattacks, 75 points per unit lost) and both copies settle on not attacking.
+3. **An action the policy stops trying cannot come back.** The probability of choosing an attack when one was legal: a fresh network 5.8%, `score_scratch` at update 25 8%, at update 425 1.4%, `battle_mix_v2` at update 200 0.004%. Early clumsy attacks lost units and were punished, which pushed the probability down 300-fold, until PPO saw about one attack every 15–20 updates: too rare to learn when one pays. Hence the fresh restart against varied, attacking opponents from the start.
+
 ## The environment
 
 ### Seats and turns
@@ -173,7 +209,7 @@ Every observation is built from that seat's **belief state**, the same honest vi
 |---|---|---|
 | `cat` | uint8 [6, S, S] | Categorical planes: terrain, unit kind, unit owner (own / ally / enemy), building kind, building owner, map object (wheat, gold, fish, goat, coin). 0 means nothing or unknown. |
 | `num` | uint8 [22, S, S] | 0–255 for 0–1: on map, visible, fog, unit HP / moved / acted / newly trained / move points / relic, building HP / complete / active / relic / fired / placed this turn / walls, relic, Ruin, white and mill flags, threat to me, threat I pose. |
-| `globals` | float32 [110] | Food, gold, income, unit cap, units, score, Ruins, pending research and age-up, round, enemies left, own age, own techs, own and enemy civilization, and the 25 features of the hand-written evaluation (§14.7). |
+| `globals` | float32 [110, +10, +7] | Food, gold, income, unit cap, units, score, Ruins, pending research and age-up, round, enemies left, own age, own techs, own and enemy civilization, and the 25 features of the hand-written evaluation (§14.7). With `score_globals`, then the four score categories and the total, own and the leading enemy's (the game shows every score). With `mode_globals`, then the match's settings: conquest / wonder / time limit, fog of war, blackmap, and the map's width and height. |
 
 `S` is `obs_size` (32), and the map sits in the top-left corner. Maps larger than `obs_size` are refused: raise it for bigger maps.
 
@@ -192,6 +228,7 @@ Rarely, an action the seat's view allows is refused because of something unseen,
 
 - A win is worth +1 and a loss −1, delivered to each agent seat when the match ends (`ended.rewards`). A draw at the round limit is worth 0, or `draw_score_weight × (2 × score share − 1)`.
 - With `shaping` > 0, each observation's `reward` carries `shaping × (Φ(now) − Φ(previous decision))`, where Φ is the hand-written evaluation of `shaping_personality`.
+- With `score_reward` > 0, it also carries `score_reward ×` the change of the seat's score margin (own total minus the best enemy's, in thousands) since its previous decision, starting from 0. The last change is paid with the match's end. With `score_potential`, the final margin is also taken back then, so the score only guides (potential-based shaping) and an episode's return is its result alone.
 
 ### The expert
 
@@ -204,17 +241,26 @@ All keys are optional. They are passed as a dict to `aokrl.VecEnv(config, num_en
 | Key | Default | Meaning |
 |---|---|---|
 | `seats` | `["agent", "ai:ave:hard"]` | One entry per player. |
-| `maps` | five `random:STYLE:30` maps | One per episode in turn: `random:STYLE[:SIDE]` or a map file name. |
+| `maps` | five `random:STYLE:30` maps | One per episode in turn: `random:STYLE[:SIDE]` or a map file name. `MAP@AGE` fixes that map's starting age. |
 | `maps_dir` | the repository's `Maps/` | Where named maps are. |
 | `obs_size` | 32 | The observation grid. |
-| `max_rounds` | 80 | Then the match is a draw. |
-| `age`, `victory`, `options` | `dark`, `conquest`, none | As for `aok-sim`. |
+| `max_rounds` | 80 | Then the match is a draw (under `time_limit`, ranked by score). |
+| `age`, `victory` | `dark`, `conquest` | As for `aok-sim`, plus `time_limit`. Several, comma-separated, for one per episode at random. |
+| `fog_of_war`, `blackmap` | `on`, `on` | `on`, `off` or `random` (per episode). |
+| `options` | none | Optional rules, as for `aok-sim`. |
+| `heroes`, `civ_specials` | true, true | Heroes, and civilization bonuses (`--no-heroes`, `--no-civ-specials`). With both off the civilizations play alike. |
 | `civs` | random | One civilization per seat, such as `["FRANKS", "MONGOLS"]`. |
 | `expert` | none | `PERSONALITY:DIFFICULTY` of the shadowing scripted AI. |
 | `max_commands_per_turn` | 200 | Agent commands per turn before the turn is ended for it. |
 | `shaping`, `shaping_personality` | 0, `ave` | Shaping reward weight, and whose evaluation. |
 | `draw_score_weight` | 0 | Reward of a draw by score share. |
-| `shuffle_seats` | true | Rotate seats each episode. |
+| `survival_reward` | 0 | A loss pays −1 + this × min(rounds, T) / T, so holding out longer earns more (`--survival-reward`). |
+| `speed_reward` | 0 | A win pays 1 + this × (1 − min(rounds, T) / T), so winning sooner earns more (`--speed-reward`). |
+| `reward_rounds` | 0 (`max_rounds`) | T, the pace of the two above in rounds; set it near a match's usual length when the round limit is far longer (`--reward-rounds`). |
+| `score_reward` | 0 | Weight of the zero-sum score reward. |
+| `score_potential` | false | Take the score reward back at the match's end (`--score-potential`). |
+| `score_globals`, `mode_globals` | false, false | Append the score and match-settings features to the globals. |
+| `shuffle_seats` | true | Rotate seats each episode, so the agent moves first or second and starts on either side, independently. |
 
 ## The network (`aokrl/model.py`)
 
@@ -223,7 +269,9 @@ All keys are optional. They are passed as a dict to `aokrl.VecEnv(config, num_en
 - **Value head:** an MLP from the state vector.
 - **Policy:** each legal action is scored from the CNN's features at its actor's tile and its target's tile, embeddings of its type and item, its numbers, and the state vector. The softmax over the scores is the policy. This pointer-style design works for any number of actions, and spatial reasoning (where to move, whom to attack) comes from the CNN at the actual tiles.
 
-Checkpoints (`.pt`) hold the observation spec, the network's size and its weights.
+Checkpoints (`.pt`) hold the observation spec, the network's size and its weights. `fit_to_spec` adapts a checkpoint to an environment with more optional globals (zero weights for the new ones) or another grid size.
+
+[NETWORK.md](NETWORK.md) proposes a replacement for this network and its observations: what is wrong with the current ones (measured), prior work, the chosen design and the order to implement it.
 
 ## Using a trained policy in the game
 
@@ -244,7 +292,8 @@ The encoder already lives in the Rust crate for this reason.
 | `src/action.rs` | Actions. |
 | `src/vec_env.rs` | Parallel environments with auto-reset. |
 | `src/python.rs` | The Python module (feature `python`). |
-| `tests/env.rs` | Rust tests: random and expert episodes, self-play determinism, shaping, auto-reset. |
+| `tests/env.rs` | Rust tests: random and expert episodes, self-play determinism, shaping, the score reward, mixed settings and per-map ages, auto-reset. |
 | `examples/episode_stats.rs` | Decisions per game, actions per decision, expert coverage and speed: `cargo run --release -p aok-rl --example episode_stats`. |
 | `python/aokrl/` | `env.py`, `model.py`, `collect.py`, `bc.py`, `ppo.py`, `evaluate.py`. |
 | `python/tests/test_smoke.py` | The end-to-end smoke test. |
+| `NETWORK.md` | The proposed network redesign. |

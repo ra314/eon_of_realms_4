@@ -24,6 +24,9 @@ pub struct Relay {
     wait: Duration,
     conn: Option<(TcpStream, BufReader<TcpStream>)>,
     next_id: u64,
+    /// Serve one turn only (autoplay): after end_turn every call says to stop.
+    one_turn: bool,
+    turn_over: bool,
 }
 
 impl Relay {
@@ -34,7 +37,15 @@ impl Relay {
             wait,
             conn: None,
             next_id: 1,
+            one_turn: false,
+            turn_over: false,
         }
+    }
+
+    /// After the turn ends, refuse further calls: the session is for one turn.
+    pub fn one_turn(mut self) -> Self {
+        self.one_turn = true;
+        self
     }
 
     fn connect(&mut self) -> Result<u64, String> {
@@ -84,6 +95,20 @@ impl Relay {
 
     /// Relays one tool call; returns (text, is_error).
     pub fn call(&mut self, tool: &str, args: &Value) -> (String, bool) {
+        if self.turn_over {
+            return (
+                "Your turn is over and this session is done: stop now, without further calls. The next turn starts a new session.".into(),
+                true,
+            );
+        }
+        let (text, err) = self.relay(tool, args);
+        if self.one_turn && tool == "end_turn" && !err {
+            self.turn_over = true;
+        }
+        (text, err)
+    }
+
+    fn relay(&mut self, tool: &str, args: &Value) -> (String, bool) {
         let waiting = tool == "wait_for_turn";
         let start = Instant::now();
         loop {

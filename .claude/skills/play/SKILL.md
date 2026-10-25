@@ -25,7 +25,7 @@ usually the user, sometimes the scripted AI or another Claude. Play to win.
 4. `inspect` a unit or building when the briefing's summary is not enough. It lists every tile a unit
    can reach, every attack with its exact outcome, and every build site.
 5. `act` in batches of orders. Put independent economy orders together; put risky moves (into fog,
-   toward enemies) last or alone, since a surprise stops the batch. Re-read `briefing` after big
+   toward enemies) last or alone, since a surprise near them stops the batch. Re-read `briefing` after big
    changes.
 6. `end_turn` with `notes`: your plan, enemy positions and intentions, what to do next turn. They
    come back in your next briefing, and they are what keeps you consistent when this conversation

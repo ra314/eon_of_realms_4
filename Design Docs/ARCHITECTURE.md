@@ -1606,11 +1606,11 @@ Claude Code ──stdio, MCP──▶ aok-claude mcp ──TCP 127.0.0.1:47474, 
 - Progressive detail: `briefing` every turn (forces with their best options, research and Age Up status, enemies and threats, free wheat and gold), `inspect` for one unit, building or tile, `map`, and `catalog` (a rules digest and the data tables).
 - Memory across turns: the notes given to `end_turn` come back in the next briefing, with what happened since (losses, damage, the message log). They keep a long match coherent when Claude Code compacts its context.
 
-**Orders** (`orders.rs`) are intents: `{"unit": "u12", "attack": "u40"}`, `{"unit": "u3", "build": "MILL", "at": [5, 7]}`, `{"unit": "u7", "toward": [30, 12]}`. An order that needs a move first gets it: the best tile for an attack by its preview, the nearest for the rest, the most progress for `toward` (a `DistanceField`, §14.7). Moves go through `GameSession::submit_move` and acts through `submit`, as the UI sends them, so the move rules of REQUIREMENTS.md §7.8 hold. A batch stops at the first refusal or surprise (an ambush, a loss, new enemies in sight) and reports the rest as not done.
+**Orders** (`orders.rs`) are intents: `{"unit": "u12", "attack": "u40"}`, `{"unit": "u3", "build": "MILL", "at": [5, 7]}`, `{"unit": "u7", "toward": [30, 12]}`. An order that needs a move first gets it: the best tile for an attack by its preview, the nearest for the rest, the most progress for `toward` (a `DistanceField`, §14.7). Moves go through `GameSession::submit_move` and acts through `submit`, as the UI sends them, so the move rules of REQUIREMENTS.md §7.8 hold. A batch stops at the first refusal or surprise (an ambush, a loss, or new enemies in sight within 10 tiles of a unit with orders still to run) and reports the rest as not done.
 
 **Godot:** the menu offers Claude as a seat controller; `Session` serves the seats (`claude_host`, port 47474 or `AOK_CLAUDE_PORT`) and keeps them beside a save (`<slot>.claude.json`); the match screen polls every frame, plays Claude's events, and shows its status and what it `say`s.
 
-**Without Godot:** `aok-claude host` runs a match with scripted AIs inline and Claude seats over the port. `aok-claude autoplay` plays a seat with a fresh `claude -p` per turn: bounded context, the notes carrying the plan.
+**Without Godot:** `aok-claude host` runs a match with scripted AIs inline and Claude seats over the port. `aok-claude autoplay` plays a seat with a fresh `claude -p` per turn: bounded context, the notes carrying the plan. Its relay runs with `--one-turn`, refusing calls after `end_turn`, so a session cannot play on into later turns; a turn counts as unplayed only while the round it started in is still open. `--log FILE` keeps each session's usage.
 
 ---
 

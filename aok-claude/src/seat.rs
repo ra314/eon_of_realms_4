@@ -362,6 +362,15 @@ impl Seat {
             let line = unit_line(b, data, &b.units[&id], true);
             let _ = writeln!(o, "  {line}");
             if my_turn {
+                let powers = usable_powers(b, data, id);
+                if !powers.is_empty() {
+                    let _ = writeln!(
+                        o,
+                        "      hero powers usable: {} (inspect u{} for effects)",
+                        powers.join(", "),
+                        id.0
+                    );
+                }
                 let acts = reach::opportunities(b, data, id);
                 for a in acts.iter().take(BRIEF_ACTS) {
                     let _ = writeln!(o, "      can {}", act_text(b, data, a));
@@ -951,6 +960,31 @@ fn research_options(s: &GameState, d: &GameData, p: PlayerId) -> Vec<String> {
     }
     out.sort_by_key(|(later, _)| *later);
     out.into_iter().map(|(_, l)| l).collect()
+}
+
+/// The hero powers `id` may use this turn: `3 Weakened Resolve (3 units)`.
+fn usable_powers(b: &GameState, d: &GameData, id: UnitId) -> Vec<String> {
+    let u = &b.units[&id];
+    if !d.units[&u.kind].is_hero {
+        return Vec::new();
+    }
+    let civ = aok_engine::systems::hero::hero_civ(d, &u.kind);
+    query::hero_powers(b, d, id)
+        .into_iter()
+        .filter_map(|(i, r)| {
+            let units = r.ok()?;
+            let cmd = Command::ActivateHeroPower {
+                hero_id: id,
+                power_index: i,
+            };
+            validate_command(b, d, &cmd).ok()?;
+            let name = civ
+                .and_then(|c| d.hero_powers.get(c))
+                .and_then(|v| v.get(usize::from(i)))
+                .map_or(format!("Power {i}"), |r| r.name.clone());
+            Some(format!("{i} {name} ({})", count(units.len(), "unit")))
+        })
+        .collect()
 }
 
 pub fn short_target(s: &GameState, t: AttackTarget) -> String {

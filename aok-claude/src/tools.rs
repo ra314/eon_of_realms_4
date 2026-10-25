@@ -55,12 +55,12 @@ add \"from\": [x, y] to choose the tile. Forms:
 {\"undo\": true}  — take back the move just made, before any other order
 {\"building\": \"b1\", \"train\": \"VILLAGER\"} / {\"building\": \"b1\", \"research\": \"WHEELBARROW\"}
 {\"building\": \"b4\", \"fire\": \"u40\"} / {\"building\": \"b1\", \"walls\": true}  — optional rules
-{\"age_up\": true} / {\"cancel_research\": true} / {\"trade\": \"food\" | \"gold\"}  — trade receives 100 of it
+{\"age_up\": true} / {\"cancel_research\": true} / {\"trade\": \"food\" | \"gold\", \"times\": 3}  — trade receives 100 of it, times over (default 1)
 A unit's move and action are one order, as in the game: once another order is given (or the \
 batch ends), a unit that moved without acting is done for the turn. To move and act, give one \
 order (an act moves first if it must, or name the tile with \"from\"). The batch stops at the \
-first order that fails or at a surprise (an ambush, a loss, new enemies in sight); the rest is \
-reported as not done.";
+first order that fails or at a surprise (an ambush, a loss, or new enemies in sight within 10 \
+tiles of a unit with orders still to run); the rest is reported as not done.";
 
 /// The MCP tool definitions.
 pub fn specs() -> Value {

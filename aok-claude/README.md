@@ -52,10 +52,10 @@ claude        # and type /play
 ## A fresh session each turn
 
 ```
-cargo run --release -p aok-claude -- autoplay [--seat N] [--model M]
+cargo run --release -p aok-claude -- autoplay [--seat N] [--model M] [--log FILE]
 ```
 
-`autoplay` waits for the seat's turn, then runs `claude -p` for that one turn and waits again. Each turn starts from a clean context; the turn's notes carry the plan to the next. This keeps the cost per turn flat over a long match, and no tokens are spent while the other players take their turns. If a session stops before `end_turn`, `autoplay` tries once more and then ends the turn itself.
+`autoplay` waits for the seat's turn, then runs `claude -p` for that one turn and waits again. Each turn starts from a clean context; the turn's notes carry the plan to the next. This keeps the cost per turn flat over a long match, and no tokens are spent while the other players take their turns. If a session stops before `end_turn`, `autoplay` tries once more and then ends the turn itself. The relay it starts refuses every call after `end_turn` (`mcp --one-turn`), so one session plays one turn. `--log FILE` appends each session's `claude -p` JSON result (token usage, cost, tool calls) as one line.
 
 ## Settings
 

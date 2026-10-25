@@ -16,14 +16,16 @@ use std::time::Duration;
 fn usage() -> ! {
     eprintln!(
         "usage:
-  aok-claude mcp [--port P] [--seat N] [--wait-secs S]
+  aok-claude mcp [--port P] [--seat N] [--wait-secs S] [--one-turn]
       The MCP server for Claude Code (.mcp.json starts it). N is the player number to play.
+      --one-turn (autoplay) refuses every call after end_turn.
   aok-claude host --players claude,attila:hard[:civ] [--map NAME|random:STYLE[:SIDE]] [--seed N]
       [--port P] [--max-rounds R] [--age dark|feudal|castle|imperial] [--victory conquest|wonder|time:R]
       [--options garrison,fire,walls,wrap,convert] [--maps-dir DIR] [--save FILE]
       Runs a match without Godot; scripted AIs play inline and Claude seats over the port.
-  aok-claude autoplay [--port P] [--seat N] [--model M] [--claude PATH]
+  aok-claude autoplay [--port P] [--seat N] [--model M] [--claude PATH] [--log FILE]
       Plays a Claude seat of a running match, one fresh `claude -p` per turn.
+      --log appends each session's JSON result (usage, cost, turns) as one line to FILE.
 Environment: AOK_CLAUDE_PORT and AOK_CLAUDE_SEAT stand in for --port and --seat."
     );
     std::process::exit(2)
@@ -78,8 +80,13 @@ fn main() {
         "mcp" => {
             let seat = a.num("--seat", Some("AOK_CLAUDE_SEAT"));
             let wait = a.num("--wait-secs", None).unwrap_or(45u64);
+            let one_turn = a.0.iter().any(|x| x == "--one-turn");
+            a.0.retain(|x| x != "--one-turn");
             a.done();
-            let relay = Relay::new(port, seat, Duration::from_secs(wait));
+            let mut relay = Relay::new(port, seat, Duration::from_secs(wait));
+            if one_turn {
+                relay = relay.one_turn();
+            }
             let stdin = std::io::stdin();
             if let Err(e) = serve(stdin.lock(), std::io::stdout(), relay) {
                 fail(&e.to_string());
@@ -131,15 +138,27 @@ fn main() {
             let seat: Option<u64> = a.num("--seat", Some("AOK_CLAUDE_SEAT"));
             let model = a.take("--model");
             let claude = a.take("--claude").unwrap_or_else(|| "claude".into());
+            let log = a.take("--log");
             a.done();
-            autoplay(port, seat, model.as_deref(), &claude);
+            autoplay(port, seat, model.as_deref(), &claude, log.as_deref());
         }
         _ => usage(),
     }
 }
 
 /// A connection that only waits for turns.
-fn wait_for_turn(port: u16, seat: Option<u64>) -> (u64, String) {
+/// The round of a briefing ("=== Round 12 — YOUR TURN ==="), if the text has one.
+fn round_of(r: &Value) -> Option<u64> {
+    let text = r.get("text")?.as_str()?;
+    let rest = text.split("Round ").nth(1)?;
+    rest.split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Waits for the seat's turn: its player number, the state, and the round of that turn.
+fn wait_for_turn(port: u16, seat: Option<u64>) -> (u64, String, Option<u64>) {
     loop {
         let Ok(stream) = TcpStream::connect(("127.0.0.1", port)) else {
             std::thread::sleep(Duration::from_secs(2));
@@ -166,15 +185,16 @@ fn wait_for_turn(port: u16, seat: Option<u64>) -> (u64, String) {
         while let Some(r) = ask(json!({"id": 1, "tool": "wait_for_turn", "timeout_ms": 600_000})) {
             match r.get("state").and_then(Value::as_str) {
                 Some("waiting") => continue,
-                Some(s) => return (n, s.to_owned()),
+                Some(s) => return (n, s.to_owned(), round_of(&r)),
                 None => break,
             }
         }
     }
 }
 
-/// Ends the seat's turn if Claude left it open.
-fn still_my_turn(port: u16, seat: u64, end_it: bool) -> bool {
+/// Whether the seat's turn of `round` is still open; ends it if `end_it`. A later turn of the
+/// seat (an opponent that plays instantly) does not count.
+fn still_my_turn(port: u16, seat: u64, round: Option<u64>, end_it: bool) -> bool {
     let Ok(stream) = TcpStream::connect(("127.0.0.1", port)) else {
         return false;
     };
@@ -192,9 +212,9 @@ fn still_my_turn(port: u16, seat: u64, end_it: bool) -> bool {
     if ask(json!({"hello": PROTOCOL, "seat": seat, "passive": true})).is_none() {
         return false;
     }
-    let ready = ask(json!({"id": 1, "tool": "wait_for_turn", "timeout_ms": 0}))
-        .and_then(|r| r.get("state").and_then(Value::as_str).map(|s| s == "ready"))
-        .unwrap_or(false);
+    let ready = ask(json!({"id": 1, "tool": "wait_for_turn", "timeout_ms": 0})).is_some_and(|r| {
+        r.get("state").and_then(Value::as_str) == Some("ready") && round_of(&r) == round
+    });
     if ready && end_it {
         let notes = "(The turn was ended for you: last turn's session stopped before end_turn. Keep turns shorter.)";
         let _ = ask(json!({"id": 2, "tool": "end_turn", "args": {"notes": notes}}));
@@ -202,18 +222,24 @@ fn still_my_turn(port: u16, seat: u64, end_it: bool) -> bool {
     ready
 }
 
-fn autoplay(port: u16, seat: Option<u64>, model: Option<&str>, claude: &str) -> ! {
+fn autoplay(
+    port: u16,
+    seat: Option<u64>,
+    model: Option<&str>,
+    claude: &str,
+    log: Option<&str>,
+) -> ! {
     let exe = std::env::current_exe().unwrap_or_else(|e| fail(&e.to_string()));
     eprintln!("Waiting for a match serving a Claude seat on 127.0.0.1:{port}…");
     loop {
-        let (n, state) = wait_for_turn(port, seat);
+        let (n, state, round) = wait_for_turn(port, seat);
         if state == "over" {
             eprintln!("The match is over.");
             std::process::exit(0);
         }
         let mcp = json!({"mcpServers": {"eon": {
             "command": exe,
-            "args": ["mcp", "--port", port.to_string(), "--seat", n.to_string()],
+            "args": ["mcp", "--port", port.to_string(), "--seat", n.to_string(), "--one-turn"],
         }}})
         .to_string();
         let prompt = format!(
@@ -233,15 +259,43 @@ fn autoplay(port: u16, seat: Option<u64>, model: Option<&str>, claude: &str) -> 
             if let Some(m) = model {
                 c.args(["--model", m]);
             }
-            match c.status() {
-                Ok(s) if !s.success() => eprintln!("claude exited with {s}"),
-                Err(e) => fail(&format!("cannot run {claude}: {e}")),
-                _ => {}
+            if log.is_some() {
+                c.args(["--output-format", "json"]);
             }
-            if !still_my_turn(port, n, false) {
+            match c.output() {
+                Ok(o) => {
+                    if !o.status.success() {
+                        eprintln!("claude exited with {}", o.status);
+                    }
+                    if let Some(path) = log {
+                        log_session(path, n, attempt, &o.stdout);
+                    } else {
+                        let _ = std::io::stdout().write_all(&o.stdout);
+                    }
+                }
+                Err(e) => fail(&format!("cannot run {claude}: {e}")),
+            }
+            if !still_my_turn(port, n, round, false) {
                 break;
             }
         }
-        still_my_turn(port, n, true);
+        still_my_turn(port, n, round, true);
+    }
+}
+
+/// Appends one session's `claude -p --output-format json` result to the log, as one line.
+fn log_session(path: &str, seat: u64, attempt: u32, stdout: &[u8]) {
+    let result: Value = serde_json::from_slice(stdout)
+        .unwrap_or_else(|_| json!({"unparsed": String::from_utf8_lossy(stdout)}));
+    let line = json!({"seat": seat, "attempt": attempt + 1, "result": result});
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path);
+    match file {
+        Ok(mut f) => {
+            let _ = writeln!(f, "{line}");
+        }
+        Err(e) => eprintln!("cannot write {path}: {e}"),
     }
 }

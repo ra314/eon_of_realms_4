@@ -82,6 +82,7 @@ pub enum Order {
     CancelResearch,
     Trade {
         receive: Resource,
+        times: u32,
     },
 }
 
@@ -284,7 +285,14 @@ pub fn parse(v: &Value, s: &GameState) -> Result<Order, String> {
             Some("gold") => Resource::Gold,
             _ => return Err("trade is \"food\" or \"gold\" (the resource to receive)".into()),
         };
-        return Ok(Order::Trade { receive });
+        let times = match v.get("times") {
+            None => 1,
+            Some(t) => match t.as_u64() {
+                Some(n @ 1..=20) => n as u32,
+                _ => return Err("times is a whole number from 1 to 20".into()),
+            },
+        };
+        return Ok(Order::Trade { receive, times });
     }
     Err(format!("can't read order {v}"))
 }
@@ -597,7 +605,7 @@ fn plan(
         }),
         Order::AgeUp => simple(Command::BeginAgeAdvance),
         Order::CancelResearch => simple(Command::CancelResearch),
-        Order::Trade { receive } => simple(Command::TradeResources { receive: *receive }),
+        Order::Trade { receive, .. } => simple(Command::TradeResources { receive: *receive }),
     }
 }
 
@@ -670,7 +678,7 @@ fn keep_move(
     data: &GameData,
     p: PlayerId,
     events: &mut Vec<GameEvent>,
-) -> Vec<String> {
+) -> Vec<UnitId> {
     let Some(unit) = session.undoable_move() else {
         return Vec::new();
     };
@@ -678,11 +686,34 @@ fn keep_move(
     if let Ok(ev) = session.submit(data, Command::Wait { unit_id: unit }) {
         events.extend(ev);
     }
-    let s = &session.state;
-    enemies_in_sight(s, p)
+    enemies_in_sight(&session.state, p)
         .difference(&sighted)
-        .map(|id| enemy_text(s, *id))
+        .copied()
         .collect()
+}
+
+/// Within this many tiles (Manhattan) of a newly seen enemy, a unit's order was planned without
+/// it: the batch stops before that order. Farther units, and orders for buildings, go on.
+const SURPRISE_RADIUS: u32 = 10;
+
+/// Whether one of `orders` is for a unit near one of the `enemies` that just came into sight.
+fn near_surprise(s: &GameState, orders: &[Value], enemies: &[UnitId]) -> bool {
+    let spots: Vec<TilePos> = enemies
+        .iter()
+        .filter_map(|id| s.units.get(id).and_then(|u| u.pos))
+        .collect();
+    orders.iter().any(|v| {
+        let at = v
+            .get("unit")
+            .and_then(|u| id_of(u, 'u'))
+            .and_then(|id| s.units.get(&UnitId(id)))
+            .and_then(|u| u.pos);
+        at.is_some_and(|a| {
+            spots.iter().any(|e| {
+                u32::from(a.x.abs_diff(e.x)) + u32::from(a.y.abs_diff(e.y)) <= SURPRISE_RADIUS
+            })
+        })
+    })
 }
 
 fn enemy_text(s: &GameState, id: UnitId) -> String {
@@ -697,7 +728,8 @@ fn enemy_text(s: &GameState, id: UnitId) -> String {
 }
 
 /// Runs `orders` in turn for the seat, stopping at the first that fails or at a surprise (an
-/// ambush, a loss, new enemies in sight), and says what happened.
+/// ambush, a loss, or new enemies in sight near a unit with orders still to run), and says what
+/// happened.
 pub fn run(
     seat: &mut Seat,
     session: &mut GameSession,
@@ -726,14 +758,18 @@ pub fn run(
         if mover.is_some() && order != Order::Undo && order_unit(&order) != mover {
             let seen = keep_move(session, data, p, &mut events);
             if !seen.is_empty() {
+                let s = &session.state;
+                let list: Vec<String> = seen.iter().map(|id| enemy_text(s, *id)).collect();
                 let _ = writeln!(
                     out,
                     "   u{}'s move uncovered enemies: {}.",
                     mover.map_or(0, |u| u.0),
-                    seen.join(", ")
+                    list.join(", ")
                 );
-                stopped = Some(n);
-                break;
+                if near_surprise(s, &orders[i..], &seen) {
+                    stopped = Some(n);
+                    break;
+                }
             }
             b = seat.belief(&session.state, data);
         }
@@ -814,6 +850,27 @@ pub fn run(
                     Ok(ev) => {
                         line.push_str(&describe(&before, &session.state, data, p, &cmd, &ev));
                         new_events.extend(ev);
+                        // A repeated trade: the same command again.
+                        if let Order::Trade { times, .. } = order {
+                            let mut done = 1;
+                            while done < times {
+                                match session.submit(data, cmd.clone()) {
+                                    Ok(ev) => new_events.extend(ev),
+                                    Err(e) => {
+                                        fail = Some(format!(
+                                            "trade {} of {times} was refused: {}",
+                                            done + 1,
+                                            tidy(&e.to_string())
+                                        ));
+                                        break;
+                                    }
+                                }
+                                done += 1;
+                            }
+                            if done > 1 {
+                                let _ = write!(line, " ×{done}");
+                            }
+                        }
                     }
                     Err(e) => {
                         fail = Some(format!(
@@ -865,10 +922,12 @@ pub fn run(
             .filter(|u| s.units.get(&u.id).is_none_or(|x| x.owner != p))
             .map(|u| format!("u{} {}", u.id.0, unit_name(u.kind)))
             .collect();
-        let new_enemies: Vec<String> = enemies_in_sight(s, p)
+        let new_ids: Vec<UnitId> = enemies_in_sight(s, p)
             .difference(&sighted)
-            .map(|id| enemy_text(s, *id))
+            .copied()
             .collect();
+        let new_enemies: Vec<String> = new_ids.iter().map(|id| enemy_text(s, *id)).collect();
+        let near = near_surprise(s, &orders[i + 1..], &new_ids);
         let ambush = new_events
             .iter()
             .any(|e| matches!(e, GameEvent::AmbushStop { .. }));
@@ -877,13 +936,19 @@ pub fn run(
             stopped = Some(n + 1);
             break;
         }
-        if fail.is_some() || ambush || !lost.is_empty() || !new_enemies.is_empty() {
-            if !lost.is_empty() {
-                let _ = writeln!(out, "   Lost: {}.", lost.join(", "));
+        if !lost.is_empty() {
+            let _ = writeln!(out, "   Lost: {}.", lost.join(", "));
+        }
+        if !new_enemies.is_empty() {
+            let _ = writeln!(out, "   New enemies in sight: {}.", new_enemies.join(", "));
+            if !near && i + 1 < orders.len() {
+                let _ = writeln!(
+                    out,
+                    "   (none within {SURPRISE_RADIUS} tiles of a unit with orders left: the batch goes on)"
+                );
             }
-            if !new_enemies.is_empty() {
-                let _ = writeln!(out, "   New enemies in sight: {}.", new_enemies.join(", "));
-            }
+        }
+        if fail.is_some() || ambush || !lost.is_empty() || near {
             stopped = Some(n + 1);
             break;
         }
@@ -892,11 +957,13 @@ pub fn run(
     let mover = session.undoable_move();
     let seen = keep_move(session, data, p, &mut events);
     if !seen.is_empty() {
+        let s = &session.state;
+        let list: Vec<String> = seen.iter().map(|id| enemy_text(s, *id)).collect();
         let _ = writeln!(
             out,
             "   u{}'s move uncovered enemies: {}.",
             mover.map_or(0, |u| u.0),
-            seen.join(", ")
+            list.join(", ")
         );
     }
     if let Some(k) = stopped
@@ -1179,9 +1246,18 @@ mod tests {
         assert_eq!(
             p(json!({"trade": "Gold"})),
             Ok(Order::Trade {
-                receive: Resource::Gold
+                receive: Resource::Gold,
+                times: 1
             })
         );
+        assert_eq!(
+            p(json!({"trade": "food", "times": 3})),
+            Ok(Order::Trade {
+                receive: Resource::Food,
+                times: 3
+            })
+        );
+        assert!(p(json!({"trade": "food", "times": 0})).is_err());
         assert_eq!(p(json!({"age_up": true})), Ok(Order::AgeUp));
         assert!(p(json!({"unit": "u3"})).is_err());
         assert!(p(json!({"building": "b1", "train": "dragon"})).is_err());

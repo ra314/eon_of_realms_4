@@ -37,13 +37,13 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 28);
+    assert_eq!(MAPS.len(), 29);
     let new: Vec<&str> = MAPS
         .values()
         .filter(|m| !m.legacy)
         .map(|m| m.id.as_str())
         .collect();
-    assert_eq!(new, ["bastion"]);
+    assert_eq!(new, ["bastion", "proving_grounds"]);
 }
 
 #[test]
@@ -75,6 +75,38 @@ fn standard_starts_have_a_villager_a_militia_and_a_hero() {
         .collect();
     kinds.sort();
     assert_eq!(kinds, ["HERO", "MILITIA", "VILLAGER"]);
+}
+
+/// `proving_grounds` tests combat alone: each tile and each side's army is the other's rotated
+/// 180°, with no villagers, heroes or buildings.
+#[test]
+fn proving_grounds_is_point_symmetric() {
+    let m = map("proving_grounds");
+    let (w, h) = (m.width, m.height);
+    let rot = |x: u16, y: u16| (w - 1 - x, h - 1 - y);
+    for y in 0..h {
+        for x in 0..w {
+            let (rx, ry) = rot(x, y);
+            assert_eq!(
+                m.tiles[usize::from(y * w + x)],
+                m.tiles[usize::from(ry * w + rx)],
+                "tile ({x}, {y})"
+            );
+        }
+    }
+    let army = |i: usize| -> BTreeMap<(u16, u16), String> {
+        m.starting_positions[i]
+            .objects
+            .iter()
+            .map(|o| match o.kind {
+                MapObjectKind::Unit(u) => ((o.pos.x, o.pos.y), u.to_string()),
+                _ => panic!("only units start on proving_grounds"),
+            })
+            .collect()
+    };
+    let rotated: BTreeMap<_, _> = army(0).into_iter().map(|((x, y), u)| (rot(x, y), u)).collect();
+    assert_eq!(rotated, army(1));
+    assert!(army(0).values().all(|u| u != "VILLAGER"));
 }
 
 #[test]

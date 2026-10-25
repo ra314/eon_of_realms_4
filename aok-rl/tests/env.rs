@@ -223,9 +223,9 @@ fn score_potential_returns_only_the_result() {
     assert!(guided, "the score reward still pays along the way");
     let out = o.outcome.unwrap();
     let winner = usize::from(out.winner.expect("a Time Limit match has a winner"));
-    for i in 0..2 {
+    for (i, earned) in earned.iter().enumerate() {
         let end = if winner == i { 1.0 } else { -1.0 };
-        let total = earned[i] + out.rewards[i];
+        let total = earned + out.rewards[i];
         assert!((total - end).abs() < 1e-4, "seat {i}: {total} vs {end}");
     }
 }

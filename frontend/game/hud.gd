@@ -1,7 +1,10 @@
 extends CanvasLayer
 ## The match HUD: resource bar, selection panel with the selected unit's or building's actions,
-## message log, battle preview, hotseat hand-off, results and the game menu. Every button sends
-## an engine-supplied command back through `game`.
+## message log, battle preview, hotseat hand-off, scoreboard, results and the game menu. Every
+## button sends an engine-supplied command back through `game`.
+
+const ScoreGraph := preload("res://frontend/game/score_graph.gd")
+const SCORE_COLUMNS := ["Total", "Military", "Economy", "Research", "Exploration"]
 
 var game: Node
 
@@ -130,6 +133,10 @@ func _build_top_bar() -> void:
 	age_button = Ui.button("Age Up")
 	age_button.pressed.connect(func(): game.submit_action(game.player_actions.age_up))
 	h.add_child(age_button)
+	var scores := Ui.button("Scores")
+	scores.tooltip_text = "Every player's score, and how it has changed day by day"
+	scores.pressed.connect(show_scores)
+	h.add_child(scores)
 	var menu := Ui.button("Menu")
 	menu.pressed.connect(show_game_menu)
 	h.add_child(menu)
@@ -651,13 +658,72 @@ func show_results(outcome: Dictionary) -> void:
 	var w := Ui.label(game.player_name(int(outcome.winner)) + " wins", 22)
 	w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(w)
-	var rank := 1
-	for p in outcome.ranking:
-		v.add_child(Ui.label("%d.  %s" % [rank, game.player_name(int(p))], 16))
-		rank += 1
+	var by_id := {}
+	for p in game.view.players:
+		by_id[int(p.id)] = p
+	var ranked: Array = outcome.ranking.map(func(id): return by_id[int(id)])
+	_score_board(v, ranked, true)
 	var b := Ui.button("Main Menu")
 	b.pressed.connect(Session.goto_menu)
 	v.add_child(b)
+
+
+## Every player's latest score by category, and the score graph over the days.
+func show_scores() -> void:
+	var v := _overlay(0.6)
+	var t := Ui.heading("Scores — Day %d" % int(game.view.round))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var ranked: Array = game.view.players.duplicate()
+	ranked.sort_custom(func(a, b): return int(a.score.total) > int(b.score.total))
+	_score_board(v, ranked, false)
+	var close := Ui.button("Close")
+	close.pressed.connect(close_overlay)
+	v.add_child(close)
+	close.grab_focus.call_deferred()
+
+
+## The score table for `players` in the given order, then the graph with a category picker.
+func _score_board(v: VBoxContainer, players: Array, numbered: bool) -> void:
+	var g := GridContainer.new()
+	g.columns = 1 + SCORE_COLUMNS.size()
+	g.add_theme_constant_override("h_separation", 22)
+	g.add_theme_constant_override("v_separation", 4)
+	g.add_child(Ui.label("", 14))
+	for c in SCORE_COLUMNS:
+		var l := Ui.label(c, 14)
+		l.add_theme_color_override("font_color", Ui.PANEL_BORDER)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		g.add_child(l)
+	var rank := 1
+	for p in players:
+		var id := int(p.id)
+		var who: String = game.player_name(id)
+		if numbered:
+			who = "%d.  %s" % [rank, who]
+		if p.get("defeated", false):
+			who += " — defeated"
+		var n := Ui.label(who, 16)
+		n.add_theme_color_override("font_color", Art.player_color(id).lightened(0.3))
+		g.add_child(n)
+		for c in SCORE_COLUMNS:
+			var l := Ui.label(str(int(p.score[c.to_lower()])), 16)
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			g.add_child(l)
+		rank += 1
+	v.add_child(g)
+	var graph := ScoreGraph.new()
+	graph.set_players(players)
+	var pick := OptionButton.new()
+	for c in SCORE_COLUMNS:
+		pick.add_item(c + " score")
+	pick.item_selected.connect(func(i): graph.set_category(SCORE_COLUMNS[i].to_lower()))
+	var row := HBoxContainer.new()
+	row.add_child(Ui.label("Over the days:", 14))
+	row.add_child(pick)
+	v.add_child(HSeparator.new())
+	v.add_child(row)
+	v.add_child(graph)
 
 
 func show_game_menu() -> void:

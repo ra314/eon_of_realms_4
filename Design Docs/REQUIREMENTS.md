@@ -1184,7 +1184,9 @@ The AI is built for strength, not to imitate the original's AI (DIVERGENCE §18 
 ### 13.4 Scoring
 Each player has a score in four categories, Military (M), Economy (E), Research (R) and Exploration (X), and a total. It follows the original (`Score::Update`, `ROM Findings/T9.md` #1), except that Economy counts the Villagers and Markets the player has now, not the most it has had (DIVERGENCE §18 #31), and Military counts each unit by its strength, not as a flat 75 (DIVERGENCE §18 #32). There is no age bonus and techs are not weighted by cost.
 
-**When:** a player's score is recomputed at the end of their own turn; a defeated player's (whose turns are skipped) at each day rollover. Ranking (§13.6) uses each player's latest score. Every recomputed score is also kept as a per-player history for the results screen.
+**When:** a player's score is recomputed at the end of their own turn; a defeated player's (whose turns are skipped) at each day rollover. Ranking (§13.6) uses each player's latest score. Every recomputed score is also kept as a per-player history, dated by the day it closes (for a defeated player's rollover update, the day just ended).
+
+**Display:** the HUD's Scores button shows every player's latest score by category, opponents' included, and a graph of one chosen category (Total by default) per player over the days; a day with more than one update shows its last. The results screen shows the same table, in ranking order, and graph.
 
 **Formula** (all integer; each division floors):
 

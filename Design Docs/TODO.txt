@@ -235,3 +235,6 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
   [ ] Check generated maps for fairness once the AI exists (section 2): have the
       AI play every start of many generated maps and confirm no start wins
       more often than the others.
+  [ ] Tutorial: a guided first game that teaches the controls, gathering,
+      building, training, combat and advancing an age, for players new to the
+      game.

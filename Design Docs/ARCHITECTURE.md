@@ -511,7 +511,7 @@ pub struct PlayerState {
     pub turn_income:         u32,  // set at income; + random resource events and pickups this turn
     pub ruins_explored:      u8,
     pub score:               Score,       // latest
-    pub score_history:       Vec<Score>,  // one per update, for the results screen
+    pub score_history:       Vec<ScoreRecord>,  // one per update, for the score graph
 }
 ```
 
@@ -1948,6 +1948,12 @@ pub struct Score {
     pub research:    u16,
     pub exploration: u16,
     pub total:       u16,  // (m + e + r + x) / 4
+}
+
+pub struct ScoreRecord {
+    pub round: u32,    // the day the update closes: the player's own turn, or for a defeated
+                       // player the rollover's previous day
+    pub score: Score,
 }
 
 /// data/scoring.ron. ROM values (game file 0x732) are Q8; they are stored as numerators over 256

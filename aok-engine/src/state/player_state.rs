@@ -35,8 +35,8 @@ pub struct PlayerState {
     pub turn_income: u32,
     pub ruins_explored: u8,
     pub score: Score,
-    /// One entry per score update, for the results screen.
-    pub score_history: Vec<Score>,
+    /// One entry per score update, for the score graph and the results screen.
+    pub score_history: Vec<ScoreRecord>,
 }
 
 /// A hero power's cost delta for this turn (Warrior Code, Recruit for the Cause, Patron of the
@@ -78,4 +78,12 @@ pub struct Score {
     pub research: u16,
     pub exploration: u16,
     pub total: u16,
+}
+
+/// A score update and the day it was taken for: the day whose turn ended, or for a defeated
+/// player the day the rollover closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScoreRecord {
+    pub round: u32,
+    pub score: Score,
 }

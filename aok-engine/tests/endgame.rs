@@ -13,7 +13,7 @@ use aok_engine::mutation::random::roll_random_event;
 use aok_engine::prng::PrngState;
 use aok_engine::replay::GameSession;
 use aok_engine::state::{
-    GameState, MatchMode, Score, VictoryCondition, VisibilityState, WonderTimer,
+    GameState, MatchMode, Score, ScoreRecord, VictoryCondition, VisibilityState, WonderTimer,
 };
 use aok_engine::systems::score::compute_score;
 use common::*;
@@ -87,7 +87,13 @@ fn end_turn_records_the_score() {
     let mut s = GameSession::new(f.state, None);
     s.submit(data(), Command::EndTurn).unwrap();
     let p = &s.state.players[0];
-    assert_eq!(p.score_history, vec![p.score]);
+    assert_eq!(
+        p.score_history,
+        vec![ScoreRecord {
+            round: 1,
+            score: p.score
+        }]
+    );
     assert!(p.score.total > 0);
 }
 
@@ -349,4 +355,27 @@ fn only_a_match_with_humans_ends_when_they_are_gone() {
         assert!(s.state.players[0].defeated_round.is_some());
         assert_eq!(s.state.outcome.is_some(), !p0_is_ai, "P0 AI: {p0_is_ai}");
     }
+}
+
+/// A defeated player's rollover update is dated by the day that closed, not the day that opens.
+#[test]
+fn a_defeated_players_score_is_dated_by_the_day_that_closed() {
+    let mut m = map(MAP);
+    m.starting_positions.push(m.starting_positions[0].clone());
+    let mut cfg = config(&[CivId::Franks, CivId::Britons, CivId::Mongols]);
+    for p in &mut cfg.player_configs {
+        p.is_ai = true;
+    }
+    let state = GameState::new(cfg, &m, data()).unwrap();
+    let mut f = Fixture { state };
+    f.unit(UnitKind::Militia, P1, 9, 0);
+    f.unit(UnitKind::Militia, aok_engine::state::PlayerId(2), 9, 3);
+    let mut s = GameSession::new(f.state, None);
+    // P0 falls at the first rollover; it is skipped from day 3 on.
+    while s.state.round_number < 4 {
+        s.submit(data(), Command::EndTurn).unwrap();
+    }
+    assert_eq!(s.state.players[0].defeated_round, Some(2));
+    let last_round = |i: usize| s.state.players[i].score_history.last().unwrap().round;
+    assert_eq!([last_round(0), last_round(1), last_round(2)], [3, 3, 3]);
 }

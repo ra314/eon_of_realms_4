@@ -17,7 +17,9 @@ pub use game_state::{
 pub use map_state::{
     MapState, SightCache, SightIndex, SightSources, TileGrid, VisibilityMap, VisibilityState,
 };
-pub use player_state::{CostClass, PendingKind, PendingResearch, PlayerState, Score, TurnCostMod};
+pub use player_state::{
+    CostClass, PendingKind, PendingResearch, PlayerState, Score, ScoreRecord, TurnCostMod,
+};
 pub use unit_state::{StatMod, UnitInstance};
 
 use serde::{Deserialize, Serialize};

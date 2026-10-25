@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Architecture Document
-**Version:** 1.51 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.52 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `REQUIREMENTS.md` v1.18, `BACKGROUND.md`
+**Companion documents:** `REQUIREMENTS.md` v1.19, `BACKGROUND.md`
 
 ---
 
@@ -80,7 +80,6 @@ CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy` and `ca
 `aok-sim` plays AI-vs-AI matches without Godot, for AI regression checks, map fairness and weight tuning (§14.9).
 
 `aok-claude` lets Claude Code play a seat (§14.13): the game links it to serve the seat, and its binary is the MCP server Claude Code starts.
-
 
 `aok-gdext` is binding glue only: the Godot-visible `GameEngine` class and the JSON views the frontend draws from (§13). No game logic. Its pure-Rust half (`frontend.rs`) is tested under `cargo test` without Godot.
 
@@ -509,8 +508,6 @@ pub struct PlayerState {
     // Score inputs and results (REQUIREMENTS.md §13.4, §21)
     pub damage_to_units:     u32,  // cumulative HP dealt to units, strikes and counters
     pub damage_to_buildings: u32,  // cumulative HP dealt to buildings
-    pub max_villagers:       u16,  // running maxima, sampled at each score update
-    pub max_markets:         u16,
     pub turn_income:         u32,  // set at income; + random resource events and pickups this turn
     pub ruins_explored:      u8,
     pub score:               Score,       // latest
@@ -1957,13 +1954,13 @@ pub struct Score {
 /// so the integer formula of REQUIREMENTS.md §13.4 is exact.
 pub struct ScoreWeights {
     pub category_cap:            u16,  // 9999
-    pub per_unit:                u32,  // 75 × 256
+    pub per_unit:                u32,  // 75 × 256, per full-HP unit of ATK + DEF 200
     pub per_military_point:      u32,  // 150 × 256 (BuildingRecord.military_score)
     pub per_military_tech:       u32,  // 68 × 256
     pub per_damage_to_unit:      u32,  // 38
     pub per_damage_to_building:  u32,  // 76
-    pub per_max_villager:        u32,  // 183 × 256
-    pub per_max_market:          u32,  // 320 × 256
+    pub per_villager:            u32,  // 183 × 256
+    pub per_market:              u32,  // 320 × 256
     pub per_economy_tech:        u32,  // 111 × 256
     pub per_income:              u32,  // 128
     pub per_treasury:            u32,  // 64
@@ -1975,7 +1972,7 @@ pub struct ScoreWeights {
 
 Each category is `Σ count × weight`, then `/ 256`; Exploration uses `frac = 256 × explored / map_tiles` and adds `frac × full_exploration / 256` only when `config.blackmap`. The civ tech counts as one military tech when `config.civ_specials`. `explored` is the count of non-Blackmap tiles in the team's `VisibilityMap`.
 
-`EndTurn` updates the ending player's `max_villagers` and `max_markets`, then sets `score` and appends it to `score_history`. At each round rollover the same runs for every defeated player. `turn_income` is set when `StartOfTurn` pays income and adjusted by resource events and pickups that turn.
+`EndTurn` sets the ending player's `score` and appends it to `score_history`. Villagers and Markets are counted live (REQUIREMENTS.md DIVERGENCE §18 #31), so the player state keeps no maxima. At each round rollover the same runs for every defeated player. `turn_income` is set when `StartOfTurn` pays income and adjusted by resource events and pickups that turn.
 
 Empire Points are not implemented (REQUIREMENTS.md §19 #12).
 

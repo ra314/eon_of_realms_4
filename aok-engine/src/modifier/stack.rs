@@ -441,7 +441,7 @@ pub fn effective_range(state: &GameState, data: &GameData, unit: UnitId) -> u32 
 }
 
 /// Base (ATK, DEF): the unit record's, or a hero's for its owner's current age (§8.2).
-fn base_stats(state: &GameState, data: &GameData, u: &UnitInstance) -> (u32, u32) {
+pub fn base_stats(state: &GameState, data: &GameData, u: &UnitInstance) -> (u32, u32) {
     let rec = &data.units[&u.kind];
     if rec.is_hero {
         let player = state.player(u.owner);

@@ -13,7 +13,7 @@ use crate::state::{
     VisibilityMap, VisibilityState,
 };
 use crate::systems::ruin::ring;
-use crate::systems::score::{compute_score, villagers_and_markets};
+use crate::systems::score::compute_score;
 use crate::systems::vision::{for_each_seen_by, sight_sources, sources_minus, visibility_from};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -321,12 +321,8 @@ pub fn end_match(state: &mut GameState, events: &mut Vec<GameEvent>) {
     });
 }
 
-/// Samples the running maxima, then recomputes the score and records it (ARCHITECTURE.md §21).
+/// Recomputes the score and records it (ARCHITECTURE.md §21).
 pub fn update_score(state: &mut GameState, data: &GameData, player: PlayerId) {
-    let (villagers, markets) = villagers_and_markets(state, data, player);
-    let p = &mut state.players[player.index()];
-    p.max_villagers = p.max_villagers.max(villagers);
-    p.max_markets = p.max_markets.max(markets);
     let score = compute_score(state, data, player);
     let p = &mut state.players[player.index()];
     p.score = score;

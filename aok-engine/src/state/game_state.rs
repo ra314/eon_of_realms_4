@@ -209,8 +209,6 @@ impl GameState {
                 is_ai: pc.is_ai,
                 damage_to_units: 0,
                 damage_to_buildings: 0,
-                max_villagers: 0,
-                max_markets: 0,
                 turn_income: 0,
                 ruins_explored: 0,
                 score: Score::default(),

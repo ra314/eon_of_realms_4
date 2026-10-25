@@ -1166,9 +1166,9 @@ fn hero_powers_match_section_8_3() {
 
 #[test]
 fn score_weights_reproduce_the_section_13_4_example() {
-    // "10 units; Barracks, Stable and Castle; 5 military techs; 300 damage to units; max 4
-    //  Villagers and 1 Market; 3 economic techs; income 400; treasury 1000; 8 techs; half the
-    //  map explored; 2 ruins → M 1734, E 1835, R 1356, X 4380, total 2326."
+    // "10 units, 6 Militia and 4 Villagers, all at full HP; Barracks, Stable and Castle;
+    //  5 military techs; 300 damage to units; max 4 Villagers and 1 Market; 3 economic techs; income 400; treasury 1000; 8 techs; half the
+    //  map explored; 2 ruins → M 1584, E 1835, R 1356, X 4380, total 2288."
     let w = DATA.score;
     let cap = |v: u32| v.min(u32::from(w.category_cap));
     let military_points = [
@@ -1179,13 +1179,15 @@ fn score_weights_reproduce_the_section_13_4_example() {
     .iter()
     .map(|b| u32::from(DATA.buildings[b].military_score))
     .sum::<u32>();
-    let m = cap((10 * w.per_unit
+    // Strength (ATK + DEF) × HP / 100: Militia 100 + 100, Villager 50 + 50.
+    let strength = 6 * 200 * 100 / 100 + 4 * 100 * 100 / 100;
+    let m = cap((strength * w.per_unit / 200
         + military_points * w.per_military_point
         + 5 * w.per_military_tech
         + 300 * w.per_damage_to_unit)
         / 256);
-    let e = cap((4 * w.per_max_villager
-        + w.per_max_market
+    let e = cap((4 * w.per_villager
+        + w.per_market
         + 3 * w.per_economy_tech
         + 400 * w.per_income
         + 1000 * w.per_treasury)
@@ -1193,9 +1195,9 @@ fn score_weights_reproduce_the_section_13_4_example() {
     let r = cap(8 * w.per_tech / 256);
     let frac = 256 / 2;
     let x = cap((frac * w.full_exploration / 256 + 2 * w.per_ruin) / 256);
-    assert_eq!((m, e, r, x), (1734, 1835, 1356, 4380));
-    assert_eq!((m + e + r + x) / 4, 2326);
-    assert!(DOC.contains("M 1734, E 1835, R 1356, X 4380, total 2326"));
+    assert_eq!((m, e, r, x), (1584, 1835, 1356, 4380));
+    assert_eq!((m + e + r + x) / 4, 2288);
+    assert!(DOC.contains("M 1584, E 1835, R 1356, X 4380, total 2288"));
 }
 
 #[test]

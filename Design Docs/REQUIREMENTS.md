@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Requirements Document
-**Version:** 1.18 | **Status:** Complete; revised as implementation finds gaps
+**Version:** 1.19 | **Status:** Complete; revised as implementation finds gaps
 
-**Companion documents:** `ARCHITECTURE.md` v1.49, `BACKGROUND.md`
+**Companion documents:** `ARCHITECTURE.md` v1.52, `BACKGROUND.md`
 
 ---
 
@@ -1182,15 +1182,15 @@ The AI is built for strength, not to imitate the original's AI (DIVERGENCE §18 
   - *unit cap bonus:* added to the unit cap before the clamp to 7..`max_cap` (§5.7).
 
 ### 13.4 Scoring
-Each player has a score in four categories, Military (M), Economy (E), Research (R) and Exploration (X), and a total. It follows the original (`Score::Update`, `ROM Findings/T9.md` #1). There is no age bonus and techs are not weighted by cost.
+Each player has a score in four categories, Military (M), Economy (E), Research (R) and Exploration (X), and a total. It follows the original (`Score::Update`, `ROM Findings/T9.md` #1), except that Economy counts the Villagers and Markets the player has now, not the most it has had (DIVERGENCE §18 #31), and Military counts each unit by its strength, not as a flat 75 (DIVERGENCE §18 #32). There is no age bonus and techs are not weighted by cost.
 
 **When:** a player's score is recomputed at the end of their own turn; a defeated player's (whose turns are skipped) at each day rollover. Ranking (§13.6) uses each player's latest score. Every recomputed score is also kept as a per-player history for the results screen.
 
 **Formula** (all integer; each division floors):
 
 ```
-M = units×75 + mil_buildings×150 + mil_techs×68 + (damage_to_units×38 + damage_to_buildings×76) / 256
-E = max_villagers×183 + max_markets×320 + eco_techs×111 + (turn_income×128 + (food + gold)×64) / 256
+M = strength×75/200 + mil_buildings×150 + mil_techs×68 + (damage_to_units×38 + damage_to_buildings×76) / 256
+E = villagers×183 + markets×320 + eco_techs×111 + (turn_income×128 + (food + gold)×64) / 256
 R = (all_techs × 339) / 2                                   // 169.5 per tech
 X = (blackmap ? ((256 × explored_tiles / map_tiles) × 7500) / 256 : 0) + ruins×315
 each of M, E, R, X = min(value, 9999)
@@ -1201,19 +1201,19 @@ total = (M + E + R + X) / 4                                  // max 9999
 
 | Input | Meaning |
 |---|---|
-| `units` | Own live units, Villagers, Monks and the hero included |
+| `strength` | Sum over own live units (Villagers, Monks and the hero included) of (ATK + DEF) × HP / 100, with the unit record's base ATK and DEF (a hero's for its owner's current age, §8.2) and no modifiers. A full-HP Militia (100 / 100) counts 200, so 75 like every unit in the original; a full-HP Knight 150, a Villager 37.5, a Militia at 50 HP 37.5 |
 | `mil_buildings` | Own live buildings, finished or not: Barracks, Archery Range, Stable, Siege Workshop, Blacksmith 1 each; Castle 2; all others (Towers included) 0 |
 | `eco_techs` | Completed techs with the economy flag: WHEELBARROW, HAND_CART, TREAD_CRANE, ADV_MINING, SHAFT_MINING, HORSE_COLLAR, HEAVY_PLOW, CROP_ROTATION, HUSBANDRY, TRADING, COINAGE, BANKING, MERCHANTS, GUILDS, ILLUMINATION (`techs.csv` `flag_ba9a6bfe`) |
 | `mil_techs` | All other completed techs, plus 1 for the hidden civ tech when civilization specials are on (§2.2) |
 | `all_techs` | `eco_techs + mil_techs`. Techs from Ruins and techs granted by a later starting age count; Age Up does not |
 | `damage_to_units`, `damage_to_buildings` | Cumulative HP the player's units took from enemy units / buildings in battle: target HP before minus after (so overkill does not count), plus any ZEAL heal. The attacker's owner is credited for its strikes (by target kind), the defender's owner for its counterattacks (always units). Hero power and Plague damage do not count |
-| `max_villagers`, `max_markets` | Highest number of own Villagers / Markets the player has had, sampled at each score update |
+| `villagers`, `markets` | Own live Villagers / Markets at the update (Markets finished or not) |
 | `turn_income` | This turn's food + gold income (§6.2), plus this turn's random resource events (§12.1) and Goat / Coin pickups. Ruin rewards, Benefactor and trades do not count |
 | `food + gold` | The treasury at the update |
 | `explored_tiles` | Tiles out of Blackmap for the player's **team** (§4.3); `map_tiles` = width × height. Counted only when Blackmap is on |
 | `ruins` | Ruins explored by the player's units |
 
-Example: 10 units; Barracks, Stable and Castle; 5 military techs; 300 damage to units; max 4 Villagers and 1 Market; 3 economic techs; income 400; treasury 1000; 8 techs; half the map explored; 2 ruins → M 1734, E 1835, R 1356, X 4380, total 2326.
+Example: 10 units, 6 Militia and 4 Villagers, all at full HP; Barracks, Stable and Castle; 5 military techs; 300 damage to units; 1 Market; 3 economic techs; income 400; treasury 1000; 8 techs; half the map explored; 2 ruins → M 1584, E 1835, R 1356, X 4380, total 2288.
 
 **Empire Points** (EP, the profile currency and Emperor Rank) are not implemented for now (§19 #12). They do not depend on the score.
 
@@ -1392,6 +1392,8 @@ Intentional mechanical differences from *Age of Empires: The Age of Kings* (Nint
 | 28 | Town Center walls      | Debug-only "Build Walls" / "Upgrade Walls" buttons, never offered; price and bonus fields never filled in (§18.1) | Optional match setting, off by default: three levels (Feudal / Castle / Imperial) at 225 / 150 each, +25% DEF per level to the TC and its town buildings; only siege attacks a walled TC from range | §5.12 |
 | 29 | Wrapping map           | Not present                                            | Optional match setting, off by default: the map wraps east–west | §4.5 |
 | 30 | Joan's conversion      | Joan stores a 45% conversion chance and has conversion code (adjacent targets; the attempt ends the player's turn) that nothing reaches (§18.1) | Optional match setting, off by default: Joan converts an adjacent enemy unit as her action, at the Monk formula from base 45; the turn goes on | §10.4 |
+| 31 | Economy score          | Counts the highest number of Villagers and Markets the player has had (running maxima, `ROM Findings/T9.md` #1), so losing them costs nothing | Counts the Villagers and Markets the player has now, so losses lower the score | §13.4 |
+| 32 | Military score         | 75 per live unit, whatever its kind or HP: a Militia counts as much as a Paladin, and a unit at 1 HP as much as one at 100 | 75 × (base ATK + DEF) / 200 × HP / 100 per unit: a full-HP Militia 75, a Knight 150, a Paladin 225 | §13.4 |
 
 
 ### 18.1 Unused Content in the Original

@@ -31,9 +31,6 @@ pub struct PlayerState {
     pub damage_to_units: u32,
     /// Cumulative HP dealt to buildings.
     pub damage_to_buildings: u32,
-    /// Running maxima, sampled at each score update.
-    pub max_villagers: u16,
-    pub max_markets: u16,
     /// This turn's income, plus random resource events and pickups this turn.
     pub turn_income: u32,
     pub ruins_explored: u8,

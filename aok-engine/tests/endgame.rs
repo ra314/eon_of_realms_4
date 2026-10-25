@@ -33,13 +33,16 @@ fn t(x: u16, y: u16) -> TilePos {
 #[test]
 fn the_requirements_score_example() {
     let mut f = Fixture::new(MAP);
+    // 10 units, 4 of them Villagers; 1 Market (no military score).
     for i in 0..10 {
-        f.unit(UnitKind::Militia, P0, i, 3);
+        let kind = if i < 4 { UnitKind::Villager } else { UnitKind::Militia };
+        f.unit(kind, P0, i, 3);
     }
     for (kind, x) in [
         (BuildingKind::Barracks, 0),
         (BuildingKind::Stable, 1),
         (BuildingKind::Castle, 4),
+        (BuildingKind::Market, 8),
     ] {
         f.building(kind, P0, x, 0);
     }
@@ -50,7 +53,6 @@ fn the_requirements_score_example() {
     }
     let p = &mut f.state.players[0];
     p.damage_to_units = 300;
-    (p.max_villagers, p.max_markets) = (4, 1);
     p.turn_income = 400;
     (p.food, p.gold) = (600, 400);
     p.ruins_explored = 2;
@@ -67,17 +69,17 @@ fn the_requirements_score_example() {
     assert_eq!(
         s,
         Score {
-            military: 1734,
+            military: 1584,
             economy: 1835,
             research: 1356,
             exploration: 4380,
-            total: 2326
+            total: 2288
         }
     );
 }
 
 #[test]
-fn end_turn_records_the_score_and_samples_the_maxima() {
+fn end_turn_records_the_score() {
     let mut f = Fixture::new(MAP);
     f.unit(UnitKind::Villager, P0, 0, 0);
     f.unit(UnitKind::Villager, P0, 1, 0);
@@ -85,9 +87,25 @@ fn end_turn_records_the_score_and_samples_the_maxima() {
     let mut s = GameSession::new(f.state, None);
     s.submit(data(), Command::EndTurn).unwrap();
     let p = &s.state.players[0];
-    assert_eq!(p.max_villagers, 2);
     assert_eq!(p.score_history, vec![p.score]);
     assert!(p.score.total > 0);
+}
+
+/// Economy counts the Villagers and Markets the player has now: losing them lowers it
+/// (DIVERGENCE §18 #31; the original kept the highest counts reached).
+#[test]
+fn economy_counts_live_villagers_and_markets() {
+    let mut f = Fixture::new(MAP);
+    let v = f.unit(UnitKind::Villager, P0, 0, 3);
+    f.unit(UnitKind::Villager, P0, 1, 3);
+    let m = f.building(BuildingKind::Market, P0, 4, 0);
+    let before = compute_score(&f.state, data(), P0).economy;
+    f.state.units.remove(&v);
+    f.state.map.units.remove(&t(0, 3));
+    let one_villager = compute_score(&f.state, data(), P0).economy;
+    assert_eq!(before - one_villager, 183);
+    f.state.buildings.remove(&m);
+    assert_eq!(one_villager - compute_score(&f.state, data(), P0).economy, 320);
 }
 
 /// Moves a Militia onto a Ruin with the given seed; returns the session and the outcome.

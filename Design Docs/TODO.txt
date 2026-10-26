@@ -238,3 +238,6 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
   [ ] Tutorial: a guided first game that teaches the controls, gathering,
       building, training, combat and advancing an age, for players new to the
       game.
+      -> designed in Design Docs/TUTORIAL.md (seven lessons and a guided first
+         match, plus advisor tips in ordinary games); implementation order in
+         its §9.

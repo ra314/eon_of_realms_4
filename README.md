@@ -101,6 +101,7 @@ Key principles:
 | [`Design Docs/REQUIREMENTS.md`](Design%20Docs/REQUIREMENTS.md) | Full requirements: civilizations, ages, map, units, heroes, combat, technology, victory conditions, multiplayer and divergences from the original. |
 | [`Design Docs/ARCHITECTURE.md`](Design%20Docs/ARCHITECTURE.md) | Crate and module layout, state model, command pipeline, modifier stack, event system, serialisation, replays, networking, the Godot boundary, AI module, PRNG and testing strategy. |
 | [`Design Docs/BACKGROUND.md`](Design%20Docs/BACKGROUND.md) | Project history, technology choices, development plan, and the data carried over from an earlier attempt. |
+| [`Design Docs/TUTORIAL.md`](Design%20Docs/TUTORIAL.md) | Tutorial design: the lessons, the advisor, advisor tips in ordinary games, and the engine and frontend work they need. |
 | [`Design Docs/MANUAL.md`](Design%20Docs/MANUAL.md) | The original game's manual, used as a reference for controls and rules. |
 | [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, automated validation against the original game, and frontend work. |
 | `Design Docs/*.csv` | Game data tables (units, heroes, buildings, terrain, techs, ages) dumped from the original ROM. |

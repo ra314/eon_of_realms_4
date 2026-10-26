@@ -304,6 +304,26 @@ fn reward_rounds_sets_the_bonus_pace() {
     }
 }
 
+/// `agent_position` with the seats unshuffled starts the agent in that position and first to
+/// move in every episode.
+#[test]
+fn agent_position_fixes_the_side() {
+    let mut c = config(&["agent", "ai:ave:easy"], 2);
+    c.maps = vec!["hastings".into()];
+    c.age = "castle".into();
+    c.shuffle_seats = false;
+    c.agent_position = Some(0);
+    let mut e = env(&c);
+    for seed in 0..20 {
+        let mut o = e.reset(seed).unwrap();
+        assert_eq!(e.controls()[0], Control::Agent);
+        while !o.done {
+            o = e.step(-1).unwrap();
+        }
+        assert_eq!(o.outcome.unwrap().positions[0], 0, "seed {seed}");
+    }
+}
+
 /// Heroes and civilization bonuses can be switched off; they are on by default.
 #[test]
 fn heroes_and_civ_specials_can_be_switched_off() {

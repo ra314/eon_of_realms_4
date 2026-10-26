@@ -119,6 +119,23 @@ python -m aokrl.ppo --opponent ai:ave:easy,ai:attila:hard,self \
 - `--score-reward W` pays, each decision, `W ×` the change of (own score − the best enemy score) / 1000. Over a match these add up to the final margin, so it is zero-sum: a score both players gain pays nothing.
 - New networks see both players' scores and the match's settings (`--score-globals`, `--mode-globals`, on by default) and use a `--obs-size` grid. `--init` fits an older checkpoint to these: the new inputs get zero weights, so it plays exactly as before until it learns to use them, and the CNN runs on any grid size.
 
+### 7. Stages, each stopped by an evaluation
+
+`aokrl.stages` runs `ppo` stages one after another, each from the previous stage's checkpoint. A stage stops when a checkpoint whose window (each opponent's last 100 training games) is above `--target` also wins more than `--target` of `--eval-games` separate games against each opponent (`evaluate`, sides and turn order random). The window alone crosses the target by luck long before the policy does: it moves about ±8 points over 100 games. Passed checkpoints go to `--saved` with a row in its `README.md`; a saved stage is skipped and a stopped one resumes. This is how the Germania checkpoints below were trained:
+
+```
+python -m aokrl.stages --init runs/saved/arch-feudal-fog-vs-3hard.pt \
+    --stage germania-castle-stage1-vs-attila-hard:germania_attila:ai:attila:hard \
+    --stage germania-castle-stage2-vs-ave-hard:germania_ave:ai:ave:hard \
+    --stage germania-castle-stage3-vs-turtle-hard:germania_turtle:ai:turtle:hard \
+    -- --maps germania_battle --age castle --fog off --blackmap off --victory conquest \
+    --max-rounds 300 --envs 24 --updates 1000 --lr 1e-4 --critic-warmup 20 --target-kl 0.02 \
+    --ent-coef 0.003 --anchor-coef 0.05 --anchor-decay 1.0 --score-reward 0.25 \
+    --survival-reward 0.5 --speed-reward 0.5 --reward-rounds 60
+```
+
+`--agent-side N` and `--no-shuffle-seats` train one case only: the agent always starting on side N, and always moving first.
+
 ### Hardware and time
 
 | Measured on 4 CPU cores | Default network (64 ch × 4 blocks) | `--channels 32 --blocks 2` |
@@ -189,6 +206,33 @@ What these runs taught:
 1. **The score is a fair stand-in for winning from mid-game on.** In 60 scripted games, the score leader at round 10 won 54% of conquest games, at round 30 84%, at round 40 91%.
 2. **Pure self-play never discovered fighting.** In a symmetric game, attacking first costs the attacker (counterattacks, 75 points per unit lost) and both copies settle on not attacking.
 3. **An action the policy stops trying cannot come back.** The probability of choosing an attack when one was legal: a fresh network 5.8%, `score_scratch` at update 25 8%, at update 425 1.4%, `battle_mix_v2` at update 200 0.004%. Early clumsy attacks lost units and were punished, which pushed the probability down 300-fold, until PPO saw about one attack every 15–20 updates: too rare to learn when one pays. Hence the fresh restart against varied, attacking opponents from the start.
+
+### Fourth trial (2026-10-25/26): one opponent at a time on `germania_battle`
+
+`Maps/germania_battle.txt` (`tools/make_germania_battle.py`) is Germania's terrain with the same 17-unit Castle Age army for each side, in formation on open ground across the middle: no villagers, heroes, buildings or resources. In hard-AI mirror matches the sides split about evenly (Ave 53/47, Attila 44/54 of 100); turn order decides far more (Ave wins 97% moving second, Attila 93% moving first). From `arch-feudal-fog-vs-3hard`, `aokrl.stages` trained against Attila, then Ave, then Turtle (hard), with fog of war and blackmap off, then the same three with them on; each stage stopped on a 400-game evaluation above 90%.
+
+| Stage (`runs/saved/germania-castle-…`) | Updates | Evaluation |
+|---|---|---|
+| `stage1-vs-attila-hard` | 348 (98 of them north and first to move only) | 91% |
+| `stage2-vs-ave-hard` | 50 | 93% |
+| `stage3-vs-turtle-hard` | 80 | 92% |
+| `fog-stage4-vs-attila-hard` | 50 | 93% |
+| `fog-stage5-vs-ave-hard` | 30 | 90.3% |
+| `fog-stage6-vs-turtle-hard` | 60 | 92% |
+
+The last, 400 games per row (win / loss / draw, %):
+
+| | Attila hard | Ave hard | Turtle hard |
+|---|---|---|---|
+| fog and blackmap on | 95 / 5 / 0 | 94 / 6 / 0 | 92 / 7 / 2 |
+| off | 98 / 2 / 0 | 99 / 1 / 0 | 94 / 5 / 1 |
+
+What it taught:
+
+1. **One opponent at a time, then the next, does not forget.** Training against Turtle last left the policy better against Attila and Ave than their own stages had.
+2. **The training window overstates.** Stopping at the first window above 90% kept a lucky stretch: one checkpoint showed 94% in its window and won 77% of the same case over 113 evaluation games. Hence the evaluation gate.
+3. **Its weak case is moving first from the north with fog on**, 81–86% against all three; every other case is 92–100%.
+4. **Checkpoints from before the seat fix of 2026-10-25** trained almost only from start position 0 (see the fix in `src/env.rs`, `shuffled_seats_vary_the_side_and_the_turn_order`); the Germania runs are after it.
 
 ## The environment
 
@@ -261,6 +305,7 @@ All keys are optional. They are passed as a dict to `aokrl.VecEnv(config, num_en
 | `score_potential` | false | Take the score reward back at the match's end (`--score-potential`). |
 | `score_globals`, `mode_globals` | false, false | Append the score and match-settings features to the globals. |
 | `shuffle_seats` | true | Rotate seats each episode, so the agent moves first or second and starts on either side, independently. |
+| `agent_position` | none | Start the first agent seat in this position (0-based): `reset` redraws the match until it does (`--agent-side N`, 1-based). With `shuffle_seats` off the agent also always moves first (`--no-shuffle-seats`). |
 
 ## The network (`aokrl/model.py`)
 
@@ -294,6 +339,6 @@ The encoder already lives in the Rust crate for this reason.
 | `src/python.rs` | The Python module (feature `python`). |
 | `tests/env.rs` | Rust tests: random and expert episodes, self-play determinism, shaping, the score reward, mixed settings and per-map ages, auto-reset. |
 | `examples/episode_stats.rs` | Decisions per game, actions per decision, expert coverage and speed: `cargo run --release -p aok-rl --example episode_stats`. |
-| `python/aokrl/` | `env.py`, `model.py`, `collect.py`, `bc.py`, `ppo.py`, `evaluate.py`. |
+| `python/aokrl/` | `env.py`, `model.py`, `collect.py`, `bc.py`, `ppo.py`, `evaluate.py` (with results per map, side and turn order), `stages.py`. |
 | `python/tests/test_smoke.py` | The end-to-end smoke test. |
 | `NETWORK.md` | The proposed network redesign. |

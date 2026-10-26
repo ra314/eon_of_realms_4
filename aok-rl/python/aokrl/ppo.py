@@ -112,6 +112,10 @@ def main(argv=None):
     p.add_argument("--fog", default="on", help="fog of war: on, off or random (per episode)")
     p.add_argument("--blackmap", default="on", help="blackmap: on, off or random (per episode)")
     p.add_argument("--heroes", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--shuffle-seats", action=argparse.BooleanOptionalAction, default=True,
+                   help="rotate seats each episode; --no-shuffle-seats keeps the agent first to move")
+    p.add_argument("--agent-side", type=int, default=0,
+                   help="start the agent on this side (1-based starting position); 0: any")
     p.add_argument("--civ-specials", action=argparse.BooleanOptionalAction, default=True,
                    help="civilization bonuses; with --no-heroes too, the civilizations play alike")
     p.add_argument("--obs-size", type=int, default=32, help="version 1: observation grid; maps must fit in it")
@@ -178,6 +182,8 @@ def main(argv=None):
         "fog_of_war": args.fog,
         "blackmap": args.blackmap,
         "heroes": args.heroes,
+        "shuffle_seats": args.shuffle_seats,
+        "agent_position": args.agent_side - 1 if args.agent_side > 0 else None,
         "civ_specials": args.civ_specials,
     }
     if args.expert_coef > 0:

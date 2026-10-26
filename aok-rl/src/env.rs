@@ -106,6 +106,9 @@ pub struct EnvConfig {
     /// Rotate the seats by a random amount each episode, so an agent seat does not always
     /// move first (civilizations stay with their seat number).
     pub shuffle_seats: bool,
+    /// The starting position (0-based) of the first agent seat; `reset` redraws the match
+    /// until it starts there. None: any.
+    pub agent_position: Option<u8>,
 }
 
 impl Default for EnvConfig {
@@ -144,6 +147,7 @@ impl Default for EnvConfig {
             score_globals: false,
             mode_globals: false,
             shuffle_seats: true,
+            agent_position: None,
         }
     }
 }
@@ -184,6 +188,7 @@ struct Settings {
     score_potential: bool,
     extras: Extras,
     shuffle_seats: bool,
+    agent_position: Option<u8>,
 }
 
 /// A match setting that is on, off, or drawn for each episode.
@@ -347,6 +352,7 @@ impl EnvConfig {
                 mode_globals: self.mode_globals,
             },
             shuffle_seats: self.shuffle_seats,
+            agent_position: self.agent_position,
         })
     }
 }
@@ -503,6 +509,22 @@ impl Env {
     /// Starts an episode from `seed` (map, civilizations, the match's dice) and runs to the
     /// first agent decision.
     pub fn reset(&mut self, seed: u64) -> Result<Observation, String> {
+        // With `agent_position`, redraw the match from derived seeds until the first agent seat
+        // starts there; the start positions are drawn inside the engine's setup.
+        let mut s = seed;
+        for _ in 0..64 {
+            self.set_up(s)?;
+            let agent = self.controls.iter().position(|c| *c == Control::Agent);
+            match (self.settings.agent_position, agent) {
+                (Some(want), Some(i)) if self.positions[i] != want => s = splitmix64(s ^ 0xA6E7),
+                _ => return self.advance(),
+            }
+        }
+        Err(format!("no match in 64 draws starts the agent in position {:?}", self.settings.agent_position))
+    }
+
+    /// Sets up the match of `seed`: seats, map, settings, the engine state and the AIs.
+    fn set_up(&mut self, seed: u64) -> Result<(), String> {
         let s = &self.settings;
         let n = s.controls.len();
         // Hashed, not XORed: xorshift is linear, so a generator seeded with `seed ^ c` draws the
@@ -592,7 +614,7 @@ impl Env {
         self.decision = None;
         self.stats = Stats::default();
         self.state = Some(state);
-        self.advance()
+        Ok(())
     }
 
     /// Plays action `action` of the current decision (−1: the expert's choice) and runs to the

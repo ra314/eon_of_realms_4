@@ -58,6 +58,7 @@ def main(argv=None):
 
     wins = losses = draws = 0
     rounds, margins, stats = [], [], {}
+    by_case = {}  # (map, starting side, turn order) -> [wins, losses, draws]
     obs = env.reset()
     seat = [o["seat"] for o in obs]
     while wins + losses + draws < args.episodes:
@@ -65,12 +66,11 @@ def main(argv=None):
             end = o["ended"]
             if end is not None:
                 w = end["winner"]
-                if w is None:
-                    draws += 1
-                elif w == seat[i]:
-                    wins += 1
-                else:
-                    losses += 1
+                r = 2 if w is None else (0 if w == seat[i] else 1)
+                wins, losses, draws = wins + (r == 0), losses + (r == 1), draws + (r == 2)
+                order = "first" if seat[i] == 0 else "second"  # seat 0 moves first
+                case = (end["map"], f"side {end['positions'][seat[i]] + 1}", order)
+                by_case.setdefault(case, [0, 0, 0])[r] += 1
                 rounds.append(end["rounds"])
                 sc = end["scores"]
                 margins.append(sc[seat[i]] - max(x for k, x in enumerate(sc) if k != seat[i]))
@@ -89,6 +89,9 @@ def main(argv=None):
     print(f"{n} episodes vs {args.opponent}: {wins} wins, {losses} losses, {draws} draws; "
           f"points {points:.3f} ± {margin:.3f}; mean {np.mean(rounds):.1f} rounds; "
           f"mean score margin {np.mean(margins):+.0f}")
+    for case, (cw, cl, cd) in sorted(by_case.items()):
+        k = cw + cl + cd
+        print(f"  {' '.join(case)}: W {cw / k:.0%} L {cl / k:.0%} D {cd / k:.0%} ({k} games)")
     print("stats:", stats)
 
 

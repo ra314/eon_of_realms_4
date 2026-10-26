@@ -37,13 +37,13 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 29);
+    assert_eq!(MAPS.len(), 30);
     let new: Vec<&str> = MAPS
         .values()
         .filter(|m| !m.legacy)
         .map(|m| m.id.as_str())
         .collect();
-    assert_eq!(new, ["bastion", "proving_grounds"]);
+    assert_eq!(new, ["bastion", "germania_battle", "proving_grounds"]);
 }
 
 #[test]

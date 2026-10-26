@@ -1,8 +1,8 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Tutorial Design
-**Version:** 1.0 | **Status:** Proposed; not implemented
+**Version:** 1.1 | **Status:** Proposed; not implemented
 
-**Companion documents:** `REQUIREMENTS.md`, `ARCHITECTURE.md` (§22 Campaign System), `ROM Findings/game_text.md` (the original's tutorial lines, ids 1049–1774)
+**Companion documents:** `REQUIREMENTS.md`, `ARCHITECTURE.md` (§22 Campaign System)
 
 ---
 
@@ -23,487 +23,421 @@
 
 ## 1. Goals & Scope
 
-A new player should be able to open the game, choose **Tutorial**, and in about an hour know enough to play and finish a freeplay match against an Easy AI.
+Teach every mechanic of the base game, quickly enough that a new player finishes the core lessons in about half an hour and a strategy veteran in about ten minutes. Afterwards the player can win a freeplay match against an Easy AI.
 
-**Taught:** the controls (camera, selection, moving, undo, confirming, Tab, End Day), terrain, Blackmap and Fog of War, combat and the battle preview, unit types and counters, heroes and hero powers, building a town, income, training, the unit cap, repair, research, advancing an age, the Market and trading, Monks and relics, merging, siege, capturing towns and Farms, and the victory conditions.
+**Taught:** camera and controls, moving, terrain, Blackmap and Fog of War, pickups and Ruins, combat and the battle preview, unit types and counters, ribbons, heroes and hero powers, Town Centers, construction, income, trading, town buildings, training, the unit cap, repair and demolish, research, advancing an age, the Market and hiring, Towers, Monks, relics, conversion, merging, siege, Castles, capturing towns and Farms, and the victory conditions.
 
-**Not taught** (players find these in the setup menu, the Great Library or `README.md`):
+**Not taught** (found in the setup menu and the Great Library):
 
-- The garrison bonus (REQUIREMENTS.md §18 #17) and the naval mode (§17), as asked.
-- The other optional rules: building attacks (§9.6), Town Center walls (§5.12), Joan's conversion (§10.4), the wrapping map (§4.5), bonus units (§5.2a). Every lesson plays with them off.
-- Random events (§12.1). They are off in every lesson so each lesson plays the same way every time; the final match turns them on and the advisor explains the first one that fires (§6).
+- The garrison bonus (REQUIREMENTS.md §18 #17) and the naval mode (§17).
+- The other optional rules: building attacks, Town Center walls, Joan's conversion, the wrapping map, bonus units. They are off in every lesson.
 - Hotseat, online play, Claude seats, saves and replays.
-- Civilization differences beyond a one-line mention. The lessons play as the Franks with Joan of Arc, as the original's tutorial did.
 
-The original's tutorial was the first Franks campaign (REQUIREMENTS.md §13.1): a story mission series with an advisor who offers to explain each topic as it comes up. This design keeps that advisor and reuses its lines where they still hold, but splits the teaching into short, self-contained lessons, so a player can replay one topic without replaying a campaign, and the real campaigns stay free to be story missions.
+The tutorial is not a remake of the original's tutorial campaign. It borrows its setting (Joan of Arc, the Franks) and nothing else. Text describes this game's rules.
 
 ---
 
 ## 2. Principles
 
-- **Learn by doing.** Every lesson is a real match on the real engine. The player issues every command; the tutorial never plays a turn for them.
-- **Soft guidance, never hard locks.** The frontend never decides what is legal (ARCHITECTURE.md §13.1), and the tutorial does not either: it never hides or disables an action the engine offers. It points at the next step, and if the player does something else, the advisor adapts (as the original's *"So, you've decided to build a Town Upgrade building before finding a source of income? It's not the order I would suggest, but…"*, line 1298). A lesson whose objectives the player can no longer meet offers a restart.
-- **One idea at a time.** Each step introduces at most one new control or rule, then gives the player something to do with it.
-- **Short.** Core lessons take 5–10 minutes and 3–6 days. Advisor text is at most two sentences per box.
-- **Skippable.** Every lesson can be played from the menu at any time; completion unlocks nothing that matters. Advisor boxes can be skipped, and a lesson's explanations can be turned off to play it as a plain scenario.
-- **Deterministic.** Each lesson has a fixed seed, fixed starting state and scripted opponents, so the battle previews, the enemy's moves and the advisor's timing are the same for every player, and each lesson can be tested headlessly (§8).
-- **Data, not code.** Lessons are missions in the campaign format (ARCHITECTURE.md §22): a map, a `MissionConfig`, objectives and a dialog file. Adding or changing a lesson is a data edit.
-- **Truthful to this game.** Text describes this clone's rules, not the original's where they differ (§7.6 lists the original lines that must not be reused).
+- **Learn by doing.** Every lesson is a real match on the real engine. The player issues every command.
+- **Concise.** One line per advisor box, about 20 words at most. Details go behind **More**, never in the main line.
+- **Skippable at every level.** A single key skips a line, a button skips a lesson's dialogue, and veterans can skip whole lessons (§3.2). No dialogue ever blocks play.
+- **Soft guidance, no locks.** The frontend never decides what is legal (ARCHITECTURE.md §13.1), and the tutorial does not either. It points at the next step; it never hides or disables an action.
+- **One idea per step.** Each step introduces one control or rule and gives the player something to do with it.
+- **Deterministic.** Fixed seeds, fixed starts and scripted opponents, so every player sees the same lesson and each lesson can be tested headlessly (§8).
+- **Data, not code.** Lessons are missions in the campaign format (ARCHITECTURE.md §22). Changing a lesson is a data edit.
 
 ---
 
 ## 3. Structure
 
-Five core lessons cover what the TODO item asks for (controls, gathering, building, training, combat, advancing an age). Two advanced lessons cover the rest of the core rules. A final guided match ties them together.
+### 3.1 Lessons
 
 | # | Lesson | Teaches | Age | Days | Wins when |
 |---|--------|---------|-----|------|-----------|
-| 1 | The Road to Chinon | Camera, selecting, moving, undo, confirm, Tab, End Day, terrain move costs, Blackmap, Fog of War, sight from high ground, pickups | Dark | 3–4 | Joan reaches the castle gate |
-| 2 | Bandits on the Road | Attacking, the battle preview, counterattacks, damage scaling with HP, ranged attacks, terrain defense, unit types and counters, the hero, ribbons | Feudal | 3–5 | Every bandit is defeated, Joan alive |
-| 3 | A Town Is Born | Villagers, the Town Center, construction, Mills, Farms, Mines, income, trading | Dark | 4–5 | TC, Mill, 2 Farms and Mine are built |
-| 4 | Call to Arms | Town buildings, training, newly trained units, the unit cap, Villager training, raids, repair | Dark | 5–6 | Raiders defeated |
-| 5 | A New Age | Research, the one-research-per-day rule, cancelling, the Age Up requirements, promotion, new buildings, the Market, Towers | Dark → Feudal | 5–6 | Feudal Age reached and a Feudal building built |
-| 6 | The Maid's Gifts *(advanced)* | Hero powers, Monks (heal, convert), relics, merging | Castle | 4–6 | Relic delivered, patrol defeated |
-| 7 | Taking Beaugency *(advanced)* | Siege units, Tower defense, destroying a TC, white flags, capturing a town and Farms | Castle | 5–7 | The enemy town is captured |
-| 8 | Your First Campaign | Everything, in a full match against Easy Turtle, with milestones and tips | Dark | 30–60 | Conquest |
+| 1 | The Road to Chinon | Camera, select, move, undo, confirm, Tab, End Day, terrain costs, Blackmap, Fog of War, high ground, Goats, Coins, Ruins | Dark | 3 | Joan reaches Chinon |
+| 2 | Bandits | Attacking, battle preview, counterattacks, damage scaling with HP, ranged attacks, terrain defense, unit counters, the hero, ribbons | Feudal | 3–4 | Every bandit is defeated |
+| 3 | A Town | Villagers, Town Center placement, construction, Mill, Farms, Mine, income, trading | Dark | 4 | TC, Mill, 2 Farms and Mine built |
+| 4 | Call to Arms | Town buildings, training, newly trained units, Villagers, the unit cap, a raid, repair, demolish | Dark | 5 | Raiders defeated |
+| 5 | A New Age | Research, cancelling, Age Up, promotion, Feudal buildings, Market trade and hiring, Towers | Dark → Feudal | 5 | Feudal Age and a Feudal building |
+| 6 | Faith *(advanced)* | Hero powers, Monks (heal, convert), relics, merging | Castle | 4–5 | Relic in the Church, patrol defeated |
+| 7 | Siege *(advanced)* | Siege units, Tower defense, Castles and unique units, destroying a TC, white flags, capturing a town and Farms | Castle | 5–6 | Enemy town captured |
+| 8 | First Match | Everything, on High Pass against Easy Turtle, with a milestone checklist; victory conditions | Dark | 30+ | Conquest |
 
-Lessons unlock in order 1 → 5, then 6, 7 and 8 together. The unlock is advice, not a gate: a **Play any lesson** toggle in the Tutorial menu unlocks all.
+Lessons 1–5 are the core. All lessons are open from the start; ticks show which are done. The Tutorial screen suggests the next one.
 
-**Menu.** The main menu gains a **Tutorial** button above **New Game**. On the first launch (no profile, §7.5), the menu shows a one-line banner, *"New to Eon of Realms? Start the tutorial."*, with **Start** and **Dismiss**. The Tutorial screen lists the lessons with a tick for each one completed, its length, and a one-line summary.
+### 3.2 Paths through the tutorial
 
-**Ending a lesson.** On winning: a results card with the objectives ticked, the bonus objectives, and **Next lesson** / **Replay** / **Tutorial menu**. On failing (Joan dies, or the lesson becomes impossible, §7.3): the advisor says what went wrong in one line, then **Retry from the start** / **Retry from this morning** (the auto-save at the start of the current day, ARCHITECTURE.md §10.2) / **Tutorial menu**.
+On first opening the Tutorial screen, one question:
+
+> **Have you played turn-based strategy games before?** · **New to them** · **Yes, show me what's different**
+
+- **New to them:** full lessons, advisor on.
+- **Yes:** the advisor runs in **brief mode** (§4.3) and the screen leads with **Rules at a glance**: one page, under a minute to read, of what this game does differently from most of the genre:
+  - One move and then one action per unit per day; a moved unit cannot act after selecting another.
+  - Melee attacks need a side-by-side enemy; diagonals don't count. Attackers strike first; damage scales with the striker's health.
+  - Income arrives at the start of your day, from buildings only; damaged buildings earn less.
+  - Buildings take a day to build, and the Villager must stay on the site.
+  - Town buildings go beside a Town Center; Towers on its corners.
+  - One research a day, finished next morning; Age Up uses it.
+  - The unit cap grows with income.
+  - New units arrive at half health and act next day.
+
+  Each line links to the lesson that covers it. A veteran can read this, play lesson 8, and use advisor tips (§6) for the rest.
+
+The answer can be changed on the Tutorial screen at any time.
+
+### 3.3 Menu and lesson end
+
+- The main menu gains **Tutorial** above **New Game**. The first launch shows a dismissible banner: *"New here? Try the tutorial."*
+- Each lesson opens with a card: its title, one line on what it teaches, its objectives, and **Start** / **Start without advisor**.
+- **Win:** objectives ticked, then **Next** / **Replay** / **Menu**.
+- **Lose** (Joan dies, or a lesson can no longer be won): one line on why, then **Retry** / **Retry from this morning** (the day's auto-save, ARCHITECTURE.md §10.2) / **Menu**.
 
 ---
 
 ## 4. The Advisor
 
-### 4.1 Who
+### 4.1 Box
 
-Jean de Metz, Joan's companion in the original campaign, speaks to "Joan" (the player) in lessons 1–7. In the final match he speaks to the player by title ("my lord"). A portrait asset key per speaker; enemy taunts (lines 1191, 1377) use the enemy commander's portrait.
-
-### 4.2 Advisor box
-
-A panel at the bottom left of the map, above the message log, that never covers the side panel or the top bar:
+One advisor, Joan's captain, in a small panel at the bottom left of the map. It never covers the side panel or the top bar, and the map stays usable while it is open.
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│ [portrait]  Jean de Metz                                 │
-│             To attack, move next to an enemy. Diagonals  │
-│             don't count.                                 │
-│                                   [Explain]  [Next ▸]    │
-└──────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────┐
+│ [portrait] Move next to an enemy to attack.       │
+│            Diagonals don't count.  [More] [▸] [»] │
+└───────────────────────────────────────────────────┘
 ```
 
-- **Next** (or Space/Enter) advances; the map stays fully usable while the box is open, except during a *modal* line (§4.4).
-- **Explain** appears on an *offer* line (the original's *"Would you like me to explain Terrain for you?"*). It plays the topic's detail lines; **Next** skips them. The detail is also kept under the topic's name in a **Help** list in the game menu (Esc), so it can be read again (the original's *"Do you want me to repeat that?"*).
-- **Hide** (×) collapses the box to a small portrait button; the current step's hint stays in the status line.
-- Text is plain, with control names in bold and game terms capitalised the way the HUD writes them (**End Day**, Town Center, Fog of War).
+- **▸** (or Space, Enter, or a click on the box) shows the next line.
+- **More** appears only when a step has detail. The detail is one to three lines, read on demand.
+- **»** (or Shift+Space) skips the rest of the lesson's dialogue. Objectives and coach marks stay, so the lesson becomes a plain checklist.
+- **×** hides the box until the next step.
+- Completing a step's task skips its remaining lines. Doing something before being asked skips that step silently.
+- Every line seen is kept in the game menu's **Help** list.
 
-### 4.3 Coach marks
+### 4.2 Coach marks
 
-A step can point at things:
+A step can point at tiles (a pulsing outline, with an edge arrow when off screen) or at a HUD control (an outline around a button or panel). The camera pans to a tile mark once when the step starts. Marks clear when the step completes.
 
-- **Tiles:** a pulsing outline on one or more tiles, plus an arrow at the map edge pointing to it when it is off screen. The camera pans to it once when the step starts (REQUIREMENTS.md §16.5 behaviour otherwise unchanged).
-- **HUD controls:** a pulsing outline around a top-bar button (End Day, Age Up, Trade, Scores, Next Unit), a side-panel action button (by its command type, e.g. the first `BuildBuilding` with kind `MILL`), or a panel (the top bar's food and gold, the message log, the battle preview).
+### 4.3 Brief mode
 
-Coach marks clear when the step's condition is met or the step is skipped.
+For veterans (§3.2) and anyone who toggles it in the game menu: steps marked *basic* are dropped (camera, selection, End Day and other genre conventions), and the rest show their line only, without waiting for the task. A lesson in brief mode is mostly its objective list with a line where this game's rules are unusual.
 
 ### 4.4 Steps
 
-A lesson's script is a list of steps. Each step has a **when** (the trigger that starts it), the lines to say, optional coach marks, and an optional **until** (the condition that completes it and starts the next step). A step without **until** completes when its last line is dismissed. A *modal* step dims the map and blocks input until dismissed; it is used only for lesson intros and the results (one per lesson at most otherwise).
-
-Alongside the main sequence, a lesson has **reactive steps**: they fire once when their trigger is seen at any time (the player damaged a unit, the player tried to end the day with units still ready, a unit was killed). They interrupt nothing: if a main step is showing, a reactive one queues behind it.
-
-**Nudges.** If a main step's **until** has not been met after the player has made a set number of other commands, or tried to end the day, the advisor repeats the hint once in other words (the original's *"Why aren't you Training units? Do you need me to explain Training again?"*, line 1093). Ending the day is never blocked; a step only notes it.
-
-**Skipping ahead.** If a step's **until** is already true when it would start (the player built the Mill before being asked), the step is skipped and, when the script provides one, an acknowledgement line plays instead (*"I see you've already begun Training military units. Nevertheless…"*, line 1092).
+A lesson script is a list of steps. Each has a trigger that starts it, one or two lines, optional **More** lines, optional coach marks, and an optional condition that completes it. Some steps are *reactive*: they fire once, whenever their trigger is seen (the first time a unit is damaged, the unit cap is reached). If a step's task is slow to come, the advisor repeats its hint once in other words. Ending the day is never blocked.
 
 ---
 
 ## 5. Lessons
 
-Each lesson lists its map, setup, objectives and script. Script lines in quotes are the advisor's; a number in brackets is the original line the text comes from, rewritten for mouse and keyboard where needed. Unquoted beats are summaries to be written up in the dialog file. Maps are hand-made, small (≤ 26 × 18), point-of-interest dense, and live in `Maps/tutorial/` (§7.4). Sketches are indicative.
-
-Opponents are **scripted** (§7.2) unless stated: their units *Hold* (never move; counterattack only, as any unit does), *Guard* (attack any player unit in range without moving) or *Advance* (walk to a target and attack what they meet).
+Lines in quotes are the advisor's text, final or near-final. Steps marked *(basic)* are dropped in brief mode. Maps are hand-made, at most 24 × 16, in `Maps/tutorial/` (§7.4). Opponents are scripted (§7.2): units *Hold* (never act, but counterattack), *Guard* (attack what is in range without moving) or *Advance* (walk to a target and attack what they meet).
 
 ### Lesson 1 — The Road to Chinon
 
-**Teaches:** panning (WASD, arrows, right/middle drag), zoom (wheel), selecting (left click), the blue move tiles and path, move costs by terrain, Undo Move, Confirm, units greying out, Tab, End Day, the enemy's turn, Blackmap, Fog of War, sight from hills, the side panel's terrain info, Goats and Coins.
+**Map** (24 × 12): a road from Joan's camp in the west to Chinon in the east. Forest and a hill north of the road, swamp and a river with a ford to the south. A Goat and Coins one tile off the road; a Ruin on the hill.
 
-**Map** (24 × 12): a road from Joan's camp in the west to Chinon's gate in the east. North of the road, forest and a hill; south, swamp and a ford over a river. A Goat in a forest clearing and Coins on the hill, one tile off the best route each. Chinon's gate is a friendly Castle (owned by a passive ally, team shared with the player) in the east, 3 days' road travel away for Joan.
+**Setup:** Franks, Dark Age; Joan and 2 Militia. Blackmap and Fog of War on. Chinon is a Castle owned by a **dormant allied player** on the player's team (§7.1). A dormant enemy has one Militia far behind the river, out of reach; it keeps the match from ending and hints at lesson 2. The mission seed makes the Ruin give gold.
 
-```
-  ~~~~~~~~ FFFF  HH  FFFF          ~~~~~~
-  J  M     ====================== ==  [C]
-  M  ~~~~ SSSS   ~~~~ford~~~       ~~~~~~
-```
+**Objectives:** Bring Joan next to Chinon. Joan must survive. *Bonus:* collect the Goat, the Coins and the Ruin.
 
-**Setup:** Franks, Dark Age, Joan + 2 Militia. Blackmap and Fog of War on. The player's ally owns Chinon (it keeps the player's team in the match and shows them a building that is theirs to reach). One dormant enemy player with a single Militia far off the road in the Blackmap behind the river (a hint for lesson 2; it never moves).
+**Steps:**
 
-**Objectives:** *Bring Joan to Chinon's gate* (`ReachArea`, the two tiles in front of the Castle). *Joan must survive* (`UnitSurvives`). **Bonus:** *Pick up the Goat and the Coins.*
+1. *(basic)* "Pan with WASD or the arrow keys, or drag with the right mouse button. Zoom with the wheel." Until: camera moved.
+2. *(basic)* Mark Joan. "Click Joan. Blue tiles show where she can move." Until: Joan selected.
+3. *(basic)* "Click a blue tile to move." Until: Joan moved.
+4. "Undo Move takes it back. Confirm, or selecting another unit, makes it final." Until: a move confirmed.
+5. "Each unit gets one move and one action a day. Grey units are done." *More:* "A unit can act only where its move ends, or instead of moving."
+6. Mark a forest tile. "Roads cost 1 move point, plains 2, forest and hills 3. Hover a tile to see its stats." *More:* "Terrain also changes defense, sight and archers' range."
+7. *(basic)* "Tab selects the next unit that can still act." 
+8. *(basic)* Mark **End Day**. "End Day when you're done. The enemy moves, then a new day starts." Until: day 2.
+9. Day 2. "Black is unexplored. Grey haze is Fog of War: you see the land, but not the units on it."
+10. Mark the hill. "Hills add sight. Mountains add more." Until: a unit on the hill.
+11. *Reactive, first pickup in sight:* "Stop on a Goat for 100 food, on Coins for 100 gold."
+12. *Reactive, Ruin in sight:* "Ruins hold a random reward, or a surprise. Stop a unit on one to explore it."
+13. *Reactive, unit selected beside the river:* "Rivers are crossed only at fords and bridges."
+14. Win: "Chinon. Well ridden."
 
-**Script:**
+### Lesson 2 — Bandits
 
-1. *Intro (modal).* "Joan, the Dauphin awaits you at Chinon. Let's go, the road starts here." A two-line introduction of the screen: the map, the top bar (day, age, food, gold, units), the side panel.
-2. *Camera.* "Look around: **W A S D** or the **arrow keys** pan, the **mouse wheel** zooms, and you can drag with the **right mouse button**." Until: the camera moved and zoomed.
-3. *Select.* Coach mark on Joan. "**Left-click** your unit to select it. The blue tiles show how far it can move." [1482–1483] Until: Joan selected.
-4. *Move.* "Click a blue tile to move there. The arrow shows the path." [1499–1500] Coach mark on a road tile 3 east. Until: Joan moved.
-5. *Undo and confirm.* Coach mark on **Undo Move**. "Changed your mind? **Undo Move** puts Joan back. When you're happy, **Confirm**, or just select another unit." [1495–1496] Until: a move confirmed.
-6. *Grey.* "Once a unit has done its part for the day it turns grey, and can't act again until tomorrow." [1463–1464]
-7. *Terrain cost.* Select a Militia beside the forest. "Notice how much less ground it covers in the forest. Roads cost 1 move point a tile, plains 2, forest and hills 3." [1457–1458] **Explain** → terrain detail (move cost, defense, range, sight; hover any tile to see it in the side panel) [1538–1546].
-8. *Tab.* "Press **Tab** to jump to a unit that can still act." Until: every unit is grey, or the player pressed End Day.
-9. *End Day.* Coach mark on **End Day**. "When everyone has moved, **End Day**. Your enemies make their moves, then a new day begins." [1466–1470] Until: the next day starts.
-10. *Blackmap (on day 2, first time Blackmap is in view).* "The darkness ahead is the Blackmap: land no one has seen yet. Your units push it back as they move." [1512–1513, 1518–1519] **Explain** → Fog of War: "Ground you've seen but can't see now is in Fog of War. You see the land, but not who is standing on it." [1515–1516, 1524]
-11. *High ground.* Coach mark on the hill. "A unit on a hill sees further. Try it." [1507–1508, 1517] Until: a unit stands on the hill (reveals the Coins).
-12. *Pickups (reactive, first time a Goat or Coins is in sight).* "A stray Goat! Stop a unit on it for 100 food. Coins give 100 gold." (REQUIREMENTS.md §4.4)
-13. *The river (reactive, a unit selected next to the river).* "Rivers can only be crossed at fords and bridges."
-14. *Arrival.* Joan reaches the gate: "You ride well for a peasant." [1474] Win.
+**Map** (20 × 14): a valley road. Bandit Militia on the forest edge north of the road, a bandit Archer on a hill, 2 bandit Scout Cavalry on the plains south, a bandit Barracks at the east end.
 
-### Lesson 2 — Bandits on the Road
+**Setup:** Franks, Feudal Age. Joan, 2 Men-at-Arms, 2 Archers, 1 Spearman, 1 Scout Cavalry. Fog of War on, no Blackmap. Bandits: Militia and Archer *Guard*; Scout Cavalry *Advance* on the player's Archers from day 2.
 
-**Teaches:** the red attack tiles, cardinal adjacency, the battle preview, attacker strikes first, counterattack, damage scaling with HP, ranged units and no counterattack beyond range, terrain defense, unit categories and counters (Spearmen vs Cavalry, Cavalry vs Archers and Infantry, Infantry vs buildings and siege), the hero as a unit to protect, the enemy's turn and the message log's attack messages, veteran ribbons.
+**Objectives:** Defeat every bandit. Joan must survive. *Bonus:* destroy the Barracks; lose no units.
 
-**Map** (20 × 14): a road through a valley. Bandit Militia hold the forest edge north of the road; a bandit Archer on a hill; two bandit Scout Cavalry on the open plains to the south; a bandit camp (a Barracks, for the Infantry-vs-buildings beat) at the east end.
+**Steps:**
 
-**Setup:** Franks, Feudal Age (so Archers and Spearmen exist; Joan uses her Feudal stats). Player: Joan, 2 Men-at-Arms, 2 Archers, 1 Spearmen, 1 Scout Cavalry. No Blackmap; Fog of War on. Bandits (an enemy player): 3 Militia (Guard), 1 Archer on the hill (Guard), 2 Scout Cavalry (Advance toward the player's Archers from day 2), Barracks. Units are placed so that each beat below has an obvious first target.
+1. Mark a Man-at-Arms and its target. "Move next to an enemy: it turns red. Diagonals don't count." Until: preview opened.
+2. Mark the preview. "The preview shows both units' health after the fight. Check it before every attack." *More:* "It counts terrain, technology, abilities and ribbons. Cancelling costs nothing." Until: attack done.
+3. "The attacker strikes first, then the defender strikes back."
+4. "Units hit as hard as their health allows. A wounded enemy is a weak one."
+5. Mark an Archer. "Archers shoot from 2 or 3 tiles. Melee units can't strike back from there." Until: a ranged attack.
+6. *Reactive, preview against a unit on forest or hills:* "Forest and hills give defenders +20% defense. Archers on hills get +1 range."
+7. *Reactive, first own unit attacked:* Mark the message log. "The log lists attacks on your units during the enemy's turn."
+8. Day 2, Scout Cavalry advance. "Cavalry beat archers and infantry. Spearmen beat cavalry, and strike first against them." *More:* "Infantry are good against buildings and siege. Each unit's abilities are in the side panel."
+9. *Reactive, Joan selected:* "Joan is your hero: strong, but if she falls, the lesson is lost."
+10. *Reactive, first ribbon:* "Three battles earn a ribbon: +15% attack and defense. Up to three."
+11. *Reactive, Barracks in sight:* "Swordsmen wreck buildings; archers and cavalry barely scratch them."
 
-**Objectives:** *Defeat every bandit* (`DestroyAllUnits`). *Joan must survive.* **Bonus:** *Burn the bandit camp* (`DestroyBuilding`). *Lose no units.*
+### Lesson 3 — A Town
 
-**Script:**
+**Map** (22 × 16): open plains for a Town Center (marked), Wheat 3 tiles west with plains around it, gold on a hill 4 tiles north-east.
 
-1. *Intro (modal).* "Joan, stay back! Burgundian thugs have been spotted ahead… but these soldiers will fight for you." [1592–1593, 1647]
-2. *First attack.* Coach marks on a Man-at-Arms and the Militia it can reach. "Move a unit next to an enemy, beside it, not diagonally, and the enemy turns red." [1589, 1670] Until: an attack preview opened.
-3. *Preview.* Coach mark on the battle preview. "Before you commit, I show you how the fight should go: your unit on the left, theirs on the right, with each side's Health after the battle." [1597–1598, 1673] **Explain** → terrain, technology and abilities are counted [1557–1559]. Until: the attack confirmed.
-4. *Counterattack.* "The attacker strikes first, then the defender strikes back, unless it's out of range or already beaten." [1563–1564, 1575–1577]
-5. *Health matters.* "A unit hits as hard as its Health allows. A weakened enemy is half the threat." [1584–1586]
-6. *Ranged.* Coach mark on an Archer and the Militia on the forest edge 2 tiles away. "Archers can hit from 2 or 3 tiles away, and a sword can't answer from there." [1572–1573] Until: an Archer attack from range ≥ 2.
-7. *Terrain defense (reactive, first preview against a unit on forest or a hill).* "That one is in the forest: the trees give it 20% more Defense. Hills do too, and Archers on a hill shoot one tile further." [1526–1527]
-8. *Enemy turn (reactive, the first time a player unit is attacked).* Coach mark on the message log. "They strike back on their turn. The log tells you who was attacked."
-9. *Cavalry (day 2, the Scout Cavalry advance).* "Riders, coming for your Archers! Spearmen carry long poles that stop horses: they strike first and hit harder against Cavalry." [1689–1690] **Explain** → the four categories and their counters [1611–1633].
-10. *The hero (reactive, Joan selected for the first time, or an enemy can reach her).* "Joan, you lead, but you're no less mortal. If you fall, all is lost." [1582]
-11. *Ribbons (reactive, the first unit to reach 3 battles).* "That unit has seen three battles and earned a ribbon: it now fights 15% harder." (REQUIREMENTS.md §7.7)
-12. *Buildings (when the bandit camp is in sight).* "Swordsmen are good at tearing down walls; Archers and Cavalry barely scratch them." [1615, 1622, 1631]
-13. *Victory.* "Excellent work, Joan! Let's move on!" [1588, 1649]
+**Setup:** Franks, Dark Age; 3 Villagers and Joan; 1500 food, 1000 gold. That buys a TC (600/400), Mill (120/80), 2 Farms (180/120) and a Mine (360/240), with 240/160 left for one trade. A dormant enemy far east, behind mountains.
 
-### Lesson 3 — A Town Is Born
+**Objectives:** Build a Town Center. Build a Mill and 2 Farms. Build a Mine. *Bonus:* earn 175 food and 175 gold a day.
 
-**Teaches:** Villagers, the Build list, Town Center placement (terrain, distance from other towns, not on resources), construction (unfinished at 50 HP, the Villager stays, done next morning, **Finish Building**), the treasury, income at the start of the day, Mills on Wheat, Farms beside the Mill, Mines on gold, Town Center income, the message log's income line, trading at the Town Center.
+**Steps:**
 
-**Map** (22 × 16): a valley with a marked good Town Center site on open plains, Wheat with plains on all sides 3 tiles west of it, a gold deposit on a hill 4 tiles north-east, Coins near the river.
-
-**Setup:** Franks, Dark Age, 3 Villagers + Joan; 1500 food / 1000 gold (enough for TC 600/400, Mill 120/80, 2 Farms 180/120 and Mine 360/240, leaving 240/160 for a trade). No enemies near; a dormant enemy far east behind mountains.
-
-**Objectives:** *Build a Town Center* (`BuildBuilding { kind: TOWN_CENTER, count: 1 }`). *Build a Mill and 2 Farms.* *Build a Mine.* All completed, not merely placed. **Bonus:** *Earn 175 food and 175 gold a day* (`IncomeAtLeast`, met by exactly the planned buildings at full HP: TC 25/25, Mill 50, 2 Farms 100, Mine 150).
-
-**Script:**
-
-1. *Intro (modal).* "Wars cost dearly, Joan, in gold as well as lives. Before we can raise an army we need a town." [1283–1284]
-2. *Treasury.* Coach mark on food and gold. "This is our treasury. Right now nothing is coming in." [1085–1086]
-3. *Town Center.* Coach marks on a Villager and the marked site. "A town begins when a Villager builds a Town Center. Move a Villager to the marked spot, then choose **Town Center** under Build." [1250, 1244] **Explain** → TC rules: plains, hills, desert or forest; not on Wheat, gold or a relic; at least 6 tiles from any other Town Center [1242–1243, 1219–1220]. Until: a TC placed.
-4. *Wrong spot (reactive, the Build list shows Town Center unavailable).* The engine's reason is shown as a toast already; the advisor adds the rule behind it once.
-5. *Construction.* "It takes a full day to build, and the Villager must stay on it until morning. An unfinished building is easy to knock down." [1245–1246] Until: End Day.
-6. *TC done (day 2).* "Our Town Center is up. It trains Villagers, researches, trades, and gives a little food and gold each day." [1248–1249, 1282]
-7. *Wheat and gold.* Coach marks on the Wheat and the gold. "Here's a field of ripe wheat… and here's a rich vein of gold." [1271–1272] "A Villager can build a Mill on the Wheat and a Mine on the gold." [1278] Until: a Mill and a Mine placed.
-8. *Farms (day 3, Mill complete).* Coach marks on the plains beside the Mill. "Farms go on the plains right beside a Mill. Each one adds to its harvest." [1264–1266] Until: 2 Farms placed.
-9. *Villager moved off (reactive, a site left unfinished at day start).* "The Villager left before finishing. Send a Villager back onto the site and choose **Finish Building**." (REQUIREMENTS.md §5.4c)
-10. *Income (first morning with income).* Coach mark on the message log's income line and the treasury. "Every morning each Mill, Farm, Mine and Town Center adds to the treasury." [1262–1263] "Damaged buildings earn less, so keep them repaired." [1163]
-11. *Trading (once all objectives but the bonus are met, or the player tries to build without enough of one resource).* Coach mark on **Trade**. "Short of one resource? A Town Center trades: 250 of one for 100 of the other. A Market trades better." (REQUIREMENTS.md §6.3)
-12. *Victory.* "Now you've started a town and are ready to collect income!" [1258]
+1. Mark a Villager and the site. "Villagers build. Start with a Town Center: move a Villager to the marked spot, then choose it under Build." *More:* "Not on Mountains, Wheat or gold, and at least 6 tiles from any other Town Center." Until: TC placed.
+2. "Buildings take a day. The Villager must stay on the site until morning." Until: day 2.
+3. *Reactive, a site unfinished at day start because its Villager left:* "Move a Villager back on and choose Finish Building."
+4. Mark the Wheat and the gold. "A Mill goes on Wheat, a Mine on gold." Until: both placed.
+5. Day 3. Mark the plains beside the Mill. "Farms go on plains next to a Mill." Until: 2 Farms placed.
+6. First income. Mark the treasury and the log's income line. "Income arrives each morning: Mines give gold, Mills and Farms food, the Town Center a little of both."
+7. Mark **Trade**. "Short of one resource? Trade 250 of one for 100 of the other. A Market gives a better rate."
+8. *Reactive, a Build entry unavailable:* the engine's reason is already shown as a toast; the advisor adds nothing unless it is a rule not yet taught.
 
 ### Lesson 4 — Call to Arms
 
-**Teaches:** town buildings go beside the Town Center, what each building trains (the side panel and the Library link), training (cost, the building's tile must be free, the unit appears at half Health and waits a day), Villager training, the unit cap and how income raises it, a raid, attacks on buildings, Farm income falling with damage, repair.
+**Map:** lesson 3's town, already built, with open tiles beside the TC. Raiders enter from a forest track in the north-east.
 
-**Map** (22 × 16): the town from lesson 3, already built (TC, Mill, 2 Farms, Mine), with open tiles beside the TC. Raiders enter from a forest track in the north-east.
+**Setup:** Franks, Dark Age. TC, Mill, 2 Farms, Mine; 2 Villagers, Joan, 1 Militia (5 units; cap 7). 900 food, 700 gold. Raiders: 2 Militia and 1 Scout Cavalry spawn on day 3, or the morning after the first unit is trained if later; they *Advance* on the nearest Farm, then the Mill.
 
-**Setup:** Franks, Dark Age. Player: TC, Mill, 2 Farms, Mine; 2 Villagers, Joan, 1 Militia (5 units; cap 7 at this income). 900 food / 700 gold. Raiders (an enemy player): spawn on day 3 morning, or the morning after the first unit is trained, whichever is later (§7.2): 2 Militia + 1 Scout Cavalry, Advance toward the nearest Farm, then the Mill.
+**Objectives:** Build a Barracks. Train 2 Militia. Defeat the raiders. *Bonus:* lose no buildings; train a Villager.
 
-**Objectives:** *Build a Barracks.* *Train 2 Militia* (`TrainUnit`). *Defeat the raiders.* **Bonus:** *Lose no buildings.* *Train a Villager.*
+**Steps:**
 
-**Script:**
-
-1. *Intro (modal).* "Now you're ready to raise an army." [1077]
-2. *Town buildings.* Coach marks on the four tiles beside the TC. "Barracks and Stables go on the tiles right beside a Town Center: north, south, east or west." [1304–1305, 1309–1310] Until: a Barracks placed.
-3. *What it trains (day 2, Barracks complete).* "Each building trains its own units: foot soldiers at the Barracks, Cavalry at the Stable, Villagers at the Town Center." [1094–1096] Coach mark on the side panel's training list and the Library link.
-4. *Training.* "Select the Barracks and choose a unit. It costs food and gold." [1097–1098] Until: a unit trained.
-5. *Newly trained.* "New recruits arrive at half Health and need a day to form up. Tomorrow, move them off the Barracks, or it can't train again." [1091] (REQUIREMENTS.md §7.6)
-6. *Blocked (reactive, the training list is unavailable because the tile is occupied).* "Something is standing on the Barracks. Move it off to train."
-7. *Unit cap (reactive, the cap is reached, or the `UnitCapWarning` message).* Coach mark on the top bar's Units count. "That's our Unit Cap: the most units we can command. It grows with our income." [1080–1081, 1084] **Explain** → 7 below 725 food+gold a day, +1 for each 125 more (REQUIREMENTS.md §5.7).
-8. *Villagers (with the cap explanation, or on day 3).* "More Villagers mean more builders. The Town Center trains them." [1096]
-9. *Raid (raiders spawn).* Coach mark on the raiders' entry point. "Raiders, heading for our Farms!"
-10. *Damage (reactive, the first own building damaged).* "This building has been damaged! A damaged Farm brings in less food." [1152, 1163]
-11. *Repair (after the raiders are dealt with or on the next player turn).* Coach marks on a Villager and the damaged building. "Move a Villager onto the building and choose **Repair**. It costs part of the building's price." [1165–1168] **Explain** → **Demolish** returns a little of the cost [1153–1154].
-12. *Victory.* "Well done. Our town can defend itself."
+1. Mark the four tiles beside the TC. "Barracks and Stables go right beside a Town Center: north, south, east or west." Until: Barracks placed.
+2. Day 2. "Select the Barracks to train. Units cost food and gold." Until: a unit trained.
+3. "New units arrive at half health and act next day. Move them off so the building can train again."
+4. *Reactive, training blocked by a unit on the building:* "Move the unit off the Barracks to train."
+5. *Reactive, cap reached:* Mark the top bar's Units count. "That's your unit cap. It rises with income." *More:* "7 units below 725 food and gold a day, then +1 for every 125 more."
+6. Day 3 or with the cap step. "The Town Center trains Villagers."
+7. Raiders spawn. Mark their entry. "Raiders, heading for the Farms."
+8. *Reactive, first own building damaged:* "Damaged buildings earn less."
+9. After the raid. Mark a Villager and the damaged building. "Stand a Villager on it and choose Repair. It costs part of the building's price." *More:* "Demolish removes your own building and refunds a little."
 
 ### Lesson 5 — A New Age
 
-**Teaches:** research (where it is chosen, the cost, done next morning, one at a time), cancelling the same day for a full refund, the techs a building opens, the Age Up requirements (3 Dark Age techs, 500 food, 500 gold), Age Up using the research for the day, promotion, new buildings in the Feudal Age, the Market's better trade rate, Towers.
+**Map:** lesson 4's town with a Barracks.
 
-**Map:** the lesson 4 town with a Barracks.
+**Setup:** Franks, Dark Age. TC, Barracks, Mill, 3 Farms, Mine; 2 Villagers, Joan, 2 Militia. 800 food, 1100 gold: three Dark techs (150/450) and Age Up (500/500), with a day's income needed on top for a Feudal building.
 
-**Setup:** Franks, Dark Age. Player: TC, Barracks, Mill, 3 Farms, Mine; 2 Villagers, Joan, 2 Militia. 800 food / 1100 gold (3 Dark techs 150/450, Age Up 500/500, a Market 360/240 needs a day's income on top). No enemies near.
+**Objectives:** Reach the Feudal Age. Build an Archery Range, Blacksmith or Market. *Bonus:* Feudal Age by day 5.
 
-**Objectives:** *Reach the Feudal Age* (`ReachAge`). *Build an Archery Range, Blacksmith or Market.* **Bonus:** *Reach the Feudal Age by day 5.*
+**Steps:**
 
-**Script:**
+1. Mark the TC's research list. "Buildings offer research. Pick one." Until: research started.
+2. Mark the top bar's research line. "One research at a time. It finishes next morning."
+3. "Changed your mind? Cancel today for a full refund."
+4. Next morning. "Loom is done: Villagers have more defense now."
+5. Mark **Age Up**. "Advancing needs three Dark Age technologies, 500 food and 500 gold." *More:* "Feudal to Castle needs seven Feudal technologies and 1000 of each; Castle to Imperial, eleven and 1500." Until: 3 techs done.
+6. "Age Up takes the day's research slot, and finishes next morning." Until: Age Up chosen.
+7. Feudal Age. Mark a promoted unit. "Units upgrade with the age: Militia are now Men-at-Arms. New buildings are open." Until: a Feudal building placed.
+8. *Reactive, Market completed:* "The Market trades at a better rate and hires units: three new offers each day, at +50 gold."
+9. *Reactive, Tower in the Build list:* "Towers go on a Town Center's corners. Each gives the town buildings beside it +25% defense."
 
-1. *Intro (modal).* "A wise general can use technology to win a war, rather than just brute strength." [1328]
-2. *Research.* Coach marks on the TC and its research list. "Select the Town Center to see what it can research. Each building opens its own technologies." [1322–1323] Until: a research started.
-3. *Timing.* Coach mark on the top bar's research line. "Research is done at the start of our next day, and we can study only one thing at a time." [1324, 1339]
-4. *Cancel.* "Picked the wrong one? You can cancel today and get every coin back." (REQUIREMENTS.md §11.1)
-5. *Effect (next morning, research done).* "Loom is done. Look at a Villager: its Defense is higher." [1325]
-6. *Age requirements.* Coach mark on **Age Up** (disabled, with its reason as tooltip). "To advance to the Feudal Age we need three Dark Age technologies, 500 food and 500 gold." [1356–1357] Until: 3 Dark techs researched.
-7. *Age Up.* Coach mark on **Age Up**. "We're ready. Advancing takes the day's research, and is done tomorrow morning." [1358, 1369] Until: Age Up chosen.
-8. *New age (next morning).* "Welcome to the Feudal Age! Our Militia are now Men-at-Arms, and new buildings are open to us." [1349, 1360] Coach mark on a promoted unit.
-9. *New buildings.* "The Archery Range trains Archers, the Blacksmith improves our soldiers, the Market trades at a better rate." [1290, 1306] Until: one built.
-10. *Towers (when a Tower is in the build list).* "Towers stand on the corners of a town. Each one makes the town buildings beside it 25% harder to destroy." [1145–1147, 1303] (No mention of units inside Towers: that is the garrison bonus.)
-11. *Victory.* "The Castle Age will need seven Feudal technologies, and much more gold. But that is for another day."
+### Lesson 6 — Faith *(advanced)*
 
-### Lesson 6 — The Maid's Gifts *(advanced)*
+**Map** (20 × 14): a village with a Church; a relic in a swamp to the south-east; an English patrol between.
 
-**Teaches:** hero powers (one a day, uses the hero's action, conditions and who is affected), Monks healing and converting, relics (Capture Relic, Donate Relic, the Church's +200 gold), merging two damaged units, a hero's death (lost in missions; retrained at a Church in freeplay).
+**Setup:** Franks, Castle Age. TC, Church; Joan, 2 Monks, 2 Longswordsmen at 45 and 40 HP side by side, 2 Archers, 1 Knight. English: 2 Longswordsmen and 1 Knight *Guard*; 1 Crossbowman *Advances* on day 2. The seed makes the solution's conversion succeed (§8).
 
-**Map** (20 × 14): Joan's camp and a Church in a village; a relic in a swamp to the south-east; an English patrol between.
+**Objectives:** Put the relic in the Church. Defeat the patrol. Joan must survive. *Bonus:* convert an enemy.
 
-**Setup:** Franks, Castle Age. Player: TC, Church, 2 Monks, Joan, 2 Longswordsmen at 45 and 40 HP side by side, 2 Archers, 1 Knight. English patrol: 2 Longswordsmen and 1 Knight (Guard), and 1 Crossbowmen that advances on day 2.
+**Steps:**
 
-**Objectives:** *Bring the relic to the Church* (`DeliverRelic`). *Defeat the patrol.* *Joan must survive.* **Bonus:** *Convert an enemy unit* (`ConvertUnit`).
+1. Mark Joan's Hero Powers. "Heroes have powers: one a day, in place of attacking. Some need the right moment." *More:* "Inspiration: +20 HP to Joan and her neighbours. Divine Purpose: +5 HP to all your units. Weakened Resolve: −25 HP to enemies around her."
+2. Mark the two Longswordsmen. "Two damaged units of the same kind can merge. Health adds up, to 100." Until: merged.
+3. "Monks heal a unit beside them by 20 a day." Until: a heal.
+4. Patrol in range. "Monks can also convert enemies within 2 tiles. It's a gamble; heroes and Monks can't be converted."
+5. *Reactive, a failed conversion:* "No luck. Try again tomorrow, from closer if you can."
+6. Relic in sight. "Only Monks carry relics. Stand on it, Capture Relic, then Donate Relic at your Church." Until: delivered.
+7. Next morning. "A relic in a Church brings in 200 gold a day."
 
-**Script:**
+### Lesson 7 — Siege *(advanced)*
 
-1. *Intro (modal).* "Joan, your powers are awakened." [1728] "They cost nothing, but using one takes your action for the day." [1730]
-2. *Powers.* Coach mark on Joan's Hero Powers section. "Each day you may use one power. Some need the right moment: Weakened Resolve needs an enemy beside you." [1736–1737] **Explain** → Inspiration (+20 Health to Joan and her neighbours), Divine Purpose (+5 Health to every unit), Weakened Resolve (−25 Health to enemies around her). Blinding Faith is not explained (it has no effect, REQUIREMENTS.md §8.3).
-3. *Merge.* Coach marks on the two damaged Longswordsmen. "Two damaged units of the same kind can merge into one strong one. Their Health is added, up to 100." [1062–1067] Until: a merge.
-4. *Heal.* "Monks heal a friendly unit beside them, 20 Health a day." [1760, 1769–1771] Until: a heal.
-5. *Convert (patrol in range).* "A Monk can also try to win an enemy to our side, from up to 2 tiles away, better from beside it. It's always a gamble, and heroes and Monks can never be converted." [1762–1765] The mission seed is chosen so the solution's attempt (§8) succeeds; if the player's attempt fails, a reactive line says it was a gamble and to try again tomorrow.
-6. *Relic (relic in sight).* "It's the sacred relic! Only Monks may carry it." [1438, 1448] "Stand a Monk on it and choose **Capture Relic**, then **Donate Relic** at our Church." [1449–1452] Until: delivered.
-7. *Tithe (next morning).* "The faithful give 200 gold each day to a Church that houses a relic." [1453]
-8. *Hero lost (reactive, failure).* "Joan has fallen." In freeplay the advisor tip (§6) says a Church can retrain a fallen hero.
-9. *Victory.*
+**Map** (24 × 16): the player's camp in the west; an English town in the east: TC, Barracks, Stable, a Tower on one corner, Mill with 3 Farms, a garrison.
 
-### Lesson 7 — Taking Beaugency *(advanced)*
+**Setup:** Franks, Castle Age. Player: Castle, Joan, 2 Battering Rams, 1 Scorpion, 3 Longswordsmen, 2 Crossbowmen, 2 Villagers; 1500 food, 1500 gold. English: 2 Longswordsmen, 1 Pikeman, 1 Crossbowman *Guard*.
 
-**Teaches:** siege units (Battering Rams hit only buildings; Scorpions only units; Onagers both; many cannot attack after moving), Infantry's bonus against buildings, Tower defense, destroying a Town Center (its town buildings stop working; a white flag), capturing a town by building a TC on the flag, capturing Farms by replacing the Mill, units on captured buildings are lost.
+**Objectives:** Capture the English town. Joan must survive. *Bonus:* capture the Farms.
 
-**Map** (24 × 16): the player's siege camp in the west; English Beaugency in the east: TC, Barracks, Stable, a Tower on one corner, Mill with 3 Farms; a garrison.
+**Steps:**
 
-**Setup:** Franks, Castle Age. Player: Joan, 2 Battering Rams, 1 Scorpion, 3 Longswordsmen, 2 Crossbowmen, 2 Villagers; 1500 / 1500. English: 2 Longswordsmen, 1 Pikemen, 1 Crossbowmen (Guard), plus buildings.
+1. Mark the Castle. "Castles train your civilization's unique unit. You can have one per Town Center." *More:* "The Franks' is the Throwing Axeman."
+2. "Rams hit only buildings, Scorpions only units. Many siege units can't attack after moving."
+3. "Clear the defenders before they reach your Rams."
+4. *Reactive, preview against a building beside the Tower:* "The Tower gives its neighbours +25% defense. Take it down first."
+5. TC destroyed. Mark the white flag. "With the Town Center gone, the town has stopped working. Build your own Town Center on the flag and the town is yours." *More:* "Enemy units on captured buildings are lost." Until: TC built on the flag.
+6. "Farms work the same way: destroy the Mill, build yours on the Wheat."
 
-**Objectives:** *Capture Beaugency* (`ControlTownCenter`). *Joan must survive.* **Bonus:** *Capture the Farms.*
+### Lesson 8 — First Match
 
-**Script:**
+**Map:** **High Pass** (`Maps/high_pass.txt`, 18 × 18, from the original game): two starts in opposite corners, grassy fields, and a range of highlands between them crossed by one central road. Small enough to find the enemy in a few days, with a single obvious front.
 
-1. *Intro (modal).* "The enemy town lies near! It is far better to control a town than to destroy it." [1393, 1411]
-2. *Siege.* "Siege engines are built for one task. Rams only batter buildings; Scorpions only shoot men." [1118–1123] **Explain** → no attack after moving for some [1112].
-3. *Clear the defenders.* "Defeat the defenders first, so they can't hit the Rams." [1180]
-4. *Tower (first preview against a building beside the Tower).* "The Tower makes the buildings beside it 25% tougher. Knock it down first, or accept the longer siege."
-5. *TC falls.* "Their Town Center is down. A white flag marks it, and the buildings around it have stopped working." [1402–1403, 1413]
-6. *Capture.* Coach mark on the flag. "Build our own Town Center on the flag and every building around it is ours. Any enemy standing on them is lost." [1405–1406, 1414–1416] Until: TC built on the flag (completed next morning).
-7. *Farms.* "Farms work the same way: destroy the Mill, then build ours on the Wheat." [1396–1399, 1407–1409]
-8. *Victory.* "Capturing towns and Farms can very quickly give you the advantage in war." [1400]
+**Setup:** standard freeplay start (Villager, Joan, Militia; 1500 food, 1500 gold), player in the north-west start. Conquest; heroes, civ specials, random events, Blackmap and Fog of War on. Opponent: **AI Easy, Turtle**, no cheats. This is a freeplay match in all but the advisor, so the map file is unchanged; the lesson only fixes the seat and the seed.
 
-### Lesson 8 — Your First Campaign
+**Milestones** (a collapsible checklist under the top bar; ticked as met, never required): Town Center by day 2 · Mill and Mine · Barracks · three Dark Age technologies · Feudal Age · find the enemy town · defeat the enemy.
 
-A full freeplay match with the advisor on.
+**Steps:**
 
-**Setup:** a fixed 32 × 32 map (hand-made or a pinned generated seed, two starts), the standard start (Villager, Joan, Militia; 1500 / 1500), Conquest, heroes and civ specials on, random events on, Blackmap and Fog of War on. The opponent is **AI Easy, Turtle** (defensive, so the player has room to build), no cheats.
-
-**Milestones,** shown in an Objectives panel (a collapsible list under the top bar), ticked as met and never required; they show the shape of a good opening:
-
-1. Build a Town Center (by day 2).
-2. Build a Mill and a Mine.
-3. Build a Barracks.
-4. Research three Dark Age technologies.
-5. Reach the Feudal Age.
-6. Find the enemy's town.
-7. Defeat the enemy (the actual victory condition).
-
-**Script:** an intro explaining the victory conditions ("Conquest: defeat every enemy. A player is out when they have no units, no Town Centers and no Castles. Other games may be won by a Wonder or by the score at a time limit."), the Scores button, and the Library. After that, only advisor tips (§6) and a line at each milestone.
+1. "Defeat the enemy: they're out when they have no units, Town Centers or Castles. The checklist shows a good opening." *More:* "Other games can be won by keeping a Wonder standing for 15 days, or by score at a time limit. Each civilization has its own hero, unique unit and bonuses: see the Library."
+2. After that, advisor tips (§6) only, plus a line at each milestone.
 
 ---
 
 ## 6. Advisor Tips in Ordinary Games
 
-The same advisor, outside the tutorial: when something happens for the first time, he offers a short explanation. This keeps the tutorial short (rarer topics are taught when they come up) and is the original's model (*"Would you like me to explain X?"*).
+Outside the tutorial the advisor explains a topic the first time it comes up, in one line. Rarer mechanics are taught here instead of in a lesson.
 
-- A setup-menu checkbox **Advisor tips**, on by default until the player has finished lesson 5 or turned it off. Per-seat in hotseat: only seats with it on see tips; tips show for human seats only.
-- Each tip fires at most once per profile (§7.5). **Don't show tips** in the box turns them all off; the game menu's **Help** list holds every tip seen.
-- A tip never shows during an AI's or Claude's turn, and at most one per player action.
+- Setup-menu checkbox **Advisor tips**: on until the player finishes lesson 5 or turns it off. Human seats only; never during an AI or Claude turn; at most one per player action.
+- Each tip shows once per profile. **Don't show tips** in the box turns them off. Seen tips are in the game menu's **Help** list.
 
-| Tip | Trigger (seen in the view or events) | Says |
-|-----|--------------------------------------|------|
-| First TC | Day 1, the player has no TC | Build a Town Center with your Villager; you collect no income without one. [1229] |
-| Idle research | 3 days with no research while one is affordable | One research a day; unused days are lost. [1334] |
-| Age Up ready | Age Up becomes available | Ages, requirements, research slot. [1356–1358] |
-| Unit cap | `UnitCapWarning` | Cap and income. [1100–1101] |
-| Ruin | First Ruin explored | Ruins give a random reward or surprise. |
-| Random event | First `RandomEvent` message | That events happen, and this one's effect. |
-| Relic seen | First relic in sight | Only Monks carry relics. [1442] |
-| White flag | First white flag in sight | Capture rule. [1402–1405] |
-| Mill flag | First Mill flag in sight | Farm capture. [1407–1409] |
-| Building damaged | First own building below 100 HP at day start | Income falls; repair. [1163–1166] |
-| Merge available | First merge target offered | Merging. [1071–1074] |
-| Hero lost | Own hero killed in freeplay | Retrain at a Church in the Castle Age (REQUIREMENTS.md §8.4). |
-| Market | First Market completed | Better trade rate; hires units. [1130–1132] |
-| Castle Age | Castle Age reached | Castles: unique units, one per Town Center. [1184, 1194] |
-| Wonder | Imperial Age in a Wonder game | Wonder victory. [1431–1436] |
-| Enemy sighted | First enemy unit in sight | Their turn comes after yours; look at their unit's stats before attacking. |
+| Trigger | Tip |
+|---------|-----|
+| Day 1, no Town Center | "Build a Town Center first: no income without one." |
+| 3 days without research while one is affordable | "One research a day; unused days are lost." |
+| Age Up available | "You can advance an age: select a Town Center." |
+| `UnitCapWarning` | "Unit cap reached. More income raises it." |
+| First Ruin explored | "Ruins give a random reward or surprise." |
+| First random event | "Random events change a day's income or more. This one: …" |
+| First relic in sight | "Only Monks can carry relics, to a Church for 200 gold a day." |
+| First white flag in sight | "A fallen town. Build a Town Center on the flag to take it." |
+| First Mill flag in sight | "Build a Mill on the Wheat to take these Farms." |
+| First own building damaged | "Damaged buildings earn less. Villagers can repair them." |
+| First merge offered | "Two damaged units of the same kind can merge." |
+| Own hero killed in freeplay | "A Church can retrain your hero in the Castle Age." |
+| Castle Age reached | "Castles train unique units, one Castle per Town Center." |
+| Imperial Age in a Wonder game | "A Wonder standing 15 days wins the game." |
 
 ---
 
 ## 7. Technical Design
 
-The tutorial is the first user of the campaign system (ARCHITECTURE.md §22), which is designed but not built. It needs the parts of §22 below, a few additions, and new frontend code. Nothing here changes a game rule.
+The tutorial is the first user of the campaign system (ARCHITECTURE.md §22), designed but not built. It needs the parts below. No game rule changes.
 
 ### 7.1 Missions and objectives (engine)
 
-- **`MissionConfig`** as in §22.1, plus:
-  - `ally_configs`: a passive ally (lesson 1's Chinon), as an `AiConfig` on the player's team.
-  - `options`: the `MatchConfig` flags the mission fixes (heroes, civ specials, random events, Blackmap, Fog of War); the optional rules are always off.
-  - `seed`: the game PRNG seed, fixed per mission (conversions, Market offers and ruins are then the same every time).
-  - `unit_cap`: an optional fixed cap (REQUIREMENTS.md §5.7 allows a scenario to fix it); unused by these lessons but cheap.
+- **`MissionConfig`** (§22.1), plus:
+  - `allies`: players on the human's team with their own controller (lesson 1's Chinon is a `Dormant` ally owning one Castle). Allies already exist in freeplay (`PlayerConfig.team`); missions just place them.
+  - `options`: the `MatchConfig` flags the mission fixes (heroes, civ specials, random events, Blackmap, Fog of War). Optional rules are always off.
+  - `seed`: the game PRNG seed.
+  - `map_id`: any map in `Maps/` or `Maps/tutorial/`. Lesson 8 uses `high_pass`.
 - **Objectives** (§22.2) evaluated after each mutation, with `ObjectiveStateChanged` and `MatchOver`. Additions:
-  - `ReachArea { area: Vec<TilePos>, unit: UnitFilter }`: an own unit matching the filter stands in the area. `UnitFilter` = `Hero` | `Kind(UnitKind)` | `Any`.
-  - `UnitSurvives { unit: UnitFilter }`: a *failure* objective: when it stops holding, the mission is lost (`MatchOver { winner: enemy }`). The original's *"If you fall in battle, this Goal will no longer be achievable"* (line 1200).
-  - `BuildBuilding { kind, count }`: `count` added (completed buildings owned).
-  - `IncomeAtLeast { food, gold }`: the player's current per-day income (the same figure the unit cap uses, REQUIREMENTS.md §5.7).
-  - `ResearchTech { tech }` and `ConvertUnit { count }`, small predicates over state and a per-player counter (`conversions` is a new `PlayerState` counter; the score already counts some of these, ARCHITECTURE.md §21).
-  - `ObjectiveKind` stays generic over `&GameState`; no per-lesson code.
-- **Match end in missions.** In a mission the match ends on objectives only: when all primary objectives hold (win), or when a `UnitSurvives` fails (loss). Elimination still marks players defeated (REQUIREMENTS.md §13.6), but the "one team left" ending does not apply, so lesson 3 does not end on day 1 because the dormant enemy has nothing in reach, and lesson 2 does not end before the bonus is decided. (A change to §13.6 for missions; freeplay is unaffected.)
+  - `ReachArea { area: Vec<TilePos>, unit: UnitFilter }`, with `UnitFilter = Hero | Kind(UnitKind) | Any`.
+  - `UnitSurvives { unit: UnitFilter }`: a failure objective; when it stops holding, the mission is lost.
+  - `BuildBuilding { kind, count }`: `count` added; counts completed buildings.
+  - `IncomeAtLeast { food, gold }`: current per-day income (the unit cap's figure, REQUIREMENTS.md §5.7).
+  - `ConvertUnit { count }`, from a new per-player `conversions` counter.
+- **Match end in missions:** a mission ends only when all primary objectives hold (win) or a `UnitSurvives` fails (loss). Elimination still marks players defeated, but "one team left" does not end it. Lesson 8 is a freeplay match and ends normally.
 
 ### 7.2 Scripted opponents (engine)
-
-The existing AI (ARCHITECTURE.md §14) plays to win and would make lessons unpredictable. Missions get a second controller kind:
 
 ```rust
 pub enum AiConfig {
     Full     { personality: AiPersonality, difficulty: Difficulty, cheats: AiCheats },
-    Scripted { groups: Vec<ScriptedGroup> },   // every unit not in a group holds
-    Dormant,                                     // ends its turn at once
+    Scripted { groups: Vec<ScriptedGroup> },  // units in no group hold
+    Dormant,                                    // ends its turn at once
 }
 
 pub struct ScriptedGroup {
-    pub units:     Vec<TilePos>,      // the group's units, by starting tile (or by spawn)
-    pub behaviour: Behaviour,
-    pub from_round: u32,              // holds until this round
+    pub units:      Vec<TilePos>,  // by starting tile, or the spawn that made them
+    pub behaviour:  Behaviour,
+    pub from_round: u32,           // holds until then
 }
 
-pub enum Behaviour {
-    Hold,                             // never acts (still counterattacks)
-    Guard,                            // attacks the best target in range without moving
-    Advance { to: Vec<TilePos> },     // moves toward the first target still standing; attacks what it can reach
-}
+pub enum Behaviour { Hold, Guard, Advance { to: Vec<TilePos> } }
 ```
 
-`Guard` and `Advance` choose their target with the existing tactics scorer (`ai/tactics.rs`) restricted to the group's units, so the code is a thin layer over §14. Commands go through `apply_command` like any player's.
+`Guard` and `Advance` pick targets with the existing tactics scorer (`ai/tactics.rs`) restricted to the group. Their commands go through `apply_command`.
 
-**Spawns:** `MissionConfig.spawns: Vec<Spawn { when: SpawnWhen, player, units: Vec<(UnitKind, TilePos)>, group: Option<Behaviour> }>`, with `SpawnWhen = RoundStart(u32) | ObjectiveMet(ObjectiveId) | Any(Vec<SpawnWhen>) | All(Vec<SpawnWhen>)`. Lesson 4's raid is `All[RoundStart(3), ObjectiveMet(train_one)]` at the start of the spawning player's turn. A spawn is a mutation applied by the turn system at turn start (one mutation path, ARCHITECTURE.md §6.3), recorded in the action log like other turn-start effects, so replays and saves hold. Units spawn at 100 HP, on the nearest free tile when the listed one is taken.
+**Spawns:** `MissionConfig.spawns: Vec<Spawn { when, player, units: Vec<(UnitKind, TilePos)>, behaviour }>`, with `when = RoundStart(u32) | ObjectiveMet(ObjectiveId) | All(..) | Any(..)`. Applied by the turn system at the spawning player's turn start (one mutation path, ARCHITECTURE.md §6.3), so saves and replays hold. Units spawn at 100 HP on the nearest free tile.
 
-### 7.3 Dialog and steps (data, served by aok-gdext, run by the frontend)
+### 7.3 Lesson scripts (data, run by the frontend)
 
-The dialog file of §22.3 becomes a lesson script:
+The dialog file of §22.3 becomes a lesson script, one per mission, in `aok-engine/data/missions/tutorial/NN_name.script.ron`:
 
 ```rust
-pub struct LessonScript {
-    pub mission: MissionId,
-    pub speakers: Vec<Speaker>,            // id, name, portrait asset key
-    pub steps:    Vec<Step>,               // the main sequence, in order
-    pub reactive: Vec<Step>,               // each fires at most once
-}
-
 pub struct Step {
     pub id:     String,
-    pub when:   Trigger,                   // main steps: also "after the previous step"
-    pub lines:  Vec<Line>,                 // speaker id + text; text may name controls in **bold**
-    pub offer:  Option<Offer>,             // the "Explain" topic: title + detail lines
-    pub marks:  Vec<Mark>,                 // Tiles(Vec<TilePos>) | Control(ControlId) | Action(command type, kind)
+    pub when:   Trigger,             // main steps default to "after the previous step"
+    pub line:   String,              // one line, ≤ ~20 words
+    pub more:   Vec<String>,         // optional detail, ≤ 3 lines
+    pub marks:  Vec<Mark>,           // Tiles(Vec<TilePos>) | Control(ControlId) | Action(command type, kind)
     pub until:  Option<Trigger>,
-    pub nudge:  Option<Vec<Line>>,         // said once if `until` is slow to come (§4.4)
-    pub already:Option<Vec<Line>>,         // said instead if `until` already holds
-    pub modal:  bool,
+    pub nudge:  Option<String>,      // said once if `until` is slow
+    pub basic:  bool,                // dropped in brief mode (§4.3)
+    pub reactive: bool,              // fires once, whenever `when` is seen
 }
 
 pub enum Trigger {
-    // from engine events and the view (GameEvent, §9)
+    // engine events and the view
     MatchStart, RoundStart(u32), ObjectiveMet(ObjectiveId), AgeReached(Age),
-    UnitKilled { owner: PlayerRole, kind: Option<UnitKind> }, BuildingDamaged { owner: PlayerRole },
+    UnitKilled { owner: PlayerRole }, BuildingDamaged { owner: PlayerRole },
     ResearchStarted, ResearchDone, Message(MessageKindName), InSight(SightTarget),
-    // from the frontend
-    CameraMoved, CameraZoomed, Selected(SelectFilter), PreviewOpened, Submitted(CommandType),
-    ActionOffered(ActionKind), ActionRefused(CommandType), EndDayPressed, AllUnitsDone,
-    // combinators
+    // the frontend
+    CameraMoved, Selected(SelectFilter), PreviewOpened, Submitted(CommandType),
+    ActionOffered(ActionKind), ActionRefused(CommandType), EndDayPressed,
     All(Vec<Trigger>), Any(Vec<Trigger>),
 }
 ```
 
-- The file lives beside the mission (`aok-engine/data/missions/tutorial/NN_name.script.ron`) so tests can check it (§8), but the engine never reads it. `aok-gdext` loads it and exposes it as JSON: `get_lesson_script(mission_id) -> String`.
-- **The frontend matches every trigger**, engine and UI alike, since it already receives every `GameEvent` from `submit_command`, `ai_step` and the view. This replaces §22.3's "aok-gdext matches triggers"; the trigger set is a superset of §22.3's `DialogTrigger`.
-- Step state (which step, which reactive steps have fired) belongs to the frontend. It is kept beside the save (`<slot>.tutorial.json`, the same pattern as Claude seats in `session.gd`), so loading the morning auto-save resumes the script at that morning's step.
-- `InSight` is evaluated on the view after each refresh; the rest come from events or UI callbacks.
+- The engine never reads scripts. `aok-gdext` loads one and serves it as JSON (`get_lesson_script(mission_id)`).
+- The frontend matches every trigger: it already receives every `GameEvent` and the view. This replaces §22.3's "aok-gdext matches triggers".
+- Script progress is kept beside the save (`<slot>.tutorial.json`, like the Claude seats file in `session.gd`), so retrying from the morning resumes at that morning's step.
+- The tips of §6 are a built-in script run in ordinary games.
 
 ### 7.4 Maps
 
-Lesson maps are ordinary map files (ARCHITECTURE.md §23.1) in `Maps/tutorial/`. `Session.list_maps()` reads only `Maps/`, so they stay out of the freeplay list; `tests/maps.rs` is extended to load `Maps/tutorial/` too. Each lesson map has exactly as many starting positions as the mission has players; in missions player *i* takes position *i* (§23.2).
+Lesson maps 1–7 are ordinary map files (ARCHITECTURE.md §23.1) in `Maps/tutorial/`, outside the freeplay list (`Session.list_maps()` reads only `Maps/`). `tests/maps.rs` also loads `Maps/tutorial/`. Lesson 8 uses `Maps/high_pass.txt` as is.
 
 ### 7.5 Frontend
 
-New and changed scripts:
-
 | File | What |
 |------|------|
-| `frontend/tutorial/tutorial_menu.gd` | The lesson list (§3), progress ticks, Play any lesson. |
-| `frontend/tutorial/advisor.gd` | The advisor box, Explain, Hide, the Help list (§4.2). |
-| `frontend/tutorial/coach.gd` | Tile marks on the board (drawn in `board.gd`'s overlay pass), control marks on the HUD, the off-screen arrow (§4.3). |
-| `frontend/tutorial/director.gd` | Runs a lesson script: matches triggers, advances steps, nudges, saves step state (§7.3). Also runs advisor tips (§6) in ordinary games, from a built-in tip script. |
-| `frontend/session.gd` | `start_mission(id)`; `profile` load/save. |
-| `frontend/game/game.gd`, `hud.gd` | Emit the UI signals the director listens for (`camera_moved`, `selected`, `preview_opened`, `submitted`, `end_day_pressed`, `action_refused`); register HUD controls by id for marks; results cards for missions (§3); an Objectives panel. |
-| `frontend/menu/menu.gd` | The Tutorial button, the first-launch banner, the Advisor tips checkbox. |
+| `frontend/tutorial/tutorial_menu.gd` | Lesson list, ticks, the genre question, Rules at a glance (§3). |
+| `frontend/tutorial/advisor.gd` | Advisor box: next, More, skip dialogue, hide, Help list, brief mode (§4). |
+| `frontend/tutorial/coach.gd` | Tile marks (drawn in `board.gd`'s overlay pass), HUD control marks, edge arrows. |
+| `frontend/tutorial/director.gd` | Runs a script: matches triggers, advances steps, nudges, saves progress; runs tips in ordinary games. |
+| `frontend/session.gd` | `start_mission(id)`; profile load and save. |
+| `frontend/game/game.gd`, `hud.gd` | Signals the director listens for (`camera_moved`, `selected`, `preview_opened`, `submitted`, `end_day_pressed`, `action_refused`); HUD controls registered by id; objectives panel; mission result cards. No tutorial logic. |
+| `frontend/menu/menu.gd` | Tutorial button, first-launch banner, Advisor tips checkbox. |
 
-`game.gd` and `hud.gd` gain only signals and the objectives panel; they hold no tutorial logic.
+**Profile** (`user://profile.json`, the first form of ARCHITECTURE.md §22.4's `PlayerProfile`): `{ "tutorial": { "completed": [...], "veteran": false, "brief": false, "tips_enabled": true, "tips_seen": [...] } }`.
 
-**Profile:** `user://profile.json`: `{ "tutorial": { "completed": ["01_road", …], "tips_enabled": true, "tips_seen": ["unit_cap", …], "first_launch_done": true } }`, the `PlayerProfile` of ARCHITECTURE.md §22.4 in its first form. On the web build `user://` is browser storage, as saves already are.
-
-### 7.6 Text
-
-- Lesson text is written fresh for mouse and keyboard, drawing on the original's lines (cited by id above). The original's control references (A button, stylus, X button, top screen, Empire Menu) are rewritten for this UI.
-- **Lines not to reuse,** because this game differs:
-  - Resting (1169–1178): units do not heal on buildings here (cut in the original too, `ROM Findings/cut_content.md` §4a.8).
-  - Units in Towers gaining defense (1148) and anything else about garrisoning: the garrison bonus is out of scope.
-  - Blinding Faith lowering Defense (1738): it has no effect (REQUIREMENTS.md §8.3).
-  - Hero powers needing a Church or Wonder (1741): no shipped power has that condition.
-  - Empire Points, Bonus Items, Mission Goals in the Empire Menu (1196–1216), the Empire Review (1370–1392) and the Mini-Map (1697–1716): this frontend has none of these screens (the Scores board and the top bar stand in for the Empire Review).
-  - Mercenaries costing "slightly more" (1139): the surcharge is +50 gold (REQUIREMENTS.md §5.9).
-- All advisor text lives in the script files, not in GDScript, so it can be edited and, later, translated.
+All advisor text lives in the script files, not in GDScript.
 
 ---
 
 ## 8. Testing
 
-- **Lesson solutions** (`aok-engine/tests/tutorial.rs`): each lesson has a solution, a list of commands that wins it, kept beside the mission (`NN_name.solution.ron`). The test sets the mission up, plays the solution (the scripted sides play through their controller), and asserts: the mission is won by the expected day; no primary objective is met before the solution's last relevant command; each bonus objective in the solution is met. A rule change that breaks a lesson fails this test.
-- **No dead ends:** for each lesson, the random-play harness (`tests/random_play.rs`) plays 200 random games for 15 days and asserts that every game ends in a win, a loss by `UnitSurvives`, or a state where the objectives can still be met (enough resources or income for the remaining buildings; enemies still reachable). It finds lessons a player can make unwinnable without losing, which then need a loss condition or an advisor restart offer.
-- **Script checks** (same file): every trigger, mark and offer in a script refers to an objective, unit kind, building kind, tile or control that exists; every tile mark is on the map; every speaker has a portrait key.
-- **Autoplay:** `godot --path . -- --autoplay --mission=tutorial/01_road --shot=out.png` plays a lesson's solution through the UI (frontend/dev/autoplay.gd) and captures the advisor and coach marks for review.
-- **Playtests:** each core lesson is timed with people new to the game; target 5–10 minutes, no one stuck for more than a minute without the nudge appearing.
+- **Solutions** (`aok-engine/tests/tutorial.rs`): each lesson 1–7 has a command list that wins it (`NN_name.solution.ron`). The test plays it, with the scripted sides playing through their controllers, and asserts the win by the expected day and the bonus objectives the solution aims for. A rule change that breaks a lesson fails here.
+- **No dead ends:** the random-play harness (`tests/random_play.rs`) plays each lesson 200 times for 15 days and asserts each game is won, lost by `UnitSurvives`, or still winnable (enough resources or income for the remaining objectives; enemies reachable).
+- **Script checks:** every trigger, mark and objective reference exists; every tile mark is on the map; every line is at most 25 words and every **More** at most 3 lines.
+- **Autoplay:** `godot --path . -- --autoplay --mission=tutorial/01_road --shot=out.png` plays a solution through the UI (`frontend/dev/autoplay.gd`) for screenshots.
+- **Playtests:** a new player finishes lessons 1–5 in about 30 minutes, a veteran in brief mode in about 10.
 
 ---
 
 ## 9. Implementation Order
 
-1. Engine: `MissionConfig`, objectives (§22.2 plus §7.1), mission match end, `Dormant` and `Scripted` controllers, spawns. Tests with a toy mission.
+1. Engine: `MissionConfig`, objectives (§7.1), mission match end, `Dormant` and `Scripted` controllers, spawns; tests with a toy mission.
 2. aok-gdext: `new_mission`, `get_lesson_script`, objective state in the view.
-3. Frontend: director, advisor box, coach marks, objectives panel, results cards, profile, Tutorial menu.
-4. Lessons 1–3 (maps, missions, scripts, solutions), playtest, adjust.
-5. Lessons 4–5, then 8.
-6. Advisor tips (§6).
-7. Lessons 6–7.
+3. Frontend: director, advisor box, coach marks, objectives panel, result cards, profile, Tutorial menu with Rules at a glance.
+4. Lessons 1–3, playtest, adjust.
+5. Lessons 4, 5 and 8.
+6. Advisor tips.
+7. Lessons 6 and 7.
 
-Steps 1–2 are also the campaign system's foundation; the campaigns later reuse all of it.
+Steps 1–2 are the campaign system's foundation; the campaigns reuse them.
 
 ---
 
 ## 10. Open Questions
 
-1. **Lesson 1's Chinon as an ally.** A passive ally keeps the player from owning the destination. Alternatively the gate is a plain tile marker drawn by the frontend. The ally is more natural on the map but needs allies in missions; the marker needs nothing.
-2. **Voice and sound.** The original's advisor is text only. A short "advisor speaks" sound per box (as the notification sound) is assumed; voice is out of scope.
-3. **Hotseat tips.** Per-seat tips (§6) assume each seat has its own profile; with one profile on one machine they are per-machine. Acceptable for now.
-4. **Lesson 8's map.** A hand-made map is easier to tune for a fair, readable first game; a pinned generated seed shows players the random maps they will mostly play. Decide at step 5 after playtests.
+1. **Sound.** A short sound per advisor box (like the notification sound) is assumed; voice is out of scope.
+2. **Hotseat tips.** Tips are per profile, so per machine, not per seat. Acceptable for now.

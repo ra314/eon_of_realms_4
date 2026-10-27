@@ -1,0 +1,29 @@
+// Tutorial lesson 7 (Design Docs/TUTORIAL.md §5): siege, Castles and capturing a town.
+// Map: Maps/tutorial/07_siege.txt. The English Town Center is at (18, 8).
+(
+    id: "07_siege",
+    title: "Siege",
+    summary: "Break a town's defences and capture it.",
+    map: "tutorial/07_siege",
+    seed: 7,
+    starting_age: Castle,
+    blackmap: false,
+    fog_of_war: true,
+    players: [
+        (civ: "FRANKS", controller: Human, resources: Some((food: 1500, gold: 1500))),
+        (
+            civ: "BRITONS",
+            controller: Scripted(groups: [
+                (
+                    units: [(x: 16, y: 8), (x: 19, y: 8), (x: 18, y: 9), (x: 18, y: 6)],
+                    behaviour: Guard,
+                ),
+            ]),
+        ),
+    ],
+    objectives: [
+        (text: "Capture the English town", kind: ControlTownCenter(tile: (x: 18, y: 8))),
+        (text: "Joan must survive", kind: UnitSurvives(unit: Hero)),
+        (text: "Capture the Farms", role: Bonus, kind: BuildBuilding(kind: FARM, count: 3)),
+    ],
+)

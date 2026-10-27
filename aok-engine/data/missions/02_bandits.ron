@@ -1,0 +1,39 @@
+// Tutorial lesson 2 (Design Docs/TUTORIAL.md §5): combat.
+// Map: Maps/tutorial/02_bandits.txt. The bandits' Militia are promoted to Men-at-Arms.
+(
+    id: "02_bandits",
+    title: "Bandits",
+    summary: "Attack, read the battle preview, and use each unit's strengths.",
+    map: "tutorial/02_bandits",
+    seed: 2,
+    starting_age: Feudal,
+    blackmap: false,
+    fog_of_war: true,
+    players: [
+        (civ: "FRANKS", controller: Human),
+        (
+            civ: "BRITONS",
+            controller: Scripted(groups: [
+                (
+                    units: [(x: 6, y: 6), (x: 8, y: 6), (x: 14, y: 6), (x: 12, y: 4)],
+                    behaviour: Guard,
+                ),
+                (units: [(x: 8, y: 10), (x: 10, y: 10)], behaviour: Advance(to: []), from_round: 2),
+            ]),
+        ),
+    ],
+    objectives: [
+        (text: "Defeat every bandit", kind: DestroyAllUnits(player: (1))),
+        (text: "Joan must survive", kind: UnitSurvives(unit: Hero)),
+        (
+            text: "Burn the bandit camp",
+            role: Bonus,
+            kind: DestroyBuilding(player: (1), kind: BARRACKS),
+        ),
+    ],
+    // The bandits are worn from an earlier fight.
+    start_hp: [
+        ((x: 6, y: 6), 60), ((x: 8, y: 6), 60), ((x: 14, y: 6), 60), ((x: 12, y: 4), 60),
+        ((x: 8, y: 10), 70), ((x: 10, y: 10), 70),
+    ],
+)

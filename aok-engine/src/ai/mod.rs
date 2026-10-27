@@ -11,6 +11,7 @@ mod eval;
 mod features;
 mod influence;
 mod paths;
+mod scripted;
 mod strategy;
 mod tactics;
 mod values;
@@ -52,6 +53,8 @@ pub struct AiPlayer {
     /// unseen is in the way (a Town Center in fog). Not tried again.
     blocked_sites: BTreeSet<TilePos>,
     turn: Option<Turn>,
+    /// A mission's scripted or dormant seat plays by its script instead.
+    script: Option<scripted::Scripted>,
 }
 
 /// Why the engine refused a command the AI chose.
@@ -108,21 +111,29 @@ impl AiPlayer {
             memory: EnemyMemory::default(),
             blocked_sites: BTreeSet::new(),
             turn: None,
+            script: None,
         }
     }
 
     /// The AI for an AI seat of the match, with its personality and difficulty (Ave and
-    /// Medium when unset); `None` for a human seat.
+    /// Medium when unset), or the script of a mission's scripted seat; `None` for a human seat.
     pub fn for_seat(state: &GameState, player: PlayerId, ai: &AiData) -> Option<Self> {
         let pc = state.config.player_configs.get(player.index())?;
         pc.is_ai.then(|| {
-            Self::new(
+            let mut p = Self::new(
                 player,
                 state.config.match_id,
                 pc.personality.unwrap_or(AiPersonality::Ave),
                 pc.difficulty.unwrap_or(Difficulty::Medium),
                 ai,
-            )
+            );
+            p.script = state
+                .config
+                .mission
+                .as_ref()
+                .and_then(|m| m.seats.get(player.index()))
+                .and_then(|seat| scripted::Scripted::new(&seat.controller));
+            p
         })
     }
 
@@ -140,6 +151,9 @@ impl AiPlayer {
     pub fn next_command(&mut self, state: &GameState, data: &GameData) -> Command {
         if state.active_player != self.player || state.outcome.is_some() {
             return Command::EndTurn;
+        }
+        if let Some(script) = self.script.as_mut() {
+            return script.next_command(state, data, self.player);
         }
         self.memory.observe(state, data, self.player);
         if self

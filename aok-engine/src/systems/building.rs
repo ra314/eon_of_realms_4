@@ -9,7 +9,7 @@ use crate::data::{Age, GameData, ResourceCost, UnitKind};
 use crate::modifier::{CostKind, demolish_refund, effective_cost};
 use crate::prng::PrngState;
 use crate::state::{
-    BuildingId, BuildingInstance, GameState, MarketOffer, MatchMode, PlayerId, VisibilityState,
+    BuildingId, BuildingInstance, GameState, MarketOffer, PlayerId, VisibilityState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -329,7 +329,7 @@ pub fn training_offer(
         .collect();
     if building.kind == BuildingKind::Church
         && state.config.heroes_enabled
-        && !matches!(state.config.mode, MatchMode::Campaign { .. })
+        && !state.config.mode.is_campaign()
     {
         let hero = &data.civs[&player.civ].hero_unit;
         let alive = state

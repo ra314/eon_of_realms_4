@@ -9,6 +9,7 @@ pub mod ai;
 pub mod command;
 pub mod data;
 pub mod events;
+pub mod mission;
 pub mod modifier;
 pub mod mutation;
 pub mod net;

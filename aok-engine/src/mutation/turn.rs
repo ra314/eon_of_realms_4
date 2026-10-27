@@ -4,6 +4,7 @@
 use super::economy::{
     complete_building, complete_with_builders, refresh_markets, resolve_research,
 };
+use super::mission::run_spawns;
 use super::random::roll_random_event;
 use super::world::{
     add_food, add_gold, check_elimination, check_time_limit, message, refresh_visibility,
@@ -75,6 +76,8 @@ pub fn start_of_turn(
     }
     // 6. The player's random event.
     roll_random_event(state, data, player, income.food, income.gold, events);
+    // A mission's spawns now due, at the start of the human's turn.
+    run_spawns(state, data, player);
     // 7. Visibility, and the income line of the message log.
     refresh_visibility(state, data, events);
     message(

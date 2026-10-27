@@ -2,6 +2,7 @@
 //! checks the UI sees are exactly the ones applied.
 
 use super::economy::{cancel_research, complete_building};
+use super::mission;
 use super::random::explore_ruin;
 use super::turn::end_turn;
 use super::units::{activate_power, convert, merge};
@@ -391,6 +392,7 @@ pub(super) fn apply(
             pay(state, cost);
             act(state, *builder_id);
             state.building_mut(building).expect("checked").hp = MAX_HP;
+            mission::note_repaired(state);
         }
         (Command::DemolishBuilding { builder_id, .. }, Checked::Demolish { buildings, refund }) => {
             act(state, *builder_id);
@@ -406,6 +408,7 @@ pub(super) fn apply(
         (Command::TrainUnit { kind, .. }, Checked::Train { building, cost }) => {
             pay(state, cost);
             train(state, data, building, *kind);
+            mission::note_trained(state, *kind);
             refresh_visibility(state, data, events);
         }
         (Command::StartResearch { tech_id, .. }, Checked::Research { cost }) => {
@@ -461,6 +464,7 @@ pub(super) fn apply(
             act(state, *monk_id);
             if success {
                 convert(state, data, *monk_id, *target_id, events);
+                mission::note_converted(state);
             }
         }
         (Command::CaptureRelic { monk_id, from }, Checked::Capture) => {
@@ -491,6 +495,7 @@ pub(super) fn apply(
         ) => merge(state, data, *initiator_id, *target_id, r, events),
         _ => unreachable!("check returned a result for another command"),
     }
+    mission::check_objectives(state, data, events);
 }
 
 fn own_unit(state: &GameState, id: UnitId) -> Result<&UnitInstance, CommandError> {

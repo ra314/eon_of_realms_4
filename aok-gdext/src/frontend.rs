@@ -1031,6 +1031,7 @@ mod tests {
             wrap_map: false,
             hero_conversion: false,
             experiments: ExperimentFlags::EMPTY,
+            mission: None,
         }
     }
 

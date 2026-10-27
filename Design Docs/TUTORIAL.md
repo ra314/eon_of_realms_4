@@ -1,6 +1,6 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Tutorial Design
-**Version:** 1.1 | **Status:** Proposed; not implemented
+**Version:** 1.2 | **Status:** Implemented; §11 lists where the build differs from this design
 
 **Companion documents:** `REQUIREMENTS.md`, `ARCHITECTURE.md` (§22 Campaign System)
 
@@ -18,6 +18,7 @@
 8. [Testing](#8-testing)
 9. [Implementation Order](#9-implementation-order)
 10. [Open Questions](#10-open-questions)
+11. [As Built](#11-as-built)
 
 ---
 
@@ -132,7 +133,7 @@ A lesson script is a list of steps. Each has a trigger that starts it, one or tw
 
 ## 5. Lessons
 
-Lines in quotes are the advisor's text, final or near-final. Steps marked *(basic)* are dropped in brief mode. Maps are hand-made, at most 24 × 16, in `Maps/tutorial/` (§7.4). Opponents are scripted (§7.2): units *Hold* (never act, but counterattack), *Guard* (attack what is in range without moving) or *Advance* (walk to a target and attack what they meet).
+Lines in quotes are the advisor's text as designed; the shipped text, marks and triggers are in `frontend/tutorial/lessons/*.json`, which is the source (§7.3, §11). Steps marked *(basic)* are dropped in brief mode. Maps are hand-made, at most 24 × 16, in `Maps/tutorial/` (§7.4). Opponents are scripted (§7.2): units *Hold* (never act, but counterattack), *Guard* (attack what is in range without moving) or *Advance* (walk to a target and attack what they meet).
 
 ### Lesson 1 — The Road to Chinon
 
@@ -318,120 +319,65 @@ Outside the tutorial the advisor explains a topic the first time it comes up, in
 
 ## 7. Technical Design
 
-The tutorial is the first user of the campaign system (ARCHITECTURE.md §22), designed but not built. It needs the parts below. No game rule changes.
+The tutorial is the first user of the campaign system (ARCHITECTURE.md §22). No game rule changes.
 
 ### 7.1 Missions and objectives (engine)
 
-- **`MissionConfig`** (§22.1), plus:
-  - `allies`: players on the human's team with their own controller (lesson 1's Chinon is a `Dormant` ally owning one Castle). Allies already exist in freeplay (`PlayerConfig.team`); missions just place them.
-  - `options`: the `MatchConfig` flags the mission fixes (heroes, civ specials, random events, Blackmap, Fog of War). Optional rules are always off.
-  - `seed`: the game PRNG seed.
-  - `map_id`: any map in `Maps/` or `Maps/tutorial/`. Lesson 8 uses `high_pass`.
-- **Objectives** (§22.2) evaluated after each mutation, with `ObjectiveStateChanged` and `MatchOver`. Additions:
-  - `ReachArea { area: Vec<TilePos>, unit: UnitFilter }`, with `UnitFilter = Hero | Kind(UnitKind) | Any`.
-  - `UnitSurvives { unit: UnitFilter }`: a failure objective; when it stops holding, the mission is lost.
-  - `BuildBuilding { kind, count }`: `count` added; counts completed buildings.
-  - `IncomeAtLeast { food, gold }`: current per-day income (the unit cap's figure, REQUIREMENTS.md §5.7).
-  - `ConvertUnit { count }`, from a new per-player `conversions` counter.
-- **Match end in missions:** a mission ends only when all primary objectives hold (win) or a `UnitSurvives` fails (loss). Elimination still marks players defeated, but "one team left" does not end it. Lesson 8 is a freeplay match and ends normally.
+- **`aok_engine::mission::MissionFile`**, one RON file per mission in `aok-engine/data/missions/`, embedded in the engine and listed by `mission::lessons()`: id, title, summary, map (a path under `Maps/` without the extension), seed, starting age, victory condition, the switches the mission fixes (Blackmap, Fog of War, heroes, civ specials, random events; optional rules always off), the players, objectives, spawns, and `start_hp` (start units below full health, by tile). `freeplay: true` plays by freeplay rules (lesson 8); otherwise the mode is `MatchMode::Tutorial`, which plays by campaign rules (fixed start positions, no hero respawn, no random events) but keeps heroes on `Hero` start tiles.
+- **Players**: civ, team, starting resources, and a controller: `Human`, `Ai { personality, difficulty }`, `Dormant` or `Scripted { groups }`. Player *i* takes start position *i*; player 0 is the human. Lesson 1's Chinon is a `Dormant` ally owning one Castle.
+- **`MissionFile::match_config`** gives the `MatchConfig`; the rules the engine needs during play travel in `MatchConfig::mission` (`MissionRules`), so saves and replays keep them. Progress (objectives met, spawns done, scripted groups by unit, units trained, conversions, repairs) is `GameState::mission` (`MissionProgress`).
+- **Objectives** (`ObjectiveKind`), for player 0: `ReachArea`, `UnitSurvives`, `DestroyAllUnits`, `DestroyBuilding`, `BuildBuilding { kind, count }`, `TrainUnit`, `ReachAge`, `IncomeAtLeast`, `DeliverRelic`, `ControlTownCenter`, `ConvertUnit`, `RepairBuilding`, `CollectPickups`, `TechsResearched`, `SeeBuilding`, `PlayerDefeated`, `AnyOf`, `AllOf`. Each has a role (`Primary`, `Bonus`, `Hidden`), its text, and optionally `by_round` (a deadline) and `after_spawn` (only after that spawn). They are checked after every command (`mutation::mission::check_objectives`) and latch once met, except `UnitSurvives`, which must hold. Each change emits `ObjectiveStateChanged`.
+- **Match end**: a mission with a primary objective is won when every primary objective holds and lost when a primary `UnitSurvives` fails. Elimination still marks players defeated, but "one team left" does not end it; "no human left" still does. A mission without primary objectives (lesson 8, whose objectives are a bonus checklist) ends by its victory condition.
 
 ### 7.2 Scripted opponents (engine)
 
-```rust
-pub enum AiConfig {
-    Full     { personality: AiPersonality, difficulty: Difficulty, cheats: AiCheats },
-    Scripted { groups: Vec<ScriptedGroup> },  // units in no group hold
-    Dormant,                                    // ends its turn at once
-}
+`ai/scripted.rs`. A `Dormant` or `Scripted` seat is played through `AiPlayer`, so every host (the game, `aok-sim`, `aok-claude`) runs it unchanged. A scripted group names its units by start tile and acts from `from_round`: `Hold` (never acts; still counterattacks), `Guard` (the attack from where it stands that does the most net damage) or `Advance { to }` (attacks if it can; else moves to a tile beside a target and attacks; else heads for the first of `to` that holds an enemy building, or the enemy unit in sight nearest it). Units in no group hold.
 
-pub struct ScriptedGroup {
-    pub units:      Vec<TilePos>,  // by starting tile, or the spawn that made them
-    pub behaviour:  Behaviour,
-    pub from_round: u32,           // holds until then
-}
+**Spawns** (`Spawn { when, player, units, group }`, `when = Round(n) | ObjectiveMet(i) | All(..) | Any(..)`) happen once, at the start of player 0's turn, so the player sees them before they act; the units go on the nearest free tile at full health and join `group`.
 
-pub enum Behaviour { Hold, Guard, Advance { to: Vec<TilePos> } }
-```
+### 7.3 Lesson scripts (frontend data)
 
-`Guard` and `Advance` pick targets with the existing tactics scorer (`ai/tactics.rs`) restricted to the group. Their commands go through `apply_command`.
+One JSON file per lesson in `frontend/tutorial/lessons/<id>.json`, plus `frontend/tutorial/tips.json` for the advisor tips; `frontend/tutorial/director.gd` documents the format. A step has an id, one `line`, optional `more` lines, `marks` (`tiles`, a HUD `control`, or a side-panel `button` by the start of its text), `when` and `until` triggers, an optional `nudge`, and `basic` for genre conventions. `"tips": true` adds the tips to a lesson (lesson 8).
 
-**Spawns:** `MissionConfig.spawns: Vec<Spawn { when, player, units: Vec<(UnitKind, TilePos)>, behaviour }>`, with `when = RoundStart(u32) | ObjectiveMet(ObjectiveId) | All(..) | Any(..)`. Applied by the turn system at the spawning player's turn start (one mutation path, ARCHITECTURE.md §6.3), so saves and replays hold. Units spawn at 100 HP on the nearest free tile.
-
-### 7.3 Lesson scripts (data, run by the frontend)
-
-The dialog file of §22.3 becomes a lesson script, one per mission, in `aok-engine/data/missions/tutorial/NN_name.script.ron`:
-
-```rust
-pub struct Step {
-    pub id:     String,
-    pub when:   Trigger,             // main steps default to "after the previous step"
-    pub line:   String,              // one line, ≤ ~20 words
-    pub more:   Vec<String>,         // optional detail, ≤ 3 lines
-    pub marks:  Vec<Mark>,           // Tiles(Vec<TilePos>) | Control(ControlId) | Action(command type, kind)
-    pub until:  Option<Trigger>,
-    pub nudge:  Option<String>,      // said once if `until` is slow
-    pub basic:  bool,                // dropped in brief mode (§4.3)
-    pub reactive: bool,              // fires once, whenever `when` is seen
-}
-
-pub enum Trigger {
-    // engine events and the view
-    MatchStart, RoundStart(u32), ObjectiveMet(ObjectiveId), AgeReached(Age),
-    UnitKilled { owner: PlayerRole }, BuildingDamaged { owner: PlayerRole },
-    ResearchStarted, ResearchDone, Message(MessageKindName), InSight(SightTarget),
-    // the frontend
-    CameraMoved, Selected(SelectFilter), PreviewOpened, Submitted(CommandType),
-    ActionOffered(ActionKind), ActionRefused(CommandType), EndDayPressed,
-    All(Vec<Trigger>), Any(Vec<Trigger>),
-}
-```
-
-- The engine never reads scripts. `aok-gdext` loads one and serves it as JSON (`get_lesson_script(mission_id)`).
-- The frontend matches every trigger: it already receives every `GameEvent` and the view. This replaces §22.3's "aok-gdext matches triggers".
-- Script progress is kept beside the save (`<slot>.tutorial.json`, like the Claude seats file in `session.gd`), so retrying from the morning resumes at that morning's step.
-- The tips of §6 are a built-in script run in ordinary games.
+Triggers are matched by the frontend against the game's `ui_event`s (event triggers: has it happened since the lesson began, so a step done early is skipped) and the view (state triggers: does it hold now). The full list is in `director.gd`; the engine never reads scripts. A Rust test in `aok-gdext` (`lesson_scripts_are_valid`) checks each script against its mission and map.
 
 ### 7.4 Maps
 
-Lesson maps 1–7 are ordinary map files (ARCHITECTURE.md §23.1) in `Maps/tutorial/`, outside the freeplay list (`Session.list_maps()` reads only `Maps/`). `tests/maps.rs` also loads `Maps/tutorial/`. Lesson 8 uses `Maps/high_pass.txt` as is.
+Lessons 1–7 are ordinary map files in `Maps/tutorial/`, written by `tools/make_tutorial_maps.py` from character drawings, outside the freeplay list (`Session.list_maps()` reads only `Maps/`). `tests/maps.rs` loads them too. Each has as many starts as its mission has players (at least two, so a lesson with no enemy has a dormant one far away). Lesson 8 uses `Maps/high_pass.txt` as is.
 
 ### 7.5 Frontend
 
 | File | What |
 |------|------|
-| `frontend/tutorial/tutorial_menu.gd` | Lesson list, ticks, the genre question, Rules at a glance (§3). |
-| `frontend/tutorial/advisor.gd` | Advisor box: next, More, skip dialogue, hide, Help list, brief mode (§4). |
-| `frontend/tutorial/coach.gd` | Tile marks (drawn in `board.gd`'s overlay pass), HUD control marks, edge arrows. |
-| `frontend/tutorial/director.gd` | Runs a script: matches triggers, advances steps, nudges, saves progress; runs tips in ordinary games. |
-| `frontend/session.gd` | `start_mission(id)`; profile load and save. |
-| `frontend/game/game.gd`, `hud.gd` | Signals the director listens for (`camera_moved`, `selected`, `preview_opened`, `submitted`, `end_day_pressed`, `action_refused`); HUD controls registered by id; objectives panel; mission result cards. No tutorial logic. |
-| `frontend/menu/menu.gd` | Tutorial button, first-launch banner, Advisor tips checkbox. |
+| `frontend/tutorial/tutorial_menu.gd` | The lesson list with ticks, the genre question, Rules at a Glance, brief mode and tips switches (§3). |
+| `frontend/tutorial/advisor.gd` | The advisor box: Next (Space, Enter), More, skip dialogue (», Shift+Space), hide (§4.1). |
+| `frontend/tutorial/coach.gd` | Pulsing marks on tiles (drawn above the board) and around HUD controls and side-panel buttons (§4.2). |
+| `frontend/tutorial/director.gd` | Runs a lesson's script or the tips: matches triggers, advances steps, nudges, keeps the Help list, snapshots each morning. |
+| `frontend/session.gd` | `lessons()`, `start_lesson(id, advisor)`, the profile. |
+| `frontend/game/game.gd`, `hud.gd`, `camera.gd` | The `ui_event` signal; HUD controls registered by id; the objectives panel with the current task; the lesson end card. No tutorial logic. |
+| `frontend/menu/menu.gd` | The Tutorial button, the first-launch banner, the Advisor tips switch. |
 
-**Profile** (`user://profile.json`, the first form of ARCHITECTURE.md §22.4's `PlayerProfile`): `{ "tutorial": { "completed": [...], "veteran": false, "brief": false, "tips_enabled": true, "tips_seen": [...] } }`.
+`GameEngine` (aok-gdext) gains `lessons()` and `new_mission(id, match_id, map_text)`; `get_view` carries `mission` (the shown objectives and progress).
 
-All advisor text lives in the script files, not in GDScript.
+**Profile:** `user://profile.json`: `{"tutorial": {"completed": [...], "veteran": bool, "brief": bool, "tips_enabled": bool, "tips_seen": [...], "first_launch_done": bool}}`.
+
+**Retry from this morning:** at the start of each of the player's days the director keeps the save (`GameEngine.save_match()`) and its own progress in memory (`Session.morning`); the lesson end card reloads both.
 
 ---
 
 ## 8. Testing
 
-- **Solutions** (`aok-engine/tests/tutorial.rs`): each lesson 1–7 has a command list that wins it (`NN_name.solution.ron`). The test plays it, with the scripted sides playing through their controllers, and asserts the win by the expected day and the bonus objectives the solution aims for. A rule change that breaks a lesson fails here.
-- **No dead ends:** the random-play harness (`tests/random_play.rs`) plays each lesson 200 times for 15 days and asserts each game is won, lost by `UnitSurvives`, or still winnable (enough resources or income for the remaining objectives; enemies reachable).
-- **Script checks:** every trigger, mark and objective reference exists; every tile mark is on the map; every line is at most 25 words and every **More** at most 3 lines.
-- **Autoplay:** `godot --path . -- --autoplay --mission=tutorial/01_road --shot=out.png` plays a solution through the UI (`frontend/dev/autoplay.gd`) for screenshots.
+- **Solutions** (`aok-engine/tests/tutorial.rs`): each lesson 1–7 is played to a win through the engine, the scripted seats taking their turns, and the test asserts the day it is won by. Lessons 1, 3 and 5 follow fixed plans; lessons 2, 4, 6 and 7 a careless greedy one (every soldier attacks the weakest target in reach, else closes in), so they stay winnable without tactics. Lesson 1's Ruin gives gold and lesson 6's first conversion succeeds with their seeds; lesson 7's solution captures the town rather than razing it, and the test checks the Barracks, Stable and Tower change hands. `find_lesson_6_seed` (ignored) finds a seed again if the rules change.
+- **Setup and rules:** every lesson sets up with only its `UnitSurvives` objectives met and every scripted group's units found; a lesson with a dormant enemy never ends on its own; lesson 4's raid waits for the first recruit; lesson 8's checklist never ends the match.
+- **Bridge:** `aok-gdext` starts every lesson, plays a day with its scripted seats, and loads a save of it back into the same mission; `lesson_scripts_are_valid` checks the scripts.
+- **Autoplay:** `godot --path . -- --autoplay --lesson=01_road [--pan] [--next=N] [--turns=N] [--results=won|lost [--retry]] --shot=out.png` plays a lesson through the UI; `--menu --tutorial [--glance]` shows the Tutorial screen.
 - **Playtests:** a new player finishes lessons 1–5 in about 30 minutes, a veteran in brief mode in about 10.
 
 ---
 
 ## 9. Implementation Order
 
-1. Engine: `MissionConfig`, objectives (§7.1), mission match end, `Dormant` and `Scripted` controllers, spawns; tests with a toy mission.
-2. aok-gdext: `new_mission`, `get_lesson_script`, objective state in the view.
-3. Frontend: director, advisor box, coach marks, objectives panel, result cards, profile, Tutorial menu with Rules at a glance.
-4. Lessons 1–3, playtest, adjust.
-5. Lessons 4, 5 and 8.
-6. Advisor tips.
-7. Lessons 6 and 7.
+All done: engine missions, objectives and scripted seats; the bridge; lessons 1–8 and their maps; the frontend; the advisor tips. Still to do: playtests (§8), and art for the advisor's portrait (the box borrows a Frankish Longswordsman).
 
 Steps 1–2 are the campaign system's foundation; the campaigns reuse them.
 
@@ -439,5 +385,19 @@ Steps 1–2 are the campaign system's foundation; the campaigns reuse them.
 
 ## 10. Open Questions
 
-1. **Sound.** A short sound per advisor box (like the notification sound) is assumed; voice is out of scope.
-2. **Hotseat tips.** Tips are per profile, so per machine, not per seat. Acceptable for now.
+1. **Sound.** A short sound per advisor box (like the notification sound) is not built yet; voice is out of scope.
+2. **Hotseat tips.** Tips are per profile, so per machine, not per seat; for now they run only in games with one human seat.
+
+---
+
+## 11. As Built
+
+Where the build differs from §1–§6:
+
+- **The day button** is the HUD's **End Turn**; the advisor says so.
+- **Lesson 2:** the bandits' Militia are promoted to Men-at-Arms by the Feudal start, so the bandits start wounded (60–70 health) to keep the lesson easy. "Lose no units" is not a bonus.
+- **Lesson 4:** the player starts with 2 Militia, so training the 2 the lesson asks for reaches the unit cap of 7 and the advisor explains the cap then; the bonus is "Repair what the raiders damaged" instead of training a Villager. The raid comes the morning after the first recruit, on day 3 at the earliest; the scout waiting in the north-east joins it from day 4.
+- **Lesson 6:** "convert" waits for an enemy in sight; the heal step also completes on day 3 if no one needs healing.
+- **Lesson 8:** the first step's checklist is the mission's bonus objectives, shown in the objectives panel.
+- **Scripts** are JSON in the frontend, not RON in the engine (§7.3); **solutions** are Rust test code, not RON command lists (§8); the random-play "no dead ends" check (§8 in v1.1) is not built.
+- **Hotseat:** advisor tips run only in games with one human seat.

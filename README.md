@@ -71,6 +71,8 @@ To train a neural-network policy that plays the whole game (imitation of the scr
 2. Build the extension: `cargo build -p aok-gdext` (or `--release`; `aok.gdextension` lists both).
 3. Open `project.godot` in Godot and press Play, or run `godot --path .` from the repository root.
 
+New players can start with **Tutorial** in the menu: seven short lessons and a first match against an easy AI, with an advisor whose dialogue can be skipped, and a one-page summary for players who know the genre ([`Design Docs/TUTORIAL.md`](Design%20Docs/TUTORIAL.md)).
+
 In a match: left-click a unit or building to select it; blue tiles are moves, red attacks, green heals, gold conversions, cyan merges, orange build spots. The panel on the right lists everything else the selection can do. Tab cycles through units that can still act, Esc deselects or opens the menu, WASD or the arrow keys pan, the right or middle mouse button drags, and the wheel zooms.
 
 ### Playing against Claude
@@ -101,7 +103,7 @@ Key principles:
 | [`Design Docs/REQUIREMENTS.md`](Design%20Docs/REQUIREMENTS.md) | Full requirements: civilizations, ages, map, units, heroes, combat, technology, victory conditions, multiplayer and divergences from the original. |
 | [`Design Docs/ARCHITECTURE.md`](Design%20Docs/ARCHITECTURE.md) | Crate and module layout, state model, command pipeline, modifier stack, event system, serialisation, replays, networking, the Godot boundary, AI module, PRNG and testing strategy. |
 | [`Design Docs/BACKGROUND.md`](Design%20Docs/BACKGROUND.md) | Project history, technology choices, development plan, and the data carried over from an earlier attempt. |
-| [`Design Docs/TUTORIAL.md`](Design%20Docs/TUTORIAL.md) | Tutorial design: the lessons, the advisor, advisor tips in ordinary games, and the engine and frontend work they need. |
+| [`Design Docs/TUTORIAL.md`](Design%20Docs/TUTORIAL.md) | The tutorial: its lessons, the advisor, advisor tips in ordinary games, missions and scripted opponents in the engine, and the frontend. |
 | [`Design Docs/MANUAL.md`](Design%20Docs/MANUAL.md) | The original game's manual, used as a reference for controls and rules. |
 | [`Design Docs/TODO.txt`](Design%20Docs/TODO.txt) | Open work: verifying the docs against the decompiled ROM, AI system, end-to-end test suite, automated validation against the original game, and frontend work. |
 | `Design Docs/*.csv` | Game data tables (units, heroes, buildings, terrain, techs, ages) dumped from the original ROM. |

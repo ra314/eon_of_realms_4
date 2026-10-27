@@ -406,6 +406,8 @@ impl Frontend {
                     "text": o.text,
                     "bonus": o.role == ObjectiveRole::Bonus,
                     "met": s.mission.met.get(i).copied().unwrap_or(false),
+                    // Holds to the end rather than being achieved: "Joan must survive".
+                    "condition": matches!(o.kind, mission::ObjectiveKind::UnitSurvives { .. }),
                 })
             })
             .collect();
@@ -1179,6 +1181,138 @@ mod tests {
                 loaded.view(PlayerId(0))["mission"],
                 f.view(PlayerId(0))["mission"]
             );
+        }
+    }
+
+    /// The advisor's scripts (frontend/tutorial): every lesson has one; each step has an id and a
+    /// short line; triggers are ones the director knows; marked tiles are on the lesson's map and
+    /// objective indices exist.
+    #[test]
+    fn lesson_scripts_are_valid() {
+        const TRIGGERS: &[&str] = &[
+            "start",
+            "event",
+            "round",
+            "objective",
+            "spawned",
+            "in_sight",
+            "on_tiles",
+            "own_damaged",
+            "cap",
+            "pending",
+            "age",
+            "techs",
+            "offered",
+            "selected_error",
+            "build_option",
+            "unfinished_alone",
+            "all_done",
+            "lost",
+            "own_building",
+            "age_up_ready",
+            "hero_lost",
+            "victory",
+            "ribbon",
+            "all",
+            "any",
+            "not",
+        ];
+        fn check_trigger(t: &Value, objectives: usize, spawns: usize, at: &str) {
+            let t = t
+                .as_object()
+                .unwrap_or_else(|| panic!("{at}: a trigger is an object"));
+            for (k, v) in t {
+                assert!(TRIGGERS.contains(&k.as_str()), "{at}: unknown trigger {k}");
+                match k.as_str() {
+                    "all" | "any" => {
+                        for x in v.as_array().unwrap() {
+                            check_trigger(x, objectives, spawns, at);
+                        }
+                    }
+                    "not" => check_trigger(v, objectives, spawns, at),
+                    "objective" => assert!((v.as_u64().unwrap() as usize) < objectives, "{at}"),
+                    "spawned" => assert!((v.as_u64().unwrap() as usize) < spawns, "{at}"),
+                    _ => {}
+                }
+            }
+        }
+        fn check_step(s: &Value, size: (u64, u64), objectives: usize, spawns: usize, file: &str) {
+            let id = s["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{file}: a step without an id"));
+            let at = format!("{file} {id}");
+            let line = s["line"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{at}: no line"));
+            assert!(line.split_whitespace().count() <= 25, "{at}: line too long");
+            if let Some(more) = s.get("more") {
+                assert!(
+                    more.as_array().unwrap().len() <= 3,
+                    "{at}: more than 3 lines"
+                );
+            }
+            for k in ["when", "until"] {
+                if let Some(t) = s.get(k) {
+                    check_trigger(t, objectives, spawns, &at);
+                }
+            }
+            for m in s
+                .get("marks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                for t in m
+                    .get("tiles")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let (x, y) = (t[0].as_u64().unwrap(), t[1].as_u64().unwrap());
+                    assert!(x < size.0 && y < size.1, "{at}: tile {x},{y} off the map");
+                }
+            }
+        }
+        let tips: Value = serde_json::from_str(
+            &std::fs::read_to_string("../frontend/tutorial/tips.json").unwrap(),
+        )
+        .unwrap();
+        for t in tips["tips"].as_array().unwrap() {
+            check_step(t, (u64::MAX, u64::MAX), 0, 0, "tips.json");
+        }
+        for m in mission::lessons().unwrap() {
+            let file = format!("../frontend/tutorial/lessons/{}.json", m.id);
+            let script: Value = serde_json::from_str(
+                &std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}")),
+            )
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+            let map: Value = serde_json::from_str(
+                &std::fs::read_to_string(format!("../Maps/{}.txt", m.map)).unwrap(),
+            )
+            .unwrap();
+            let size: Vec<u64> = map["map_size"]
+                .as_str()
+                .unwrap()
+                .trim_matches(|c| c == '(' || c == ')')
+                .split(", ")
+                .map(|n| n.parse().unwrap())
+                .collect();
+            let mut ids = std::collections::BTreeSet::new();
+            for group in ["steps", "reactive"] {
+                for s in script[group].as_array().unwrap() {
+                    check_step(
+                        s,
+                        (size[0], size[1]),
+                        m.objectives.len(),
+                        m.spawns.len(),
+                        &file,
+                    );
+                    assert!(
+                        ids.insert(s["id"].as_str().unwrap().to_owned()),
+                        "{file}: duplicate id"
+                    );
+                }
+            }
         }
     }
 

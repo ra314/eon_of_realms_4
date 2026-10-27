@@ -1,0 +1,31 @@
+{
+  "steps": [
+    {"id": "research", "marks": [{"tiles": [[10, 8]]}],
+     "line": "Buildings offer research. Select the Town Center and pick one.",
+     "until": {"event": "cmd:StartResearch"}},
+    {"id": "one_a_day", "marks": [{"control": "research"}],
+     "line": "One research at a time. It finishes next morning.",
+     "more": ["Changed your mind? **Cancel** gives a full refund, today only."]},
+    {"id": "requirements", "marks": [{"control": "age_up"}],
+     "line": "Advancing needs three Dark Age technologies, 500 food and 500 gold.",
+     "more": ["Feudal to Castle needs seven Feudal technologies and 1000 of each; Castle to Imperial, eleven and 1500."],
+     "until": {"techs": 3},
+     "nudge": "The Barracks has a technology too."},
+    {"id": "age_up", "marks": [{"control": "age_up"}],
+     "line": "Ready. **Age Up** uses the day's research and finishes next morning.",
+     "until": {"event": "cmd:BeginAgeAdvance"}},
+    {"id": "feudal", "when": {"age": "Feudal"},
+     "line": "The Feudal Age! Militia are now Men-at-Arms, and new buildings are open."},
+    {"id": "build", "marks": [{"tiles": [[11, 8], [9, 8], [10, 9]]}],
+     "line": "Build an Archery Range, Blacksmith or Market beside the Town Center.",
+     "until": {"objective": 1}}
+  ],
+  "reactive": [
+    {"id": "done", "when": {"event": "engine:ResearchCompleted"},
+     "line": "Research done. Its effect applies from today: select a unit to see its stats."},
+    {"id": "market", "when": {"event": "selected:MARKET"},
+     "line": "The Market trades at a better rate and hires units: three offers a day, at +50 gold."},
+    {"id": "tower", "when": {"build_option": "TOWER"},
+     "line": "Towers go on a Town Center's corners. Each gives the town buildings beside it +25% defense."}
+  ]
+}

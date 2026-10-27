@@ -2,6 +2,7 @@ extends Control
 ## Match setup: map, players and civilizations, starting age, victory condition and options.
 ## Hotseat only for now: there is no AI yet (ARCHITECTURE.md §14).
 
+const TutorialMenu := preload("res://frontend/tutorial/tutorial_menu.gd")
 const AGES := ["Dark", "Feudal", "Castle", "Imperial"]
 ## [label, config value, library setting key]
 const VICTORIES := [
@@ -67,6 +68,24 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 48)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(title)
+
+	# The first launch suggests the tutorial (TUTORIAL.md §3.3).
+	if not Session.tutorial().first_launch_done:
+		var banner := HBoxContainer.new()
+		banner.alignment = BoxContainer.ALIGNMENT_CENTER
+		banner.add_theme_constant_override("separation", 12)
+		var hint := Ui.label("New here? Try the tutorial.", 18)
+		hint.add_theme_color_override("font_color", Color("ffe7a0"))
+		banner.add_child(hint)
+		var go := Ui.button("  Start  ")
+		go.pressed.connect(func():
+			_dismiss_banner(banner)
+			_open_tutorial())
+		banner.add_child(go)
+		var no := Ui.button("Dismiss")
+		no.pressed.connect(_dismiss_banner.bind(banner))
+		banner.add_child(no)
+		root.add_child(banner)
 
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 24)
@@ -185,6 +204,15 @@ func _ready() -> void:
 		c.tooltip_text = LibraryView.wrap_text(tip)
 		opts.add_child(c)
 		checks[o[0]] = c
+	var tips := CheckBox.new()
+	tips.text = "Advisor tips"
+	tips.tooltip_text = LibraryView.wrap_text("The advisor explains each rarer rule the first time it comes up, in games with one human player.")
+	tips.button_pressed = Session.tutorial().tips_enabled
+	tips.toggled.connect(func(on):
+		Session.tutorial().tips_enabled = on
+		Session.tutorial().tips_chosen = true
+		Session.save_profile())
+	opts.add_child(tips)
 
 	error_label = Label.new()
 	error_label.add_theme_color_override("font_color", Color("ff6b5b"))
@@ -195,6 +223,10 @@ func _ready() -> void:
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 16)
 	root.add_child(buttons)
+	var tutorial := Ui.button("Tutorial")
+	tutorial.tooltip_text = "Learn the game, one short lesson at a time"
+	tutorial.pressed.connect(_open_tutorial)
+	buttons.add_child(tutorial)
 	var start := Ui.button("Start Hotseat Game")
 	start.pressed.connect(_on_start)
 	buttons.add_child(start)
@@ -214,6 +246,19 @@ func _ready() -> void:
 	random_seed = randi()
 	map_option.select(maps.find("arabia") + 1)
 	_on_map_selected(map_option.selected)
+	if Session.open_tutorial:
+		Session.open_tutorial = false
+		_open_tutorial()
+
+
+func _open_tutorial() -> void:
+	add_child(TutorialMenu.make())
+
+
+func _dismiss_banner(banner: Control) -> void:
+	Session.tutorial().first_launch_done = true
+	Session.save_profile()
+	banner.queue_free()
 
 
 ## Tooltips from the library for an option list's items and for the button itself, which shows

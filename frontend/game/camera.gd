@@ -1,6 +1,9 @@
 extends Camera2D
 ## Pan with WASD / arrow keys or by dragging with the right or middle button; zoom with the wheel.
 
+## The player panned (`zoomed` false) or zoomed the view.
+signal moved(zoomed: bool)
+
 const PAN_SPEED := 900.0
 const MIN_ZOOM := 0.3
 const MAX_ZOOM := 2.0
@@ -20,6 +23,7 @@ func _process(delta: float) -> void:
 	if dir != Vector2.ZERO:
 		position += dir.limit_length(1.0) * PAN_SPEED * delta / zoom.x
 		_clamp()
+		moved.emit(false)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -34,6 +38,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _dragging:
 		position -= event.relative / zoom.x
 		_clamp()
+		moved.emit(false)
 
 
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
@@ -43,6 +48,7 @@ func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var after := get_canvas_transform().affine_inverse() * screen_pos
 	position += before - after
 	_clamp()
+	moved.emit(true)
 
 
 func focus(world_pos: Vector2) -> void:

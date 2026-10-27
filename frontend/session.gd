@@ -9,6 +9,8 @@ const MENU_SCENE := "res://frontend/menu/menu.tscn"
 const GAME_SCENE := "res://frontend/game/game.tscn"
 const MAPS_DIR := "res://Maps"
 const SAVES_DIR := "user://saves"
+const PROFILE_PATH := "user://profile.json"
+const LESSONS_DIR := "res://frontend/tutorial/lessons"
 ## The port Claude seats are served on (ARCHITECTURE.md §14.13); AOK_CLAUDE_PORT overrides it.
 ## Claude Code's MCP server (`aok-claude mcp`, started from .mcp.json) connects to it.
 const CLAUDE_PORT := 47474
@@ -20,9 +22,18 @@ var buildings_by_kind: Dictionary = {}
 var map_id := ""
 ## The seats Claude plays through Claude Code (player indices). A save keeps them beside it.
 var claude_seats: Array = []
+## The tutorial lesson being played (an entry of `engine.lessons()`, plus "advisor": bool), or
+## empty. Design Docs/TUTORIAL.md.
+var lesson := {}
+## The player's profile (TUTORIAL.md §7.5): lessons completed, the genre answer, brief mode and
+## advisor tips.
+var profile := {}
+## This morning in a lesson: the save and the advisor's progress, for "Retry from this morning".
+var morning := {}
 
 
 func _ready() -> void:
+	_load_profile()
 	catalog = JSON.parse_string(engine.catalog())
 	for u in catalog.units:
 		units_by_kind[u.kind] = u
@@ -56,11 +67,93 @@ func start_match(config: Dictionary, id: String, text := "", claude := []) -> St
 		return r.error
 	map_id = id
 	claude_seats = claude.duplicate()
+	lesson = {}
+	morning = {}
 	var err := _host_claude()
 	if err != "":
 		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
+
+
+# --- Tutorial ---------------------------------------------------------------------------------
+
+## The tutorial lessons, in order: [{id, title, summary, map, objectives}].
+func lessons() -> Array:
+	return JSON.parse_string(engine.lessons())
+
+
+## Starts lesson `id`; `advisor` false plays it as a plain scenario. Returns "" or the error.
+func start_lesson(id: String, advisor := true) -> String:
+	var found := {}
+	for l in lessons():
+		if l.id == id:
+			found = l
+	if found.is_empty():
+		return "no lesson " + id
+	var r: Dictionary = JSON.parse_string(engine.new_mission(id, randi(), map_text(found.map)))
+	if not r.ok:
+		return r.error
+	map_id = found.map
+	claude_seats = []
+	lesson = found.duplicate()
+	lesson.advisor = advisor
+	morning = {}
+	get_tree().change_scene_to_file(GAME_SCENE)
+	return ""
+
+
+## The lesson's advisor script (frontend/tutorial/lessons/<id>.json): {"steps": [...]}.
+func lesson_script(id: String) -> Dictionary:
+	var path := "%s/%s.json" % [LESSONS_DIR, id]
+	if not FileAccess.file_exists(path):
+		return {}
+	var s = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return s if s is Dictionary else {}
+
+
+## The lesson after `id`, or "".
+func next_lesson(id: String) -> String:
+	var all := lessons()
+	for i in all.size() - 1:
+		if all[i].id == id:
+			return all[i + 1].id
+	return ""
+
+
+func _load_profile() -> void:
+	profile = {}
+	if FileAccess.file_exists(PROFILE_PATH):
+		var p = JSON.parse_string(FileAccess.get_file_as_string(PROFILE_PATH))
+		if p is Dictionary:
+			profile = p
+	var t: Dictionary = profile.get("tutorial", {})
+	for k in [["completed", []], ["tips_seen", []], ["tips_enabled", true], ["brief", false],
+			["veteran", null], ["first_launch_done", false]]:
+		if not t.has(k[0]):
+			t[k[0]] = k[1]
+	profile.tutorial = t
+
+
+func save_profile() -> void:
+	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(profile, "\t"))
+
+
+## The tutorial part of the profile; change it, then `save_profile`.
+func tutorial() -> Dictionary:
+	return profile.tutorial
+
+
+func mark_lesson_done(id: String) -> void:
+	var done: Array = tutorial().completed
+	if not done.has(id):
+		done.append(id)
+	# Finishing the core lessons turns the tips off by default (TUTORIAL.md §6).
+	if id == "05_new_age" and not tutorial().has("tips_chosen"):
+		tutorial().tips_enabled = false
+	save_profile()
 
 
 ## Serves `claude_seats` to Claude Code. Returns "" or the error.
@@ -166,6 +259,8 @@ func load_game(slot: String) -> String:
 	if not r.ok:
 		return r.error
 	claude_seats = []
+	lesson = {}
+	morning = {}
 	var seats_path := "%s/%s.claude.json" % [SAVES_DIR, slot]
 	if FileAccess.file_exists(seats_path):
 		var seats = JSON.parse_string(FileAccess.get_file_as_string(seats_path))
@@ -182,4 +277,16 @@ func load_game(slot: String) -> String:
 func goto_menu() -> void:
 	engine.claude_stop()
 	claude_seats = []
+	lesson = {}
+	morning = {}
 	get_tree().change_scene_to_file(MENU_SCENE)
+
+
+## The menu with the tutorial screen open.
+func goto_tutorial() -> void:
+	goto_menu()
+	open_tutorial = true
+
+
+## Set by `goto_tutorial`; the menu opens the tutorial screen and clears it.
+var open_tutorial := false

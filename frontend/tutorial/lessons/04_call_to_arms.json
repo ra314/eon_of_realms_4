@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {"id": "barracks", "marks": [{"tiles": [[10, 7], [9, 8], [11, 8]]}],
+     "line": "Barracks and Stables go right beside a Town Center: north, south, east or west.",
+     "until": {"event": "cmd:BuildBuilding:BARRACKS"},
+     "nudge": "Move a Villager next to the Town Center and choose Barracks under Build."},
+    {"id": "wait", "marks": [{"control": "end_turn"}],
+     "line": "It will be ready tomorrow.",
+     "until": {"round": 2}},
+    {"id": "train", "marks": [{"tiles": [[10, 7]]}],
+     "line": "Select the Barracks to train soldiers. Units cost food and gold.",
+     "until": {"event": "cmd:TrainUnit"}},
+    {"id": "recruits",
+     "line": "New units arrive at half health and act the next day. Move them off so the Barracks can train again."},
+    {"id": "raid", "when": {"spawned": 0}, "marks": [{"tiles": [[18, 4], [17, 5]]}],
+     "line": "Raiders, heading for the Farms! Defeat them."}
+  ],
+  "reactive": [
+    {"id": "blocked", "when": {"selected_error": "stands on"},
+     "line": "Something stands on the building. Move it off to train."},
+    {"id": "cap", "when": {"cap": true}, "marks": [{"control": "units"}],
+     "line": "That's your unit cap. It rises with income.",
+     "more": ["7 units below 725 food and gold a day, then one more for every 125."]},
+    {"id": "repair", "when": {"own_damaged": "building"},
+     "line": "Damaged buildings earn less. Stand a Villager on one and choose **Repair**.",
+     "more": ["Repair costs part of the building's price.", "**Demolish** removes your own building and refunds a little."]}
+  ]
+}

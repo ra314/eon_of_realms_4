@@ -31,12 +31,23 @@ var status: Label
 var speech: Label
 var speech_tween: Tween
 var overlay: Control
+## HUD controls by id, for the tutorial's coach marks: "end_turn", "age_up", "trade", "food",
+## "gold", "units", "research", "log", "side", "objectives", …
+var controls := {}
+## A mission's objectives (TUTORIAL.md §3): the lesson title, the advisor's current task and
+## each objective, ticked when met.
+var objectives_panel: PanelContainer
+var objectives_box: VBoxContainer
+var task_label: Label
+var objectives_open := true
+var _last_mission = null
 
 
 func _ready() -> void:
 	_build_top_bar()
 	_build_side_panel()
 	_build_log()
+	_build_objectives()
 	toast = Label.new()
 	toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast.position.y = 64
@@ -107,12 +118,16 @@ func _build_top_bar() -> void:
 	var food := Ui.icon_label(Art.icon("Food_Income"), "", 18)
 	top_food = food.get_child(1)
 	h.add_child(food)
+	controls.food = food
 	var gold := Ui.icon_label(Art.icon("Gold_Income"), "", 18)
 	top_gold = gold.get_child(1)
 	h.add_child(gold)
+	controls.gold = gold
 	top_units = Ui.label("", 18)
 	h.add_child(top_units)
+	controls.units = top_units
 	top_research = Ui.label("", 16)
+	controls.research = top_research
 	top_research.add_theme_color_override("font_color", Ui.TEXT_DIM)
 	h.add_child(top_research)
 	cancel_button = Ui.button("Cancel")
@@ -130,13 +145,16 @@ func _build_top_bar() -> void:
 	trade_button.get_popup().id_pressed.connect(func(id):
 		game.submit_action(game.player_actions.buy_food if id == 0 else game.player_actions.buy_gold))
 	h.add_child(trade_button)
+	controls.trade = trade_button
 	age_button = Ui.button("Age Up")
+	controls.age_up = age_button
 	age_button.pressed.connect(func(): game.submit_action(game.player_actions.age_up))
 	h.add_child(age_button)
 	var scores := Ui.button("Scores")
 	scores.tooltip_text = "Every player's score, and how it has changed day by day"
 	scores.pressed.connect(show_scores)
 	h.add_child(scores)
+	controls.scores = scores
 	var menu := Ui.button("Menu")
 	menu.pressed.connect(show_game_menu)
 	h.add_child(menu)
@@ -144,9 +162,11 @@ func _build_top_bar() -> void:
 	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab)"
 	next_unit_button.pressed.connect(func(): game.select_next_ready_unit())
 	h.add_child(next_unit_button)
+	controls.next_unit = next_unit_button
 	end_turn_button = Ui.button("  End Turn  ")
 	end_turn_button.pressed.connect(func(): game.end_turn())
 	h.add_child(end_turn_button)
+	controls.end_turn = end_turn_button
 
 
 func update_top(view: Dictionary, actions: Dictionary) -> void:
@@ -208,6 +228,7 @@ func _build_side_panel() -> void:
 	side_box.add_theme_constant_override("separation", 6)
 	scroll.add_child(side_box)
 	side.visible = false
+	controls.side = side
 
 
 func clear_side() -> void:
@@ -490,6 +511,79 @@ func _build_log() -> void:
 	log_label.add_theme_font_size_override("normal_font_size", 14)
 	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.add_child(log_label)
+	controls.log = p
+
+
+# --- Objectives ----------------------------------------------------------------------------
+
+func _build_objectives() -> void:
+	objectives_panel = PanelContainer.new()
+	var style := Ui.panel_style()
+	style.bg_color.a = 0.85
+	style.set_content_margin_all(10)
+	objectives_panel.add_theme_stylebox_override("panel", style)
+	objectives_panel.position = Vector2(8, 60)
+	objectives_panel.custom_minimum_size = Vector2(380, 0)
+	objectives_panel.visible = false
+	add_child(objectives_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	objectives_panel.add_child(v)
+	var head := HBoxContainer.new()
+	var title := Ui.label("Objectives", 16)
+	title.add_theme_color_override("font_color", Ui.PANEL_BORDER)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var fold := Button.new()
+	fold.text = "−"
+	fold.flat = true
+	fold.tooltip_text = "Show or hide the objectives"
+	fold.pressed.connect(func():
+		objectives_open = not objectives_open
+		fold.text = "−" if objectives_open else "+"
+		objectives_box.visible = objectives_open)
+	head.add_child(fold)
+	v.add_child(head)
+	task_label = Ui.label("", 15)
+	task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	task_label.custom_minimum_size = Vector2(360, 0)
+	task_label.add_theme_color_override("font_color", Color("ffe7a0"))
+	task_label.visible = false
+	v.add_child(task_label)
+	objectives_box = VBoxContainer.new()
+	v.add_child(objectives_box)
+	controls.objectives = objectives_panel
+
+
+## Lists `mission`'s objectives (the view's "mission", or null outside missions).
+func update_objectives(mission) -> void:
+	if mission == _last_mission:
+		return
+	_last_mission = mission
+	for c in objectives_box.get_children():
+		c.queue_free()
+	if mission == null:
+		objectives_panel.visible = task_label.visible
+		return
+	objectives_panel.visible = true
+	for o in mission.objectives:
+		var condition: bool = o.get("condition", false)
+		var mark := "!" if condition else ("✓" if o.met else ("★" if o.bonus else "•"))
+		var l := Ui.label("%s  %s" % [mark, o.text], 14)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(360, 0)
+		var c := Color("ffcf7a") if condition else (Color("8fe07a") if o.met else (Ui.TEXT_DIM if o.bonus else Color.WHITE))
+		l.add_theme_color_override("font_color", c)
+		if o.bonus:
+			l.tooltip_text = "Bonus objective: not needed to win"
+		objectives_box.add_child(l)
+
+
+## The advisor's current task, above the objectives; "" hides it.
+func set_task(text: String) -> void:
+	task_label.text = ("▸ " + text) if text != "" else ""
+	task_label.visible = text != ""
+	objectives_panel.visible = task_label.visible or _last_mission != null
 
 
 func update_log(messages: Array) -> void:
@@ -576,6 +670,11 @@ func show_handoff(player: int, day: int) -> void:
 
 func show_battle_preview(attacker: Dictionary, attack: Dictionary) -> void:
 	var v := _overlay(0.35)
+	var tile: Array = attack.tiles[0]
+	var at := Vector2i(int(tile[0]), int(tile[1]))
+	var from: Vector2i = game.board.selected_tile
+	game.ui_event.emit("preview", {"terrain": game.terrain_layer.terrain_at(at),
+		"ranged": absi(at.x - from.x) + absi(at.y - from.y) > 1})
 	v.add_child(Ui.heading("Battle Preview"))
 	var bd: Dictionary = attack.breakdown
 	var g := GridContainer.new()
@@ -650,6 +749,9 @@ func _modifier_text(m) -> String:
 
 
 func show_results(outcome: Dictionary) -> void:
+	if not Session.lesson.is_empty() and game.view.get("mission") != null and game.view.mission.goals:
+		_lesson_results(int(outcome.winner) == int(game.view.viewer))
+		return
 	var v := _overlay(0.8)
 	var t := Ui.heading("Victory!")
 	t.add_theme_font_size_override("font_size", 40)
@@ -666,6 +768,55 @@ func show_results(outcome: Dictionary) -> void:
 	var b := Ui.button("Main Menu")
 	b.pressed.connect(Session.goto_menu)
 	v.add_child(b)
+
+
+## The end of a lesson: its objectives, then the next lesson, a retry or the tutorial menu.
+func _lesson_results(won: bool) -> void:
+	var v := _overlay(0.8)
+	var t := Ui.heading("Lesson complete!" if won else "Lesson failed")
+	t.add_theme_font_size_override("font_size", 36)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var name := Ui.label(Session.lesson.title, 20)
+	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(name)
+	if not won and game.director != null and game.director.failure_reason() != "":
+		var why := Ui.label(game.director.failure_reason(), 16)
+		why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(why)
+	for o in game.view.mission.objectives:
+		if o.get("condition", false) and o.met:
+			continue
+		var mark := "✓" if o.met else "✗"
+		var l := Ui.label("%s  %s%s" % [mark, o.text, "  (bonus)" if o.bonus else ""], 16)
+		l.add_theme_color_override("font_color", Color("8fe07a") if o.met else Ui.TEXT_DIM)
+		v.add_child(l)
+	var id: String = Session.lesson.id
+	if won:
+		Session.mark_lesson_done(id)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 12)
+	var next_id := Session.next_lesson(id)
+	if won and next_id != "":
+		var next := Ui.button("  Next Lesson  ")
+		next.pressed.connect(func(): Session.start_lesson(next_id, Session.lesson.get("advisor", true)))
+		h.add_child(next)
+		next.grab_focus.call_deferred()
+	if not won and not Session.morning.is_empty():
+		var morning := Ui.button("Retry from this morning")
+		morning.pressed.connect(func():
+			close_overlay()
+			game.retry_morning())
+		h.add_child(morning)
+	var retry := Ui.button("Replay" if won else "Retry")
+	retry.pressed.connect(func(): Session.start_lesson(id, Session.lesson.get("advisor", true)))
+	h.add_child(retry)
+	var menu := Ui.button("Tutorial Menu")
+	menu.pressed.connect(Session.goto_tutorial)
+	h.add_child(menu)
+	v.add_child(h)
 
 
 ## Every player's latest score by category, and the score graph over the days.
@@ -754,6 +905,8 @@ func show_game_menu() -> void:
 	var library := Ui.button("Great Library")
 	library.pressed.connect(show_library.bind(""))
 	v.add_child(library)
+	if game.director != null:
+		game.director.add_menu_items(v)
 	var quit := Ui.button("Quit to Main Menu")
 	quit.pressed.connect(Session.goto_menu)
 	v.add_child(quit)

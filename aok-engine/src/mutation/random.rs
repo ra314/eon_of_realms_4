@@ -7,7 +7,7 @@ use crate::data::random::RandomEventEffect;
 use crate::data::unit::MAX_HP;
 use crate::data::{GameData, UnitKind};
 use crate::events::{GameEvent, MessageKind, RuinOutcome};
-use crate::state::{GameState, MatchMode, PlayerId, UnitId, UnitInstance};
+use crate::state::{GameState, PlayerId, UnitId, UnitInstance};
 use crate::systems::movement::effective_speed;
 use crate::systems::ruin::{RuinDraw, draw_ruin, nearest_free_tile};
 
@@ -104,7 +104,7 @@ pub fn roll_random_event(
 ) {
     let table = &data.events;
     if !state.config.random_events
-        || matches!(state.config.mode, MatchMode::Campaign { .. })
+        || state.config.mode.is_campaign()
         || state.round_number < table.first_round
         || table.events.is_empty()
     {

@@ -3,6 +3,11 @@ extends Node
 ##
 ##   godot --path . -- --autoplay [--map=arabia] [--seed=1] [--age=Dark] [--reveal]
 ##       [--menu]          screenshot the setup menu instead of starting a match
+##       [--tutorial]      with --menu: open the Tutorial screen ([--glance]: Rules at a glance)
+##       [--lesson=ID]     play tutorial lesson ID (e.g. 01_road) instead; [--silent] without
+##                         the advisor; [--next=N] read N advisor lines first; [--pan] pan the
+##                         camera as a player would; [--results=won|lost] show the lesson's end card
+##                         ([--retry]: then retry from this morning)
 ##       [--random=SIDE]   play on a generated SIDE × SIDE map (seed from --seed), with
 ##                         [--style=Continental|RiverValleys|Highlands|Lakelands|Desert]
 ##                         [--players=2..4]
@@ -53,6 +58,13 @@ func _run() -> void:
 			var menu = get_tree().current_scene
 			menu.map_option.select(0)
 			menu._on_map_selected(0)
+		if args.has("tutorial"):
+			var menu = get_tree().current_scene
+			Session.tutorial().veteran = false
+			menu._open_tutorial()
+			await _frames(3)
+			if args.has("glance"):
+				menu.get_child(menu.get_child_count() - 1)._show_glance()
 		await _frames(5)
 		_finish()
 		return
@@ -82,7 +94,9 @@ func _run() -> void:
 			err = "load: " + str(r.error)
 	elif args.has("ai"):
 		_make_ai(config)
-	if args.has("random"):
+	if args.has("lesson"):
+		err = Session.start_lesson(args.lesson, not args.has("silent"))
+	elif args.has("random"):
 		var side := int(args.random)
 		var players := int(args.get("players", "2"))
 		var civs := ["FRANKS", "BRITONS", "MONGOLS", "JAPANESE"]
@@ -99,7 +113,7 @@ func _run() -> void:
 		config.map_id = null
 		config.map_seed = config.seed
 		err = Session.start_match(config, m.id, m.text)
-	elif not args.has("load"):
+	elif not args.has("load") and not args.has("lesson"):
 		err = Session.start_match(config, config.map_id)
 	if err != "":
 		_fail("start_match: " + err)
@@ -108,8 +122,16 @@ func _run() -> void:
 	await _frames(5)
 	var game = get_tree().current_scene
 	game.hud.close_overlay()
-	game.begin_turn()
+	if not args.has("lesson"):
+		game.begin_turn()
 	await _frames(2)
+	if args.has("pan"):
+		game.camera.moved.emit(false)
+		await _frames(1)
+	for i in int(args.get("next", "0")):
+		if game.director != null:
+			game.director.next_line()
+		await _frames(1)
 	for turn in int(args.get("turns", "0")):
 		await _play_turn(game)
 		if game.view.outcome != null:
@@ -134,6 +156,12 @@ func _run() -> void:
 				var back = game._view_unit(unit)
 				if back.x != start.x or back.y != start.y or back.has_moved:
 					_fail("undo left the unit at %s,%s" % [back.x, back.y])
+	if args.has("results"):
+		game.hud._lesson_results(args.results == "won")
+		if args.has("retry"):
+			game.retry_morning()
+			await _frames(10)
+			game = get_tree().current_scene
 	if args.has("fire"):
 		await _fire(game)
 	if args.has("preview"):

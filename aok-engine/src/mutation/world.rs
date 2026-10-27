@@ -267,7 +267,7 @@ fn apply_sight_changes(
 
 /// A player still in the game is eliminated with no units, no Town Centers and no Castles,
 /// unfinished ones included (REQUIREMENTS.md §13.6). The match ends when only one team has
-/// players left, or when no human is left.
+/// players left, or when no human is left; a mission with goals only in the second case.
 pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
     if state.outcome.is_some() {
         return;
@@ -297,7 +297,9 @@ pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // runner, a spectated game) plays on until one team is left.
     let had_humans = state.players.iter().any(|p| !p.is_ai);
     let humans_left = alive.iter().any(|p| !state.player(*p).is_ai);
-    if teams.len() <= 1 || (had_humans && !humans_left) {
+    // A mission with goals ends on them instead (`mutation::mission`).
+    let by_goals = state.config.mission.as_ref().is_some_and(|m| m.has_goals());
+    if (teams.len() <= 1 && !by_goals) || (had_humans && !humans_left) {
         end_match(state, events);
     }
 }

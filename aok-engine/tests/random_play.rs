@@ -330,6 +330,7 @@ fn long_random_matches() {
     let dir = format!("{}/../Maps", env!("CARGO_MANIFEST_DIR"));
     let mut maps: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
+        .filter(|e| e.as_ref().is_ok_and(|e| e.path().is_file()))
         .map(|e| {
             e.unwrap()
                 .path()

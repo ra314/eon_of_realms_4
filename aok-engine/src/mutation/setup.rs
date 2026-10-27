@@ -1,13 +1,14 @@
 //! Match setup (REQUIREMENTS.md §3.3, §13.2, ARCHITECTURE.md §23.2): the seed state of a match.
 
 use super::economy::refresh_markets;
+use super::mission::{check_objectives, setup_mission};
 use super::turn::start_of_turn;
 use crate::data::building::BuildingKind;
 use crate::data::map::{MapFile, MapObjectKind, TilePos};
 use crate::data::{Age, AgeSet, GameData, UnitKind};
 use crate::events::GameEvent;
 use crate::state::game_state::SetupError;
-use crate::state::{BuildingInstance, GameState, MatchConfig, MatchMode, PlayerId, UnitInstance};
+use crate::state::{BuildingInstance, GameState, MatchConfig, PlayerId, UnitInstance};
 use crate::systems::building::anchor_for;
 use crate::systems::movement::effective_speed;
 
@@ -34,8 +35,8 @@ pub fn setup_match(
         .filter(|t| t.min_age < starting_age)
         .map(|t| t.id)
         .collect();
-    let heroes =
-        state.config.heroes_enabled && !matches!(state.config.mode, MatchMode::Campaign { .. });
+    let heroes = state.config.heroes_enabled
+        && !matches!(state.config.mode, crate::state::MatchMode::Campaign { .. });
 
     for (i, &pos_index) in positions.iter().enumerate() {
         let player = PlayerId(i as u8);
@@ -64,7 +65,9 @@ pub fn setup_match(
     for i in 0..state.players.len() {
         refresh_markets(&mut state, data, PlayerId(i as u8));
     }
+    setup_mission(&mut state);
     start_of_turn(&mut state, data, PlayerId(0), &mut events);
+    check_objectives(&mut state, data, &mut events);
     Ok((state, events))
 }
 
@@ -72,7 +75,7 @@ pub fn setup_match(
 fn assign_positions(state: &mut GameState, map: &MapFile) -> Vec<usize> {
     let players = state.players.len();
     let count = map.starting_positions.len();
-    if matches!(state.config.mode, MatchMode::Campaign { .. }) {
+    if state.config.mode.is_campaign() || state.config.mission.is_some() {
         return (0..players).collect();
     }
     if players == 2 && count == 4 {

@@ -12,6 +12,7 @@ use aok_engine::data::map_gen::MapStyle;
 use aok_engine::data::unit::Ability;
 use aok_engine::data::{GameData, MapId};
 use aok_engine::events::{GameEvent, MessageKind, MessageLogEntry, RuinOutcome};
+use aok_engine::mission::{self, ObjectiveRole};
 use aok_engine::modifier::stack::ribbons;
 use aok_engine::modifier::{
     CostKind, effective_atk, effective_cost, effective_def, effective_range, repair_cost,
@@ -73,6 +74,18 @@ impl Frontend {
         let (state, events) = setup_match(config, &map, &data).map_err(|e| e.to_string())?;
         let session = GameSession::new(state, None);
         Ok((Self::with_ai(data, session), events))
+    }
+
+    /// Sets up a shipped mission (`aok_engine::mission::lessons`) on its map's text, which the
+    /// caller read from `Maps/<map>.txt`.
+    pub fn new_mission(
+        data: Arc<GameData>,
+        mission_id: &str,
+        match_id: u64,
+        map_text: &str,
+    ) -> Result<(Self, Vec<GameEvent>), String> {
+        let m = mission::lesson(mission_id).ok_or_else(|| format!("no mission {mission_id}"))?;
+        Self::new_match(data, m.match_config(match_id), &m.map, map_text)
     }
 
     fn with_ai(data: Arc<GameData>, session: GameSession) -> Self {
@@ -372,6 +385,36 @@ impl Frontend {
                 "rounds_required": w.rounds_required,
             })).collect::<Vec<_>>(),
             "messages": messages,
+            "mission": self.mission_view(),
+        })
+    }
+
+    /// A mission's id and objectives (hidden ones left out), or null outside missions.
+    pub fn mission_view(&self) -> Value {
+        let s = self.state();
+        let Some(m) = &s.config.mission else {
+            return Value::Null;
+        };
+        let objectives: Vec<Value> = m
+            .objectives
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.role != ObjectiveRole::Hidden)
+            .map(|(i, o)| {
+                json!({
+                    "id": i,
+                    "text": o.text,
+                    "bonus": o.role == ObjectiveRole::Bonus,
+                    "met": s.mission.met.get(i).copied().unwrap_or(false),
+                })
+            })
+            .collect();
+        json!({
+            "id": m.id,
+            "objectives": objectives,
+            "met": s.mission.met,
+            "spawned": s.mission.spawned,
+            "goals": m.has_goals(),
         })
     }
 
@@ -845,6 +888,28 @@ pub fn events_json(events: &[GameEvent]) -> Value {
 
 /// The static records the frontend shows: unit, building, terrain, tech and civ tables, and the
 /// library text.
+/// The shipped tutorial lessons, in order: id, title, summary and map.
+pub fn lessons() -> Value {
+    let lessons = mission::lessons().unwrap_or_default();
+    Value::Array(
+        lessons
+            .iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "title": m.title,
+                    "summary": m.summary,
+                    "map": m.map,
+                    "objectives": m.objectives.iter()
+                        .filter(|o| o.role != ObjectiveRole::Hidden)
+                        .map(|o| json!({"text": o.text, "bonus": o.role == ObjectiveRole::Bonus}))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
 pub fn catalog(data: &GameData) -> Value {
     json!({
         "units": data.units.values().collect::<Vec<_>>(),
@@ -1084,6 +1149,37 @@ mod tests {
         // A loaded save gets its AI back.
         let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
         assert!(loaded.ai.contains_key(&PlayerId(1)));
+    }
+
+    /// Every lesson starts from its map; its view lists the shown objectives; scripted seats
+    /// play their turns; a save of a lesson loads back into the same mission.
+    #[test]
+    fn lessons_start_and_play() {
+        let data = Arc::new(GameData::load_test());
+        let lessons = lessons();
+        assert_eq!(lessons.as_array().unwrap().len(), 8);
+        for l in lessons.as_array().unwrap() {
+            let id = l["id"].as_str().unwrap();
+            let map = l["map"].as_str().unwrap();
+            let text = std::fs::read_to_string(format!("../Maps/{map}.txt")).unwrap();
+            let mut f = Frontend::new_mission(data.clone(), id, 1, &text).unwrap().0;
+            let v = f.view(PlayerId(0));
+            assert_eq!(v["mission"]["id"], id);
+            assert!(!v["mission"]["objectives"].as_array().unwrap().is_empty());
+            f.submit(Command::EndTurn).unwrap();
+            let mut steps = 0;
+            while f.is_ai_turn() {
+                f.ai_step().expect("an AI turn");
+                steps += 1;
+                assert!(steps < 500, "{id}: a seat never ended its turn");
+            }
+            assert_eq!(f.session.state.active_player, PlayerId(0), "{id}");
+            let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
+            assert_eq!(
+                loaded.view(PlayerId(0))["mission"],
+                f.view(PlayerId(0))["mission"]
+            );
+        }
     }
 
     /// A Claude seat is served from the frontend: the link answers on its port and the seat's

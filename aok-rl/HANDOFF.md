@@ -12,7 +12,7 @@ Three specialist models, each trained until it reaches **1900 Elo** on its own b
 
 | Model | Maps | Status |
 |---|---|---|
-| 2 | The original set pieces, as placed: Agincourt, Hastings, Hannibal's Crossing; every starting age; fog on and off | **In progress: `runs/model2d`, below** |
+| 2 | The original set pieces, as placed: Agincourt, Hastings, Hannibal's Crossing; every starting age; fog on and off | **In progress: one model per set piece, below** |
 | 1 | Every other original map (`is_legacy`), as battle maps and full games; every starting age and victory condition | Not started |
 | 3 | Generated maps; River Valleys seed 27102 (`Maps/holdout_full.txt`, `Maps/holdout_battle.txt`) is the holdout and never trained on | Not started |
 
@@ -27,6 +27,16 @@ Three specialist models, each trained until it reaches **1900 Elo** on its own b
 - `runs/model2c/bc.pt`: behaviour clone, 8 epochs, held-out expert match 81.4% (`bc.log`).
 - `runs/model2c/driver.json` and `train_args.json`: PPO from `bc.pt`, adaptive sampling (opponents and scenarios in proportion to recent losses), self-play plus all nine scripted AIs, random civilizations, anchor 0, `--score-potential`, reward pace per set piece (`--map-reward-rounds`: Agincourt 14, Hastings 22, Hannibal 28), rated every 25 updates on 2 seeds, save at +50 over the best saved, stop at 1900.
 - The driver was stopped at 14:40 while rating `bc.pt` (the baseline), before any PPO update. Games already played are in `runs/model2c/bench.jsonl` and are skipped on restart.
+
+## Model 2 per set piece (2026-10-28 21:53): running
+
+On the user's call, model 2 is now **three models, one per set piece, each to 1900 Elo on its own map** (8 scenarios: 4 ages × fog on/off). The reason: each map trained alone improved, and every mix stalled or collapsed (LEARNINGS.md "One long, drawish map can wreck a mix"). The game knows which set piece is loaded and picks that map's model.
+
+- `runs/m2-agincourt`, `runs/m2-hastings`, `runs/m2-hannibals_crossing`: model 2c's settings restricted to one map. PPO from `model2c/bc.pt`, self-play plus the nine scripted AIs, adaptive sampler, map paces 14 / 22 / 28. Driver suite `setpiece:MAP`, 4 seeds per rating (one map has a third of the scenarios), save at +50, stop at 1900.
+- The scripted AIs' ratings differ per map: on Agincourt, Attila Medium and Hard are about 1660.
+- `runs/drivers/model2_chain.sh 10` runs the three in turn, each until 1900 or 10 hours; it logs to `runs/drivers/model2_chain.log`. A 10-minute session cron posts progress.
+- Stopping: kill the chain first (`pgrep -f '^bash drivers/model2_chain\.sh'`), or it starts the next map; then stop the driver and its child as below.
+- Code: `benchmark play --scenarios setpiece:agincourt` plays one map's scenarios; `driver.py` takes suite `setpiece:MAP`.
 
 ## Model 2d (2026-10-28 evening): stopped at update 150
 

@@ -199,7 +199,10 @@ def cmd_play(args) -> None:
     have = set()
     if os.path.exists(args.out):
         have = {key(json.loads(l)) for l in open(args.out) if l.strip()}
-    names = [n for n in scenarios() if n.split(":")[0] in args.scenarios.split(",")
+    # An entry is a category ("setpiece") or a category and map ("setpiece:agincourt").
+    wanted = args.scenarios.split(",")
+    names = [n for n in scenarios() if n.split(":")[0] in wanted
+             or f"{scenarios()[n]['category']}:{scenarios()[n]['map']}" in wanted
              or not args.scenarios and scenarios()[n]["category"] != "setpiece"]
     if args.no_holdout:
         names = [n for n in names if scenarios()[n]["map"] not in HOLDOUT]
@@ -353,7 +356,8 @@ def main(argv=None):
     q.add_argument("--players", type=lambda s: s.split(","), default=DEFAULT_PLAYERS)
     q.add_argument("--seeds", type=int, default=6, help="seeds per scenario and pair; 4 games each")
     q.add_argument("--seed", type=int, default=1000, help="the first seed")
-    q.add_argument("--scenarios", default="", help="categories to play (default all), e.g. combat,full")
+    q.add_argument("--scenarios", default="",
+                   help="categories to play (default all), e.g. combat,full; or one map's, e.g. setpiece:agincourt")
     q.add_argument("--workers", type=int, default=os.cpu_count() or 4)
     q.add_argument("--policies", type=lambda s: s.split(","), default=[], help="checkpoint paths")
     q.add_argument("--policy-workers", type=int, default=4, help="threads playing checkpoints (one GPU context)")

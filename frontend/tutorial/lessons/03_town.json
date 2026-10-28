@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {"id": "town_center", "marks": [{"tiles": [[11, 8], [10, 8]]}],
+     "line": "Villagers build. Move a Villager to the marked spot, then choose **Town Center** under Build.",
+     "more": ["Not on mountains, Wheat or gold, and at least 6 tiles from any other Town Center."],
+     "until": {"event": "cmd:BuildBuilding:TOWN_CENTER"},
+     "nudge": "Select a Villager, move it onto the marked tile, then pick Town Center in the panel."},
+    {"id": "wait", "marks": [{"control": "end_turn"}],
+     "line": "Buildings take a day. The Villager must stay on the site until morning.",
+     "until": {"round": 2}},
+    {"id": "mill_mine", "marks": [{"tiles": [[6, 8], [12, 4]]}],
+     "line": "A Mill goes on Wheat, a Mine on gold. Send a Villager to each.",
+     "until": {"all": [{"event": "cmd:BuildBuilding:MILL"}, {"event": "cmd:BuildBuilding:MINE"}]}},
+    {"id": "farms", "when": {"objective": 1}, "marks": [{"tiles": [[7, 8], [5, 8], [6, 7], [6, 9]]}],
+     "line": "Farms go on plains beside a Mill. Build two.",
+     "until": {"objective": 2}},
+    {"id": "trade", "marks": [{"control": "trade"}],
+     "line": "Short of one resource? **Trade** 250 of one for 100 of the other. A Market gives a better rate."}
+  ],
+  "reactive": [
+    {"id": "income", "when": {"objective": 0}, "marks": [{"control": "food"}, {"control": "gold"}],
+     "line": "Income arrives each morning: Mines give gold, Mills and Farms food, the Town Center a little of both."},
+    {"id": "left_site", "when": {"unfinished_alone": true},
+     "line": "A building is finished only if its Villager stays until morning. Move one back on, or choose **Finish Building** later."}
+  ]
+}

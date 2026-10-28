@@ -12,9 +12,26 @@ static MAPS: LazyLock<BTreeMap<String, MapFile>> = LazyLock::new(|| {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../Maps");
     let mut maps = BTreeMap::new();
     let mut errors = Vec::new();
-    for entry in std::fs::read_dir(dir).expect("read Maps/") {
-        let path = entry.unwrap().path();
-        let id = path.file_stem().unwrap().to_str().unwrap().to_owned();
+    // The freeplay maps, then the tutorial's, as "tutorial/<name>".
+    let files = |sub: &str| {
+        let prefix = if sub.is_empty() {
+            String::new()
+        } else {
+            format!("{sub}/")
+        };
+        std::fs::read_dir(format!("{dir}/{sub}"))
+            .expect("read Maps/")
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file())
+            .map(move |p| {
+                (
+                    format!("{prefix}{}", p.file_stem().unwrap().to_str().unwrap()),
+                    p,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for (id, path) in files("").into_iter().chain(files("tutorial")) {
         let text = std::fs::read_to_string(&path).unwrap();
         match MapFile::from_json(MapId::new(&id), &text, &DATA) {
             Ok(map) => {
@@ -37,10 +54,10 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 55);
+    assert_eq!(MAPS.len(), 62);
     let new: Vec<&str> = MAPS
         .values()
-        .filter(|m| !m.legacy)
+        .filter(|m| !m.legacy && !m.id.as_str().starts_with("tutorial/"))
         .map(|m| m.id.as_str())
         .collect();
     // Besides bastion, proving_grounds and the holdout maps: a battle map per original map

@@ -126,6 +126,32 @@ impl GameEngine {
         }
     }
 
+    /// The tutorial lessons: `[{"id", "title", "summary", "map", "objectives": [{"text",
+    /// "bonus"}]}]`.
+    #[func]
+    fn lessons(&self) -> GString {
+        gstr(frontend::lessons())
+    }
+
+    /// Starts the shipped mission `mission_id` on its map, whose file text the caller read from
+    /// `Maps/<map>.txt` (`lessons()` names the map). Returns `{"ok": bool, "error": String}`.
+    #[func]
+    fn new_mission(&mut self, mission_id: GString, match_id: i64, map_text: GString) -> GString {
+        match Frontend::new_mission(
+            DATA.clone(),
+            &mission_id.to_string(),
+            match_id as u64,
+            &map_text.to_string(),
+        ) {
+            Ok((f, events)) => {
+                self.inner = Some(f);
+                self.emit(&events);
+                ok_json(Value::Array(Vec::new()))
+            }
+            Err(e) => err_json(&e),
+        }
+    }
+
     /// The save file: the whole action log.
     #[func]
     fn save_match(&self) -> PackedByteArray {

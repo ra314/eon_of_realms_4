@@ -95,6 +95,7 @@ pub fn config(civs: &[CivId]) -> MatchConfig {
         wrap_map: false,
         hero_conversion: false,
         experiments: ExperimentFlags::EMPTY,
+        mission: None,
     }
 }
 

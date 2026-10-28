@@ -10,7 +10,7 @@ use crate::events::GameEvent;
 use crate::prng::PrngState;
 use crate::state::game_state::WonderTimer;
 use crate::state::journal::Change;
-use crate::state::{BuildingId, GameState, MatchOutcome, PlayerId, PlayerState};
+use crate::state::{BuildingId, GameState, MatchOutcome, MissionProgress, PlayerId, PlayerState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -35,6 +35,7 @@ struct Base {
     wonder_timers: BTreeMap<PlayerId, WonderTimer>,
     message_log_len: usize,
     outcome: Option<MatchOutcome>,
+    mission: MissionProgress,
     white_flag_tiles: BTreeMap<TilePos, BTreeSet<BuildingId>>,
     mill_flag_tiles: BTreeMap<TilePos, BTreeSet<BuildingId>>,
 }
@@ -62,6 +63,7 @@ impl Base {
             wonder_timers: state.wonder_timers.clone(),
             message_log_len: state.message_log.len(),
             outcome: state.outcome.clone(),
+            mission: state.mission.clone(),
             white_flag_tiles: state.map.white_flag_tiles.clone(),
             mill_flag_tiles: state.map.mill_flag_tiles.clone(),
         }
@@ -86,6 +88,7 @@ impl Base {
         state.wonder_timers = self.wonder_timers;
         state.message_log.truncate(self.message_log_len);
         state.outcome = self.outcome;
+        state.mission = self.mission;
         state.map.white_flag_tiles = self.white_flag_tiles;
         state.map.mill_flag_tiles = self.mill_flag_tiles;
     }

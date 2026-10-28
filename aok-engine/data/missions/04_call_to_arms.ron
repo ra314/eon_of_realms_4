@@ -1,0 +1,44 @@
+// Tutorial lesson 4 (Design Docs/TUTORIAL.md §5): town buildings, training, the unit cap, a
+// raid and repair. Map: Maps/tutorial/04_call_to_arms.txt (lesson 3's town, built).
+(
+    id: "04_call_to_arms",
+    title: "Call to Arms",
+    summary: "Build a Barracks, train soldiers, and fight off a raid.",
+    map: "tutorial/04_call_to_arms",
+    seed: 4,
+    starting_age: Dark,
+    blackmap: false,
+    fog_of_war: true,
+    players: [
+        (civ: "FRANKS", controller: Human, resources: Some((food: 900, gold: 700))),
+        (
+            civ: "BRITONS",
+            controller: Scripted(groups: [
+                // The raid: Farms first, then the Mill and the Town Center.
+                (behaviour: Advance(to: [(x: 7, y: 8), (x: 6, y: 7), (x: 6, y: 8), (x: 10, y: 8)])),
+                (
+                    units: [(x: 17, y: 3)],
+                    behaviour: Advance(to: [(x: 7, y: 8), (x: 6, y: 7), (x: 6, y: 8), (x: 10, y: 8)]),
+                    from_round: 4,
+                ),
+            ]),
+        ),
+    ],
+    objectives: [
+        (text: "Build a Barracks", kind: BuildBuilding(kind: BARRACKS, count: 1)),
+        (text: "Train 2 Militia", kind: TrainUnit(kind: "MILITIA", count: 2)),
+        (text: "Defeat the raiders", kind: DestroyAllUnits(player: (1)), after_spawn: Some(0)),
+        (text: "Joan must survive", kind: UnitSurvives(unit: Hero)),
+        // 4: starts the raid.
+        (text: "First recruit", role: Hidden, kind: TrainUnit(kind: "MILITIA", count: 1)),
+        (text: "Repair what the raiders damaged", role: Bonus, kind: RepairBuilding(count: 1)),
+    ],
+    spawns: [
+        (
+            when: All([Round(3), ObjectiveMet(4)]),
+            player: (1),
+            units: [("MILITIA", (x: 18, y: 4)), ("MILITIA", (x: 17, y: 5))],
+            group: Some(0),
+        ),
+    ],
+)

@@ -231,6 +231,7 @@ pub fn match_config(spec: &MatchSpec, map: &MapFile) -> MatchConfig {
         wrap_map: spec.options.wrap_map,
         hero_conversion: spec.options.hero_conversion,
         experiments: ExperimentFlags::EMPTY,
+        mission: None,
     }
 }
 

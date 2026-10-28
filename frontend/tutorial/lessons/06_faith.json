@@ -1,0 +1,25 @@
+{
+  "steps": [
+    {"id": "powers", "marks": [{"tiles": [[6, 7]]}],
+     "line": "Heroes have powers: one a day, in place of attacking. Some need the right moment.",
+     "more": ["Inspiration: +20 health to Joan and the units beside her.", "Divine Purpose: +5 health to all your units.", "Weakened Resolve: -25 health to enemies around her."]},
+    {"id": "merge", "marks": [{"tiles": [[7, 6], [7, 7]]}],
+     "line": "Two wounded units of the same kind can merge. Their health adds up, to 100.",
+     "until": {"event": "cmd:MergeUnit"}},
+    {"id": "heal", "marks": [{"tiles": [[5, 7]]}],
+     "line": "Monks heal a unit beside them by 20 a day.",
+     "until": {"any": [{"event": "cmd:Heal"}, {"round": 3}]}},
+    {"id": "convert", "when": {"in_sight": "enemy"},
+     "line": "Monks can also convert enemies within 2 tiles. It's a gamble; heroes and Monks can't be converted.",
+     "until": {"any": [{"event": "cmd:Convert"}, {"round": 5}]}},
+    {"id": "relic", "marks": [{"tiles": [[16, 11]]}],
+     "line": "Only Monks carry relics. Stand on it, choose **Take Relic**, then **Donate Relic** at your Church.",
+     "until": {"objective": 0}}
+  ],
+  "reactive": [
+    {"id": "missed", "when": {"all": [{"event": "cmd:Convert"}, {"not": {"event": "engine:UnitConverted"}}]},
+     "line": "No luck this time. Try again tomorrow, from beside the target if you can."},
+    {"id": "tithe", "when": {"objective": 0},
+     "line": "A relic in a Church brings in 200 gold a day."}
+  ]
+}

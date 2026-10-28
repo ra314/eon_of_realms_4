@@ -9,6 +9,7 @@ const Board := preload("res://frontend/game/board.gd")
 const FogLayer := preload("res://frontend/game/fog_layer.gd")
 const CameraRig := preload("res://frontend/game/camera.gd")
 const Hud := preload("res://frontend/game/hud.gd")
+const Director := preload("res://frontend/tutorial/director.gd")
 const T := Art.TILE
 
 const MOVE_COLOR := Color("3f8cff")
@@ -19,6 +20,10 @@ const MERGE_COLOR := Color("4ae0e0")
 const BUILD_COLOR := Color("ff9a2a")
 ## Delay before the second strike of a battle, as in the original.
 const COUNTER_DELAY := 0.35
+
+## What the player did, for the tutorial's advisor (frontend/tutorial/director.gd): "camera",
+## "selected", "moved", "submitted", "refused", "preview", "end_turn", "events", "refreshed".
+signal ui_event(kind: String, data: Dictionary)
 
 var terrain_layer: Node2D
 var board: Node2D
@@ -45,6 +50,8 @@ var actions := {}
 ## "x,y" → [kind, action] for the selected unit's (or chosen building's) tile options.
 var targets := {}
 var build_choice = null
+## The tutorial's advisor, in lessons and when advisor tips are on; null otherwise.
+var director: Node
 
 
 func _ready() -> void:
@@ -70,6 +77,7 @@ func _ready() -> void:
 	fog.wrap_x = terrain.get("wrap_x", false)
 	map_root.add_child(fog)
 	camera = CameraRig.new()
+	camera.moved.connect(func(zoomed): ui_event.emit("camera", {"zoomed": zoomed}))
 	world.add_child(camera)
 	hud = Hud.new()
 	hud.game = self
@@ -85,6 +93,7 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(FogLayer.BLACKMAP)
 	viewer = Session.engine.active_player()
 	refresh()
+	_start_director()
 	var humans := _humans()
 	if Session.engine.is_ai_turn() or Session.engine.is_claude_turn():
 		if not humans.is_empty():
@@ -103,6 +112,34 @@ func _ready() -> void:
 		begin_turn()
 
 
+## The advisor: a lesson's script, or the advisor tips in an ordinary game.
+func _start_director() -> void:
+	var mission = view.get("mission")
+	if Session.lesson.is_empty() and mission != null:
+		# A lesson loaded from a save.
+		for l in Session.lessons():
+			if l.id == mission.id:
+				Session.lesson = l.duplicate()
+				Session.lesson.advisor = true
+	var tips: bool = Session.tutorial().tips_enabled and _humans().size() == 1
+	if Session.lesson.is_empty() and not tips:
+		return
+	director = Director.new()
+	director.game = self
+	add_child(director)
+
+
+## "Retry from this morning" after a lost lesson: the day's save, and the advisor as it was.
+func retry_morning() -> void:
+	var m: Dictionary = Session.morning
+	var r: Dictionary = JSON.parse_string(Session.engine.load_match(m.save))
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+		return
+	m.restore = true
+	get_tree().reload_current_scene()
+
+
 # --- Engine round trips ----------------------------------------------------------------------
 
 func refresh() -> void:
@@ -112,8 +149,10 @@ func refresh() -> void:
 	fog.update_visibility(int(terrain.width), view.visibility)
 	hud.update_top(view, player_actions)
 	hud.update_log(view.messages)
+	hud.update_objectives(view.get("mission"))
 	if not selection.is_empty():
 		_reselect()
+	ui_event.emit("refreshed", {})
 	if view.outcome != null:
 		hud.show_results(view.outcome)
 
@@ -125,8 +164,10 @@ func submit_action(action: Dictionary) -> bool:
 	var r := Session.submit(action.command)
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
+		ui_event.emit("refused", {"command": command_type(action.command), "error": str(r.error)})
 		refresh()
 		return false
+	ui_event.emit("submitted", command_info(action.command))
 	var cmd = action.command
 	if cmd is Dictionary and (cmd.has("BuildBuilding") or cmd.has("RepairBuilding") or cmd.has("FinishBuilding")):
 		var builder = board.unit_nodes.get(int(cmd.values()[0].builder_id))
@@ -137,6 +178,8 @@ func submit_action(action: Dictionary) -> bool:
 
 
 func _after(events: Array) -> void:
+	if not events.is_empty():
+		ui_event.emit("events", {"events": events})
 	for e in events:
 		if e is Dictionary:
 			if e.has("ResearchCompleted"):
@@ -157,6 +200,7 @@ func end_turn() -> void:
 	if busy or ai_running or claude_running:
 		return
 	_clear_selection()
+	ui_event.emit("end_turn", {})
 	var r := Session.submit("EndTurn")
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
@@ -259,6 +303,7 @@ func _humans() -> Array:
 func begin_turn() -> void:
 	fog.set_hidden(false)
 	refresh()
+	ui_event.emit("turn_started", {"round": int(view.round)})
 	_focus_on_own()
 	sound.play()
 
@@ -375,6 +420,8 @@ func _leave_unit() -> void:
 	var r := Session.submit(confirm)
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
+	else:
+		ui_event.emit("submitted", command_info(confirm))
 	refresh()
 
 
@@ -403,12 +450,14 @@ func _reselect() -> void:
 			return
 		board.selected_tile = Vector2i(int(u.x), int(u.y))
 		hud.show_unit(actions, terrain_layer.terrain_at(board.selected_tile))
+		ui_event.emit("selected", {"unit": u, "actions": actions})
 	else:
 		actions = Session.building_actions(selection.building)
 		if actions.is_empty():
 			_clear_selection()
 			return
 		hud.show_building(actions, terrain_layer.terrain_at(board.selected_tile))
+		ui_event.emit("selected", {"building": actions.info, "actions": actions})
 	_show_targets()
 
 
@@ -476,6 +525,8 @@ func _do_move(m: Dictionary) -> void:
 		refresh()
 		return
 	board.set_highlights({})
+	var u = _view_unit(int(selection.unit))
+	ui_event.emit("moved", {"kind": u.kind if u else "", "to": [int(m.x), int(m.y)]})
 	if node == null:
 		_after(r.events)
 		return
@@ -494,6 +545,7 @@ func confirm_attack(a: Dictionary) -> void:
 		hud.show_toast(str(r.error), true)
 		refresh()
 		return
+	ui_event.emit("submitted", command_info(a.command))
 	busy = true
 	var defender = board.unit_nodes.get(int(a.target.get("unit", -1)))
 	var attacker_pos: Vector2 = attacker.position if attacker else target_pos
@@ -599,3 +651,20 @@ func player_name(p: int) -> String:
 
 func pretty(id: String) -> String:
 	return Ui.pretty(id)
+
+
+## "MoveUnit", "EndTurn", …: a command's variant name.
+static func command_type(command) -> String:
+	if command is Dictionary and not command.is_empty():
+		return command.keys()[0]
+	return str(command)
+
+
+## The command's type, and the unit or building kind it names, if any.
+static func command_info(command) -> Dictionary:
+	var info := {"command": command_type(command), "kind": ""}
+	if command is Dictionary and not command.is_empty():
+		var body = command.values()[0]
+		if body is Dictionary and body.has("kind"):
+			info.kind = str(body.kind)
+	return info

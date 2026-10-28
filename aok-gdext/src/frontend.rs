@@ -12,6 +12,7 @@ use aok_engine::data::map_gen::MapStyle;
 use aok_engine::data::unit::Ability;
 use aok_engine::data::{GameData, MapId};
 use aok_engine::events::{GameEvent, MessageKind, MessageLogEntry, RuinOutcome};
+use aok_engine::mission::{self, ObjectiveRole};
 use aok_engine::modifier::stack::ribbons;
 use aok_engine::modifier::{
     CostKind, effective_atk, effective_cost, effective_def, effective_range, repair_cost,
@@ -78,6 +79,18 @@ impl Frontend {
         let (state, events) = setup_match(config, &map, &data).map_err(|e| e.to_string())?;
         let session = GameSession::new(state, None);
         Ok((Self::with_ai(data, session), events))
+    }
+
+    /// Sets up a shipped mission (`aok_engine::mission::lessons`) on its map's text, which the
+    /// caller read from `Maps/<map>.txt`.
+    pub fn new_mission(
+        data: Arc<GameData>,
+        mission_id: &str,
+        match_id: u64,
+        map_text: &str,
+    ) -> Result<(Self, Vec<GameEvent>), String> {
+        let m = mission::lesson(mission_id).ok_or_else(|| format!("no mission {mission_id}"))?;
+        Self::new_match(data, m.match_config(match_id), &m.map, map_text)
     }
 
     fn with_ai(data: Arc<GameData>, session: GameSession) -> Self {
@@ -460,6 +473,38 @@ impl Frontend {
                 "rounds_required": w.rounds_required,
             })).collect::<Vec<_>>(),
             "messages": messages,
+            "mission": self.mission_view(),
+        })
+    }
+
+    /// A mission's id and objectives (hidden ones left out), or null outside missions.
+    pub fn mission_view(&self) -> Value {
+        let s = self.state();
+        let Some(m) = &s.config.mission else {
+            return Value::Null;
+        };
+        let objectives: Vec<Value> = m
+            .objectives
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.role != ObjectiveRole::Hidden)
+            .map(|(i, o)| {
+                json!({
+                    "id": i,
+                    "text": o.text,
+                    "bonus": o.role == ObjectiveRole::Bonus,
+                    "met": s.mission.met.get(i).copied().unwrap_or(false),
+                    // Holds to the end rather than being achieved: "Joan must survive".
+                    "condition": matches!(o.kind, mission::ObjectiveKind::UnitSurvives { .. }),
+                })
+            })
+            .collect();
+        json!({
+            "id": m.id,
+            "objectives": objectives,
+            "met": s.mission.met,
+            "spawned": s.mission.spawned,
+            "goals": m.has_goals(),
         })
     }
 
@@ -933,6 +978,28 @@ pub fn events_json(events: &[GameEvent]) -> Value {
 
 /// The static records the frontend shows: unit, building, terrain, tech and civ tables, and the
 /// library text.
+/// The shipped tutorial lessons, in order: id, title, summary and map.
+pub fn lessons() -> Value {
+    let lessons = mission::lessons().unwrap_or_default();
+    Value::Array(
+        lessons
+            .iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "title": m.title,
+                    "summary": m.summary,
+                    "map": m.map,
+                    "objectives": m.objectives.iter()
+                        .filter(|o| o.role != ObjectiveRole::Hidden)
+                        .map(|o| json!({"text": o.text, "bonus": o.role == ObjectiveRole::Bonus}))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
 pub fn catalog(data: &GameData) -> Value {
     json!({
         "units": data.units.values().collect::<Vec<_>>(),
@@ -1119,6 +1186,7 @@ mod tests {
             wrap_map: false,
             hero_conversion: false,
             experiments: ExperimentFlags::EMPTY,
+            mission: None,
         }
     }
 
@@ -1242,6 +1310,169 @@ while line := f.readline():
         // A loaded save gets its AI back.
         let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
         assert!(loaded.ai.contains_key(&PlayerId(1)));
+    }
+
+    /// Every lesson starts from its map; its view lists the shown objectives; scripted seats
+    /// play their turns; a save of a lesson loads back into the same mission.
+    #[test]
+    fn lessons_start_and_play() {
+        let data = Arc::new(GameData::load_test());
+        let lessons = lessons();
+        assert_eq!(lessons.as_array().unwrap().len(), 8);
+        for l in lessons.as_array().unwrap() {
+            let id = l["id"].as_str().unwrap();
+            let map = l["map"].as_str().unwrap();
+            let text = std::fs::read_to_string(format!("../Maps/{map}.txt")).unwrap();
+            let mut f = Frontend::new_mission(data.clone(), id, 1, &text).unwrap().0;
+            let v = f.view(PlayerId(0));
+            assert_eq!(v["mission"]["id"], id);
+            assert!(!v["mission"]["objectives"].as_array().unwrap().is_empty());
+            f.submit(Command::EndTurn).unwrap();
+            let mut steps = 0;
+            while f.is_ai_turn() {
+                f.ai_step().expect("an AI turn");
+                steps += 1;
+                assert!(steps < 500, "{id}: a seat never ended its turn");
+            }
+            assert_eq!(f.session.state.active_player, PlayerId(0), "{id}");
+            let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
+            assert_eq!(
+                loaded.view(PlayerId(0))["mission"],
+                f.view(PlayerId(0))["mission"]
+            );
+        }
+    }
+
+    /// The advisor's scripts (frontend/tutorial): every lesson has one; each step has an id and a
+    /// short line; triggers are ones the director knows; marked tiles are on the lesson's map and
+    /// objective indices exist.
+    #[test]
+    fn lesson_scripts_are_valid() {
+        const TRIGGERS: &[&str] = &[
+            "start",
+            "event",
+            "round",
+            "objective",
+            "spawned",
+            "in_sight",
+            "on_tiles",
+            "own_damaged",
+            "cap",
+            "pending",
+            "age",
+            "techs",
+            "offered",
+            "selected_error",
+            "build_option",
+            "unfinished_alone",
+            "all_done",
+            "lost",
+            "own_building",
+            "age_up_ready",
+            "hero_lost",
+            "victory",
+            "ribbon",
+            "all",
+            "any",
+            "not",
+        ];
+        fn check_trigger(t: &Value, objectives: usize, spawns: usize, at: &str) {
+            let t = t
+                .as_object()
+                .unwrap_or_else(|| panic!("{at}: a trigger is an object"));
+            for (k, v) in t {
+                assert!(TRIGGERS.contains(&k.as_str()), "{at}: unknown trigger {k}");
+                match k.as_str() {
+                    "all" | "any" => {
+                        for x in v.as_array().unwrap() {
+                            check_trigger(x, objectives, spawns, at);
+                        }
+                    }
+                    "not" => check_trigger(v, objectives, spawns, at),
+                    "objective" => assert!((v.as_u64().unwrap() as usize) < objectives, "{at}"),
+                    "spawned" => assert!((v.as_u64().unwrap() as usize) < spawns, "{at}"),
+                    _ => {}
+                }
+            }
+        }
+        fn check_step(s: &Value, size: (u64, u64), objectives: usize, spawns: usize, file: &str) {
+            let id = s["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{file}: a step without an id"));
+            let at = format!("{file} {id}");
+            let line = s["line"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{at}: no line"));
+            assert!(line.split_whitespace().count() <= 25, "{at}: line too long");
+            if let Some(more) = s.get("more") {
+                assert!(
+                    more.as_array().unwrap().len() <= 3,
+                    "{at}: more than 3 lines"
+                );
+            }
+            for k in ["when", "until"] {
+                if let Some(t) = s.get(k) {
+                    check_trigger(t, objectives, spawns, &at);
+                }
+            }
+            for m in s
+                .get("marks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                for t in m
+                    .get("tiles")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let (x, y) = (t[0].as_u64().unwrap(), t[1].as_u64().unwrap());
+                    assert!(x < size.0 && y < size.1, "{at}: tile {x},{y} off the map");
+                }
+            }
+        }
+        let tips: Value = serde_json::from_str(
+            &std::fs::read_to_string("../frontend/tutorial/tips.json").unwrap(),
+        )
+        .unwrap();
+        for t in tips["tips"].as_array().unwrap() {
+            check_step(t, (u64::MAX, u64::MAX), 0, 0, "tips.json");
+        }
+        for m in mission::lessons().unwrap() {
+            let file = format!("../frontend/tutorial/lessons/{}.json", m.id);
+            let script: Value = serde_json::from_str(
+                &std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}")),
+            )
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+            let map: Value = serde_json::from_str(
+                &std::fs::read_to_string(format!("../Maps/{}.txt", m.map)).unwrap(),
+            )
+            .unwrap();
+            let size: Vec<u64> = map["map_size"]
+                .as_str()
+                .unwrap()
+                .trim_matches(|c| c == '(' || c == ')')
+                .split(", ")
+                .map(|n| n.parse().unwrap())
+                .collect();
+            let mut ids = std::collections::BTreeSet::new();
+            for group in ["steps", "reactive"] {
+                for s in script[group].as_array().unwrap() {
+                    check_step(
+                        s,
+                        (size[0], size[1]),
+                        m.objectives.len(),
+                        m.spawns.len(),
+                        &file,
+                    );
+                    assert!(
+                        ids.insert(s["id"].as_str().unwrap().to_owned()),
+                        "{file}: duplicate id"
+                    );
+                }
+            }
+        }
     }
 
     /// A Claude seat is served from the frontend: the link answers on its port and the seat's

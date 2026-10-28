@@ -1,0 +1,12 @@
+{
+  "tips": true,
+  "steps": [
+    {"id": "goal",
+     "line": "Defeat the enemy: a player is out with no units, Town Centers or Castles. The checklist shows a good opening.",
+     "more": ["Other games can be won by keeping a Wonder standing for 15 days, or by score at a time limit.", "Each civilization has its own hero, unique unit and bonuses: see the Great Library."]},
+    {"id": "start",
+     "line": "Begin with a Town Center: move your Villager to open plains and build one.",
+     "until": {"event": "cmd:BuildBuilding:TOWN_CENTER"}}
+  ],
+  "reactive": []
+}

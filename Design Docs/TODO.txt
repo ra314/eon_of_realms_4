@@ -249,6 +249,15 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
   [ ] Check generated maps for fairness once the AI exists (section 2): have the
       AI play every start of many generated maps and confirm no start wins
       more often than the others.
-  [ ] Tutorial: a guided first game that teaches the controls, gathering,
+  [x] Tutorial: a guided first game that teaches the controls, gathering,
       building, training, combat and advancing an age, for players new to the
       game.
+      -> Design Docs/TUTORIAL.md: seven lessons and a guided first match, plus
+         advisor tips in ordinary games. Missions in aok-engine/src/mission.rs,
+         lessons in aok-engine/data/missions/ and Maps/tutorial/, the advisor in
+         frontend/tutorial/.
+  [ ] Tutorial playtests (TUTORIAL.md §8): time lessons 1-5 with new players
+      and with genre veterans in brief mode; tune lines, nudges and lesson
+      balance from what they get stuck on.
+  [ ] Tutorial: a portrait for the advisor (the box borrows a Frankish
+      Longswordsman) and a short sound per advisor line.

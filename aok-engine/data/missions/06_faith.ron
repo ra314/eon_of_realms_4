@@ -1,0 +1,30 @@
+// Tutorial lesson 6 (Design Docs/TUTORIAL.md §5): hero powers, Monks, relics and merging.
+// Map: Maps/tutorial/06_faith.txt.
+(
+    id: "06_faith",
+    title: "Faith",
+    summary: "Use Joan's powers, heal and convert with Monks, and bring home a relic.",
+    map: "tutorial/06_faith",
+    seed: 6,
+    starting_age: Castle,
+    blackmap: false,
+    fog_of_war: true,
+    players: [
+        (civ: "FRANKS", controller: Human),
+        (
+            civ: "BRITONS",
+            controller: Scripted(groups: [
+                (units: [(x: 12, y: 9), (x: 13, y: 9), (x: 11, y: 10)], behaviour: Guard),
+                (units: [(x: 14, y: 7)], behaviour: Advance(to: []), from_round: 2),
+            ]),
+        ),
+    ],
+    objectives: [
+        (text: "Put the relic in your Church", kind: DeliverRelic),
+        (text: "Defeat the patrol", kind: DestroyAllUnits(player: (1))),
+        (text: "Joan must survive", kind: UnitSurvives(unit: Hero)),
+        (text: "Convert an enemy", role: Bonus, kind: ConvertUnit(count: 1)),
+    ],
+    // Two wounded Longswordsmen, to merge.
+    start_hp: [((x: 7, y: 6), 45), ((x: 7, y: 7), 40)],
+)

@@ -2002,6 +2002,8 @@ Empire Points are not implemented (REQUIREMENTS.md §19 #12).
 
 ## 22. Campaign System
 
+Built so far for the tutorial (`Design Docs/TUTORIAL.md` §7): `aok_engine::mission` (`MissionFile`, the RON record of a mission, and `MissionRules`, carried in `MatchConfig::mission`), objectives and spawns in `mutation/mission.rs` with their progress in `GameState::mission`, scripted and dormant seats in `ai/scripted.rs`, and `MatchMode::Tutorial`. The records below are the campaign design; the tutorial's differ where TUTORIAL.md §7.1 says (players with controllers instead of `ai_configs`, more objective kinds, objectives checked for player 0), and dialog is a frontend script (TUTORIAL.md §7.3).
+
 ### 22.1 MissionConfig
 
 One RON file per mission:

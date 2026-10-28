@@ -4,8 +4,9 @@ use super::player_state::{PlayerState, Score};
 use super::unit_state::UnitInstance;
 use super::{BuildingId, BuildingInstance, PlayerId, TeamId, UnitId};
 use crate::data::map::{MapFile, PickupKind, TilePos};
-use crate::data::{Age, CivId, ExperimentFlags, GameData, MapId};
+use crate::data::{Age, CivId, ExperimentFlags, GameData, MapId, UnitKind};
 use crate::events::MessageLogEntry;
+use crate::mission::MissionRules;
 use crate::prng::PrngState;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +39,9 @@ pub struct GameState {
     pub visibility: BTreeMap<TeamId, VisibilityMap>,
     /// Set when the match ends; no command is accepted after that.
     pub outcome: Option<MatchOutcome>,
+    /// How a mission's objectives and spawns stand (`crate::mission`).
+    #[serde(default)]
+    pub mission: MissionProgress,
     /// Records replaced values while a command is applied undoably; not saved.
     #[serde(skip)]
     pub journal: Journal,
@@ -90,14 +94,38 @@ pub struct MatchConfig {
     #[serde(default)]
     pub hero_conversion: bool,
     pub experiments: ExperimentFlags,
+    /// A mission's objectives, spawns and scripted seats (`crate::mission`); `None` outside
+    /// missions.
+    #[serde(default)]
+    pub mission: Option<MissionRules>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatchMode {
     SinglePlayerScenario,
-    Campaign { civ: CivId, mission_index: u8 },
+    Campaign {
+        civ: CivId,
+        mission_index: u8,
+    },
     Hotseat,
-    Online { lobby_id: String },
+    Online {
+        lobby_id: String,
+    },
+    /// A tutorial lesson (`Design Docs/TUTORIAL.md`), played by campaign rules.
+    Tutorial {
+        mission: String,
+    },
+}
+
+impl MatchMode {
+    /// Campaign rules: fixed start positions, no hero respawn, no random events, and a Militia
+    /// on a `Hero` start tile (REQUIREMENTS.md §8.4, §12.1, §13.2).
+    pub fn is_campaign(&self) -> bool {
+        matches!(
+            self,
+            MatchMode::Campaign { .. } | MatchMode::Tutorial { .. }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +176,23 @@ pub enum VictoryCondition {
     TimeLimit {
         rounds: u32,
     },
+}
+
+/// A mission's progress (`crate::mission`); empty outside missions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissionProgress {
+    /// Per objective: met (and so kept), or for `UnitSurvives`, holding now.
+    pub met: Vec<bool>,
+    /// Per spawn: whether it has happened.
+    pub spawned: Vec<bool>,
+    /// Scripted units and the index of their group in their owner's controller.
+    pub groups: BTreeMap<UnitId, usize>,
+    /// Units player 0 has trained, by kind.
+    pub trained: BTreeMap<UnitKind, u32>,
+    /// Enemy units player 0 has converted.
+    pub conversions: u32,
+    /// Repairs player 0 has made.
+    pub repairs: u32,
 }
 
 /// At most one per player (ARCHITECTURE.md §20).
@@ -232,6 +277,7 @@ impl GameState {
             wonder_timers: BTreeMap::new(),
             message_log: Vec::new(),
             outcome: None,
+            mission: MissionProgress::default(),
             journal: Journal::default(),
         };
         let teams: BTreeSet<TeamId> = (0..n).map(|i| state.team_of(PlayerId(i as u8))).collect();

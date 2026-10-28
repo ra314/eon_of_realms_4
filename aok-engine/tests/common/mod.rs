@@ -58,6 +58,8 @@ pub fn map(rows: &[&str]) -> MapFile {
         pickups: Vec::new(),
         resource_tiles: Vec::new(),
         fish: Vec::new(),
+        idle_buildings: false,
+        unfinished: Vec::new(),
     }
 }
 
@@ -172,6 +174,7 @@ impl Fixture {
                 is_active: true,
                 has_fired: false,
                 wall_level: 0,
+                idle: false,
             },
         );
         id

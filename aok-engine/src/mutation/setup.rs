@@ -46,7 +46,15 @@ pub fn setup_match(
         for obj in &map.starting_positions[pos_index].objects {
             match &obj.kind {
                 MapObjectKind::Building(kind) => {
-                    place_building(&mut state, data, player, *kind, obj.pos)
+                    place_building(&mut state, data, player, *kind, obj.pos);
+                    let id = state.building_at(obj.pos).map(|b| b.id);
+                    if let Some(b) = id.and_then(|id| state.building_mut(id)) {
+                        b.idle = map.idle_buildings;
+                        if map.unfinished.contains(&obj.pos) {
+                            b.is_complete = false;
+                            b.hp = 50;
+                        }
+                    }
                 }
                 MapObjectKind::Unit(kind) => place_unit(&mut state, data, player, *kind, obj.pos),
                 MapObjectKind::Hero => {
@@ -173,5 +181,6 @@ pub fn place_building(
         is_active: true,
         has_fired: false,
         wall_level: 0,
+        idle: false,
     });
 }

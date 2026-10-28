@@ -234,6 +234,58 @@ What it taught:
 3. **Its weak case is moving first from the north with fog on**, 81–86% against all three; every other case is 92–100%.
 4. **Checkpoints from before the seat fix of 2026-10-25** trained almost only from start position 0 (see the fix in `src/env.rs`, `shuffled_seats_vary_the_side_and_the_turn_order`); the Germania runs are after it.
 
+### Fifth trial (2026-10-27): self-play, rated on the holdout maps
+
+The fifth and sixth trials' ratings are on the first holdout maps (a 26 × 24 Continental battle and a 30 × 26 Lakelands full game). On 2026-10-28 these were replaced by one 36 × 36 River Valleys map (seed 27102) used for both, which starts a new rating scale; the old maps and their games are in `runs/benchmark/old_holdouts_2026-10-28/`.
+
+`runs/selfplay/driver_holdout.py` continues PPO from `fog-stage6-vs-turtle-hard` against itself and Attila, Ave and Turtle (hard) on the battle and full-game maps, never the holdout maps (`holdout_battle`, `holdout_full`). Every 50 updates the checkpoint plays the benchmark's holdout scenarios against the nine scripted AIs and the saved checkpoints, and gets an Elo rating (`aokrl.benchmark`, Ave Hard fixed at 1500). A checkpoint 50 or more above the best saved one, confirmed over 8 seeds, is saved to `runs/saved/` and added below by the driver. Every rating is in `runs/selfplay/driver_holdout.log`.
+
+Scripted AIs on the holdout maps: Attila 1461 / 1522 / 1518 (easy / medium / hard), Ave 1444 / 1484 / 1500, Turtle 1411 / 1464 / 1479.
+
+| Checkpoint (`runs/saved/`) | Updates | Holdout Elo (95%) | Saved |
+|---|---|---|---|
+| `germania-castle-fog-stage6-vs-turtle-hard` (the start) | 0 | 1571 ± 21 | 2026-10-27 |
+| `selfplay-stage7-u00200-holdout1622` | 200 | 1622 ± 21 | 2026-10-27 21:33 |
+<!-- holdout ratings: driver_holdout.py adds rows above this line -->
+
+Stopped at update 350, overfitting: the holdout rating went 1612, 1622, 1652, then 1568 at update 300 (below stage 6), while the training win rate kept rising (70%, 71%, 73%, 76% at 350) and the anchor KL jumped from 0.25 to 0.34. The best checkpoint stays `selfplay-stage7-u00200-holdout1622`; update 250 (1652 ± 28, not confirmed) is `runs/selfplay/train/policy-00250.pt`.
+
+### Sixth trial (2026-10-27): every original map
+
+Against the overfitting, `runs/selfplay2` trains on every map of the original game (`is_legacy`): the three set pieces (Agincourt, Hastings, Hannibal's Crossing) as they are in the Imperial Age, and every other one both as a battle map in the Castle Age (24) and as a full game from the Dark Age (24), still never a holdout map. Each new battle map (`tools/make_battle_map.py --spawns`) places the armies at the base map's two spawn positions furthest apart, as players start; `germania_battle` keeps its armies in the middle. It starts from `selfplay-stage7-u00200-holdout1622` with the fifth trial's other settings; `driver_holdout.py` adds its saved checkpoints to the table above (updates counted from stage 6).
+
+Stopped at update 150: the holdout rating fell from the start's 1617 ± 21 to 1587 ± 27 at update 50 and 1572 ± 27 at update 100, while the training win rate rose from 60% to 70% and the anchor KL reached 0.19. More maps alone did not stop the drift.
+
+## Plan (2026-10-28): three models
+
+The lessons of every run so far, for models 1 and 3, are collected in LEARNINGS.md.
+
+Decided with the user on 2026-10-28, after the fifth to seventh trials (one general model drifted on unseen maps):
+
+| Model | Maps | Settings to cover | Overfitting |
+|---|---|---|---|
+| 1 | Every original map (`is_legacy`) except the set pieces | Every starting age, every victory condition (conquest, wonder, time limit), fog of war and blackmap on and off | Not a concern: these are its maps |
+| 2 | The original set pieces: Agincourt, Hastings, Hannibal's Crossing (armies as placed) | Every starting age, fog of war and blackmap on and off; the user expects no other setting to matter | Not a concern |
+| 3 | Generated maps (`random:STYLE[:SIDE]`) | To be settled; River Valleys seed 27102 (`holdout_full`, `holdout_battle`) stays out of training | The holdout measures it |
+
+- Order: model 2 first (its games are short, so it trains fastest), then 1, then 3.
+- Benchmark: the same Elo system (`aokrl.benchmark`, Bradley-Terry, Ave Hard fixed at 1500, mirrored games, the nine scripted AIs and saved checkpoints as references), on each model's own maps and settings.
+- Stop when a model reaches 1900 Elo on its benchmark (confirmed over 8 seeds).
+- One GPU job at a time (aok-rl/NETWORK.md "Hardware").
+- Training draws opponents and scenarios in proportion to how often the agent lost against each in the last 25 updates (draws half, at least 5%): `runs/drivers/driver.py` with `adaptive`, through ppo's `--opponent-weights` and `--map-weights`. Self-play loses about half its games by construction, so it takes over as the scripted AIs get easy.
+- Model 2: `runs/model2`, from experiment A's `runs/selfplay3/sp-u00150.pt` (1386 ± 17 on the holdout), random civilizations, against self-play and all nine scripted AIs; speed and survival rewards paced per set piece at the round by which 90% of its decisive scripted games ended (`--map-reward-rounds`: Agincourt 14, Hastings 22, Hannibal's Crossing 60), so a faster win earns more; the 24 scenarios are each set piece in each age with fog on and off (`aokrl.benchmark --scenarios setpiece`); rated every 25 updates on 2 seeds.
+
+On 2026-10-28 Hannibal's Crossing's buildings became inactive (`inactive_buildings`: the defender can no longer train), so `runs/model2b` restarts from `model2-setpieces-u00200-elo1740` with the scripted AIs re-rated on the new Hannibal scenarios (the elephant side now wins 94% of decisive scripted games); ratings before and after are on slightly different scales.
+
+Then units started resting on buildings (REQUIREMENTS.md §7.10) and Hannibal's Crossing's camp became a half-built Town Center with idle buildings (DIVERGENCE §18 #33), so on the user's call model 2 starts over as `runs/model2c`: a fresh network cloned from 1,200 scripted set-piece games (Attila, Ave and Turtle Hard, both seats, `runs/model2c/demos`), then PPO as before, Hannibal's pace now 28 rounds. The scripted AIs were re-rated (`runs/benchmark/setpiece_games.jsonl`; the earlier games are in `runs/benchmark/old_setpiece_2026-10-28_prerest/`).
+
+Model 2 (set pieces) saved checkpoints:
+
+| Checkpoint (`runs/saved/`) | Updates | Set-piece Elo (95%) | Saved |
+|---|---|---|---|
+| `model2-setpieces-u00200-elo1740` | 200 | 1740 ± 14 | 2026-10-28 10:40 |
+<!-- model 2 ratings: runs/drivers/driver.py adds rows above this line -->
+
 ## The environment
 
 ### Seats and turns

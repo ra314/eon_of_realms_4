@@ -160,6 +160,7 @@ RX 7800 XT (gfx1101), ROCm 7.2, PyTorch 2.14.1+rocm7.2, measured 2026-10-23:
 - fp16 autocast: the 64-channel trunk trains 3.2× faster (175 → 55 ms per step).
 - bf16 autocast: segfault.
 - Trunks wider than 64 channels (80, 96, 128) segfault in fp32 and fp16, although a single convolution of those widths runs forward and backward. This is a software fault in the ROCm stack, not a hardware limit: the card's specification allows these shapes. No matching report was found in ROCm's trackers or release notes (closest: [rocm-libraries #1571](https://github.com/ROCm/rocm-libraries/issues/1571), [TheRock #4214](https://github.com/ROCm/TheRock/issues/4214), [rocBLAS #1339](https://github.com/ROCm/rocBLAS/issues/1339)). Retest after a ROCm update.
+- Several processes on the GPU at once reset it (2026-10-27, twice): `benchmark play` with 4–8 checkpoint worker processes made the firmware fault (`[gfxhub] page fault … vmid:0 pasid:0`, client CPC, in the kernel log), and when the workers exited together the scheduler firmware hung (`MES failed to respond to msg=REMOVE_QUEUE`). The GPU reset that followed killed the desktop session. Neither boot before these benchmarks logged a fault, through days of single-process PPO. `benchmark play` now plays checkpoints on threads in one process (the env steps without the GIL), and a test benchmark logged no fault. Keep one process on the GPU; `runs/selfplay/driver_holdout.py` logs the boot's fault count.
 
 ## Sources
 

@@ -149,6 +149,90 @@ fn historical_maps_place_their_armies() {
     );
 }
 
+/// Hannibal's Crossing's buildings are idle (`idle_buildings`, REQUIREMENTS.md §13.2): they work
+/// for the units on them but their owner can neither train nor research at them. Its Town
+/// Center is half built (`unfinished`): 50 HP, not working, and no building depends on it.
+#[test]
+fn a_map_can_place_its_buildings_idle() {
+    let (mut state, _) = setup_match(
+        config(&[CivId::Britons, CivId::Franks]),
+        &load_map("hannibals_crossing"),
+        data(),
+    )
+    .unwrap();
+    assert_eq!(state.buildings.len(), 4);
+    assert!(
+        state
+            .buildings
+            .values()
+            .all(|b| b.idle && b.anchor_id.is_none())
+    );
+    for b in state.buildings.values() {
+        if b.kind == BuildingKind::TownCenter {
+            assert!(!b.is_complete && b.hp == 50 && !b.is_working());
+        } else {
+            assert!(b.is_working() && b.hp == 100);
+        }
+    }
+    let barracks = state
+        .buildings
+        .values()
+        .find(|b| b.kind == BuildingKind::Barracks)
+        .unwrap();
+    let (id, owner) = (barracks.id, barracks.owner);
+    state.active_player = owner;
+    let train = Command::TrainUnit {
+        building_id: id,
+        kind: UnitKind::Militia,
+    };
+    assert_eq!(
+        validate_command(&state, data(), &train),
+        Err(CommandError::BuildingNotWorking)
+    );
+    let research = data()
+        .techs
+        .values()
+        .find(|t| t.building == BuildingKind::Barracks)
+        .unwrap()
+        .id;
+    let research = Command::StartResearch {
+        building_id: id,
+        tech_id: research,
+    };
+    assert!(validate_command(&state, data(), &research).is_err());
+}
+
+/// Resting (REQUIREMENTS.md §7.10): at its owner's turn start a ready unit on a completed,
+/// active building regains 20 HP, an idle building's included; not off a building, not on an
+/// inactive one, and not a unit trained last turn (it gets its +50 instead).
+#[test]
+fn units_rest_on_buildings_at_turn_start() {
+    let mut f = Fixture::new(&["PPPPPP", "PPPPPP"]);
+    let on = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.building(BuildingKind::Barracks, P0, 0, 0);
+    let idle = f.unit(UnitKind::Militia, P0, 1, 0);
+    let b = f.building(BuildingKind::Stable, P0, 1, 0);
+    f.b(b).idle = true;
+    let off = f.unit(UnitKind::Militia, P0, 2, 0);
+    let inactive = f.unit(UnitKind::Militia, P0, 3, 0);
+    let b = f.building(BuildingKind::Blacksmith, P0, 3, 0);
+    f.b(b).is_active = false;
+    let fresh = f.unit(UnitKind::Militia, P0, 4, 0);
+    f.building(BuildingKind::ArcheryRange, P0, 4, 0);
+    f.unit(UnitKind::Militia, P1, 5, 1);
+    for id in [on, idle, off, inactive, fresh] {
+        f.u(id).hp = 30;
+    }
+    f.u(fresh).is_newly_trained = true;
+    apply_command(&mut f.state, data(), &Command::EndTurn).unwrap();
+    apply_command(&mut f.state, data(), &Command::EndTurn).unwrap();
+    let hp = |id: UnitId| f.state.units[&id].hp;
+    assert_eq!(
+        [hp(on), hp(idle), hp(off), hp(inactive), hp(fresh)],
+        [50, 50, 30, 30, 80]
+    );
+}
+
 #[test]
 fn a_unit_moves_once_and_collects_pickups_where_it_stops() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);

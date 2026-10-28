@@ -286,6 +286,11 @@ adjacent targets with the rules above (a visibility check kept, as for every act
   finished, active building. The tutorial still has the old flow: "Would you like me to explain Resting for you?",
   then two **"Delete me"** lines (1173–1174) where the button instructions were, then "You can continue Resting a unit
   until it is completely healed." **[verified]**
+- The heal is **+20 HP**: `FUN_020d03fc` calls `WorldObj::AddHP` (0x020e198c, via the pointer at 0x020d0408) with
+  0x14, capped at max HP by `WorldObj::SetHP`. Conditions in 0x020d0958: a building on the unit's tile with HP > 0,
+  built (+0x109, set by `Building::SetBuilt`) and active (+0xfc, set by `Building::SetActive`), and the unit ready
+  (+0xfb). There is no owner check. The dead `RestCommand` (`FUN_02115c48`) heals the same 20. **[verified 2026-10-28]**
+  **In Eon of Realms:** REQUIREMENTS.md §7.10.
 
 ## 5. Units that exist but you normally can't get
 

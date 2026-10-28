@@ -379,6 +379,78 @@ fn mixed_settings_vary_and_are_observed() {
     assert!(seen.len() >= 12, "only {} of 16 combinations in 40 episodes", seen.len());
 }
 
+/// `/fog` and `/nofog` fix fog of war and blackmap for an entry; `map_weights` draws the
+/// entries in proportion (a zero weight never), instead of in turn.
+#[test]
+fn map_entries_fix_fog_and_are_drawn_by_weight() {
+    let mut c = config(&["agent", "ai:ave:easy"], 3);
+    c.maps = vec!["agincourt@castle/fog".into(), "hastings@dark/nofog".into()];
+    c.fog_of_war = "random".into();
+    c.blackmap = "random".into();
+    c.map_weights = vec![0.0, 1.0];
+    let mut e = env(&c);
+    for seed in 0..10 {
+        e.reset(seed).unwrap();
+        let st = e.state().unwrap();
+        assert_eq!((st.map.height, st.config.starting_age), (20, Age::Dark));
+        assert!(!st.config.fog_of_war && !st.config.blackmap);
+    }
+    c.map_weights = vec![3.0, 1.0];
+    let mut e = env(&c);
+    let mut agincourt = 0;
+    for seed in 0..200 {
+        e.reset(seed).unwrap();
+        let st = e.state().unwrap();
+        if st.config.starting_age == Age::Castle {
+            agincourt += 1;
+            assert!(st.config.fog_of_war && st.config.blackmap);
+        }
+    }
+    assert!(
+        (120..=180).contains(&agincourt),
+        "{agincourt} of 200 from a 3:1 weight"
+    );
+    c.map_weights = vec![1.0];
+    let data = Arc::new(GameData::load_test());
+    assert!(Env::new(&c, data, Arc::new(AiData::shipped())).is_err());
+}
+
+/// `map_reward_rounds` paces each entry's speed and survival rewards: the same quick loss
+/// earns more against a long pace than a short one.
+#[test]
+fn each_map_can_have_its_own_reward_pace() {
+    let reward = |pace: u32| {
+        let mut c = config(&["agent", "ai:attila:hard"], 100);
+        c.maps = vec!["agincourt@imperial/nofog".into()];
+        c.survival_reward = 0.5;
+        c.reward_rounds = 1000;
+        c.map_reward_rounds = vec![pace];
+        let mut v = VecEnv::new(&c, 1, 3, 1).unwrap();
+        v.reset().unwrap();
+        loop {
+            let s = v.step(&[-1]).unwrap().remove(0);
+            if let Some(out) = s.ended {
+                return (out.rewards[0], out.winner, out.rounds);
+            }
+        }
+    };
+    let (short, w, rounds) = reward(5);
+    let (long, w2, _) = reward(500);
+    assert_eq!(w, w2, "the same seed plays the same match");
+    assert!(w.is_some(), "a draw after {rounds} rounds tests nothing");
+    if w == Some(0) {
+        assert!(
+            short < long,
+            "a win paced at 5 rounds earns less after {rounds} rounds"
+        );
+    } else if w == Some(1) {
+        assert!(
+            short > long,
+            "a loss paced at 5 rounds earns more after {rounds} rounds"
+        );
+    }
+}
+
 /// `MAP@AGE` fixes that map's age; other maps draw theirs from `age`.
 #[test]
 fn a_map_can_fix_its_age() {

@@ -30,6 +30,9 @@ pub struct BuildingInstance {
     pub has_fired: bool,
     /// Town Center wall levels bought, 0..=`WALL_MAX_LEVEL` (REQUIREMENTS.md §5.12).
     pub wall_level: u8,
+    /// Placed by a map with `idle_buildings` (REQUIREMENTS.md §13.2): it stands and works for
+    /// the units on it (DEF bonus, resting), but trains and researches nothing.
+    pub idle: bool,
 }
 
 impl BuildingInstance {

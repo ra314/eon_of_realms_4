@@ -1187,6 +1187,7 @@ mod tests {
                 is_active: true,
                 has_fired: false,
                 wall_level: 0,
+                idle: false,
             });
             ids.push(id);
         }

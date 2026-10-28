@@ -44,7 +44,7 @@ pub fn can_research(
     if rec.building != building.kind {
         return Err(ResearchError::WrongBuilding);
     }
-    if !building.is_working() {
+    if !building.is_working() || building.idle {
         return Err(ResearchError::BuildingNotWorking);
     }
     if rec.min_age > p.age {

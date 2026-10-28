@@ -75,6 +75,8 @@ def main(argv=None):
     p.add_argument("--z-coef", type=float, default=1e-4,
                    help="weight of logsumexp(logits)², which keeps the action scores near zero")
     p.add_argument("--holdout", type=int, default=1, help="shards kept for validation")
+    p.add_argument("--holdout-shards", default=None,
+                   help="comma-separated shard file names kept for validation, in place of --holdout")
     p.add_argument("--channels", type=int, default=64)
     p.add_argument("--blocks", type=int, default=None, help="default: 8 for version 2, 4 for version 1")
     p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True, help="fp16 autocast on a GPU")
@@ -87,7 +89,12 @@ def main(argv=None):
         raise SystemExit(f"no shards in {args.data}: run python -m aokrl.collect first")
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
-    held = shards[:args.holdout] if len(shards) > args.holdout else []
+    if args.holdout_shards:
+        held = [s for s in shards if os.path.basename(s) in args.holdout_shards.split(",")]
+        if len(held) != len(args.holdout_shards.split(",")):
+            raise SystemExit(f"--holdout-shards: not all of {args.holdout_shards} are in {args.data}")
+    else:
+        held = shards[:args.holdout] if len(shards) > args.holdout else []
     train = [s for s in shards if s not in held]
     device = M.pick_device(args.device)
 

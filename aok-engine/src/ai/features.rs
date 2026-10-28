@@ -5,7 +5,8 @@ use super::influence::Threat;
 use super::values::{building_value, unit_value};
 use crate::data::GameData;
 use crate::data::building::BuildingKind;
-use crate::data::unit::Ability;
+use crate::data::unit::{Ability, MAX_HP};
+use crate::mutation::turn::REST_HP;
 use crate::state::{GameState, PlayerId, VisibilityState};
 use crate::systems::income::calculate_turn_income;
 use serde::{Deserialize, Serialize};
@@ -61,10 +62,13 @@ pub enum Feature {
     EnemiesDefeated,
     /// 1 when the player itself is eliminated.
     Defeated,
+    /// Own units' worth to be regained by resting next turn start: those on a working building
+    /// get +20 HP (REQUIREMENTS.md §7.10). Last, so `aok-rl` keeps encoding the first 25.
+    Resting,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 25] = [
+    pub const ALL: [Feature; 26] = [
         Feature::OwnArmy,
         Feature::OwnVillagers,
         Feature::OwnSupport,
@@ -90,6 +94,7 @@ impl Feature {
         Feature::Relics,
         Feature::EnemiesDefeated,
         Feature::Defeated,
+        Feature::Resting,
     ];
     pub const COUNT: usize = Self::ALL.len();
 }
@@ -139,6 +144,14 @@ pub fn extract_features(belief: &GameState, data: &GameData, player: PlayerId) -
             }
             if u.carried_relic {
                 f.add(Feature::Relics, 1.0);
+            }
+            let rests = u
+                .pos
+                .and_then(|p| belief.building_at(p))
+                .is_some_and(|b| b.is_working());
+            if rests && u.hp < MAX_HP && !u.is_newly_trained {
+                let regained = REST_HP.min(MAX_HP - u.hp) as f32;
+                f.add(Feature::Resting, value * regained / u.hp.max(1) as f32);
             }
         } else if !belief.are_friendly(u.owner, player) {
             if rec.combat_unit {

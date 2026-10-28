@@ -71,9 +71,21 @@ pub fn make_plan(
         .values()
         .find(|b| b.owner == player && b.kind == BuildingKind::Wonder)
         .map(|b| b.pos);
+    // Without a TC, an own working building, Castles and Towers first: units hold and rest
+    // there (REQUIREMENTS.md §7.10). Only then a unit's tile.
+    let own_building = belief
+        .buildings
+        .values()
+        .filter(|b| b.owner == player && b.is_working())
+        .min_by_key(|b| {
+            let fort = matches!(b.kind, BuildingKind::Castle | BuildingKind::Tower);
+            (!fort, b.id)
+        })
+        .map(|b| b.pos);
     let home = own_wonder
         .filter(|_| wonder_match)
         .or(own_tcs.first().copied())
+        .or(own_building)
         .or_else(|| {
             belief
                 .units

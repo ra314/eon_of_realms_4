@@ -1,7 +1,7 @@
 //! Every map in `Maps/` loads and validates; the loader rejects broken maps.
 
 use aok_engine::data::building::BuildingKind;
-use aok_engine::data::map::{MapError, MapFile, MapObjectKind, Pairing};
+use aok_engine::data::map::{MapError, MapFile, MapObjectKind, Pairing, TilePos};
 use aok_engine::data::{GameData, MapId};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -37,13 +37,38 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 30);
+    assert_eq!(MAPS.len(), 55);
     let new: Vec<&str> = MAPS
         .values()
         .filter(|m| !m.legacy)
         .map(|m| m.id.as_str())
         .collect();
-    assert_eq!(new, ["bastion", "germania_battle", "proving_grounds"]);
+    // Besides bastion, proving_grounds and the holdout maps: a battle map per original map
+    // (tools/make_battle_map.py), except the set pieces, which are battles already.
+    let set_pieces = ["agincourt", "hannibals_crossing", "hastings"];
+    let battles: Vec<&str> = new
+        .iter()
+        .copied()
+        .filter(|id| id.ends_with("_battle"))
+        .collect();
+    let others: Vec<&str> = new
+        .iter()
+        .copied()
+        .filter(|id| !id.ends_with("_battle"))
+        .collect();
+    assert_eq!(others, ["bastion", "holdout_full", "proving_grounds"]);
+    let originals: Vec<String> = MAPS
+        .values()
+        .filter(|m| m.legacy && !set_pieces.contains(&m.id.as_str()))
+        .map(|m| format!("{}_battle", m.id))
+        .collect();
+    let mut want: Vec<&str> = originals
+        .iter()
+        .map(String::as_str)
+        .chain(["holdout_battle"])
+        .collect();
+    want.sort();
+    assert_eq!(battles, want);
 }
 
 #[test]
@@ -104,7 +129,10 @@ fn proving_grounds_is_point_symmetric() {
             })
             .collect()
     };
-    let rotated: BTreeMap<_, _> = army(0).into_iter().map(|((x, y), u)| (rot(x, y), u)).collect();
+    let rotated: BTreeMap<_, _> = army(0)
+        .into_iter()
+        .map(|((x, y), u)| (rot(x, y), u))
+        .collect();
     assert_eq!(rotated, army(1));
     assert!(army(0).values().all(|u| u != "VILLAGER"));
 }
@@ -122,7 +150,10 @@ fn historical_maps_preplace_armies_and_buildings() {
         })
         .collect();
     assert_eq!(buildings.len(), 4);
-    assert!(buildings.contains(&BuildingKind::Tower));
+    assert!(buildings.contains(&BuildingKind::TownCenter));
+    let hannibal = map("hannibals_crossing");
+    assert!(hannibal.idle_buildings);
+    assert_eq!(hannibal.unfinished, [TilePos::new(14, 14)]);
 }
 
 #[test]
@@ -192,6 +223,9 @@ fn a_minimal_map_loads() {
 
 #[test]
 fn rejects_broken_maps() {
+    // `unfinished` names tiles of pre-placed buildings (the closing bracket comes from `tiny`).
+    let spawns = format!(r#"{TWO_STARTS}], "unfinished": ["(1, 1)""#);
+    assert_problem(tiny("", &spawns), "unfinished at (1, 1): no building there");
     assert_problem(
         tiny(r#""(3, 0)": "FOOD""#, TWO_STARTS),
         "FOOD at (3, 0) on OCEAN",

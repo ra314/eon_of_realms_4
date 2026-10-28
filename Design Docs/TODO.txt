@@ -171,10 +171,24 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
   [x] aok-sim runner and the CI smoke test (§14.9).
   [x] AI seats in the game: GameEngine.is_ai_turn / ai_step, the setup menu,
       AI turns played one command per frame.
-  [ ] Self-play weight tuning: an optimiser (CMA-ES) driving aok-sim with
-      --personalities / --difficulties files (§14.10). The hand-set weights
-      have only been checked, not tuned.
-  [ ] Decision records for a learned evaluator (§14.10).
+  [ ] Self-play weight tuning, keeping each personality (§14.10). The hand-set
+      weights have only been checked, not tuned. `aok-sim tune` (CMA-ES) exists
+      but maximises wins alone, so every personality would drift toward the
+      strongest style (Turtle stops turtling). To keep them:
+      - tune the 25 evaluation weights only (`--params eval`): the strategy
+        settings that make the style (attack_ratio, army_share_pct,
+        towers_per_town, min_attack_units, castle and wonder priority,
+        towns_wanted) stay as set;
+      - small steps (a smaller --sigma), or bounds of about ±25% of each
+        hand-set weight;
+      - before shipping a tuned file, compare its style with the hand-set one
+        over the same seeds (first attack, towers and castles built, army
+        against economy spending, game length) and reject it if it moved too far.
+  [ ] Decision records for a learned evaluator (§14.10): while the AI plays, log
+      each position it scored with how the match ended, then train a small model
+      on those logs to judge positions in place of the weighted sum of features,
+      plugged in through AiPlayer::set_evaluator. The RL policy's value estimate
+      covers some of the same ground.
   [ ] Tactics: a short beam search over the next units' commands, so units
       coordinate (an archer softens a target for the knight).
   [x] Strategy: Castles, Wonders (and Wonder victory), Monks for relics,

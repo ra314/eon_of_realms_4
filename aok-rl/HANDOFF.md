@@ -1,0 +1,94 @@
+# Handoff: RL training state (2026-10-28 14:40 AEDT)
+
+For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
+
+    /home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4
+
+The path has spaces: quote it. Python is `.venv/bin/python` (no need to activate). After any Rust change under `aok-engine/` or `aok-rl/`, rebuild the Python package: `cd aok-rl && ../.venv/bin/maturin develop --release`.
+
+## The goal
+
+Three specialist models, each trained until it reaches **1900 Elo** on its own benchmark (confirmed over 8 seeds). Overfitting does not matter for models 1 and 2.
+
+| Model | Maps | Status |
+|---|---|---|
+| 2 | The original set pieces, as placed: Agincourt, Hastings, Hannibal's Crossing; every starting age; fog on and off | **In progress: `runs/model2d`, below** |
+| 1 | Every other original map (`is_legacy`), as battle maps and full games; every starting age and victory condition | Not started |
+| 3 | Generated maps; River Valleys seed 27102 (`Maps/holdout_full.txt`, `Maps/holdout_battle.txt`) is the holdout and never trained on | Not started |
+
+## Model 2: where it stands
+
+- Rules changed today, so model 2 started over from a fresh network:
+  - **Resting** (REQUIREMENTS.md §7.10): a unit on a working building regains 20 HP at its owner's turn start.
+  - **Hannibal's Crossing** (DIVERGENCE §18 #33): the defender's Tower is now a half-built Town Center, and its Barracks, Stable and Blacksmith are idle (they heal and fortify, but cannot train or research).
+  - The scripted AIs learned to rest (a `RESTING` evaluation feature; `aok-sim/examples/rest_usage.rs` measures it).
+- The scripted AIs were re-rated on the 24 set-piece scenarios: `runs/benchmark/setpiece_games.jsonl` (Attila Medium 1532 … Turtle Easy 1400, Ave Hard fixed at 1500).
+- `runs/model2c/demos`: 1,200 scripted games (Attila, Ave, Turtle Hard, both seats), 352k decisions.
+- `runs/model2c/bc.pt`: behaviour clone, 8 epochs, held-out expert match 81.4% (`bc.log`).
+- `runs/model2c/driver.json` and `train_args.json`: PPO from `bc.pt`, adaptive sampling (opponents and scenarios in proportion to recent losses), self-play plus all nine scripted AIs, random civilizations, anchor 0, `--score-potential`, reward pace per set piece (`--map-reward-rounds`: Agincourt 14, Hastings 22, Hannibal 28), rated every 25 updates on 2 seeds, save at +50 over the best saved, stop at 1900.
+- The driver was stopped at 14:40 while rating `bc.pt` (the baseline), before any PPO update. Games already played are in `runs/model2c/bench.jsonl` and are skipped on restart.
+
+## Model 2d (2026-10-28 evening): running
+
+`runs/model2c`'s PPO collapsed (rating 1387 → 1292 by update 200; Agincourt 0.30 → 0.08). The diagnosis (`runs/m2diag`, LEARNINGS.md "One long, drawish map can wreck a mix") found that training on Hannibal's Crossing together with the other two set pieces causes it. Each map trained alone improves, and so do Agincourt and Hastings together. The speed reward, learning rate and entropy were not the cause.
+
+`runs/model2d` (on the user's go-ahead) is model 2c's setup with Hannibal's Crossing left out of **training** (16 scenarios, paces 14/22). It is still **rated** on all 24 set-piece scenarios. It started from `model2c/bc.pt` at 20:56 with a 24-hour deadline. A 10-minute session cron posts progress.
+
+    cd "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs"
+    nohup ../.venv/bin/python -u drivers/driver.py 24 "$PWD/model2d" >> model2d/driver.log 2>&1 &
+
+Hannibal's Crossing alone, 100 updates from `bc.pt`: training wins 0.14 → 0.32 with model 2's rewards (`m2diag/H1_hann`), 0.14 → 0.24 without speed and survival (`H3_hann_noshape`). **Open question:** how to bring Hannibal's Crossing back without the interference. Options to test once model 2d plateaus: add it at a low fixed map weight; train it as a separate stage after the other two (LEARNINGS: stages in turn did not forget); or fine-tune model 2d's best checkpoint on it with an anchor.
+
+Per-update numbers: `runs/model2d/train.log` (text) or `runs/model2d/train/log.jsonl`.
+
+Reading progress:
+
+    grep -E '^[0-9]{2}:[0-9]{2} (BASELINE|REFERENCES|TRAINING|WEIGHTS|ELO|CONFIRM|SAVED|TARGET|ERROR)|Traceback' runs/model2d/driver.log | tail
+    tail -1 runs/model2d/train/log.jsonl
+
+- `ELO update N: setpiece R ± E (bar B, start S)`: the rating of checkpoint N (± is a 95% interval; 2 seeds give about ±18, so differences under about 40 are noise).
+- `SAVED name`: confirmed at least 50 over the bar; copied to `runs/saved/` and added to the README "Model 2" table.
+- `WEIGHTS`: what the sampler is emphasising. The training win rate falling when hard cases are weighted up is expected.
+- Per-set-piece scores from the benchmark games (useful to find the bottleneck):
+
+      python3 - <<'EOF'
+      import json
+      g=[json.loads(l) for l in open("runs/model2d/bench.jsonl")]
+      who="rl:sp-u00100"   # the checkpoint to inspect
+      for m in ("agincourt","hastings","hannibals_crossing"):
+          v=[x for x in g if x["a"]==who and x["b"].startswith("ai:") and x["map"]==m]
+          w=sum(x["a_score"]==1 for x in v); d=sum(x["a_score"]==.5 for x in v)
+          print(m, round(sum(x["a_score"] for x in v)/max(len(v),1),2), "W",w,"D",d,"L",len(v)-w-d)
+      EOF
+
+What to watch for (from the previous model 2 attempts, before resting existed): the rating rose about 70 points and then plateaued around 1690–1740; Hannibal's Crossing was the bottleneck (many draws at the 100-round limit from the elephant side). If it plateaus, look at the per-set-piece scores before changing anything, and tell the user what you see and what you propose. The user makes the call on rule and map changes.
+
+## Rules you must follow
+
+- **One process on the GPU at a time.** Several GPU processes crashed the machine twice (amdgpu firmware hang). The driver runs PPO and benchmarks in turn; never start a second training, benchmark of checkpoints, cloning or evaluation while a driver runs. The driver logs the kernel's GPU page-fault count; anything above 0 is a warning sign: stop and tell the user. Scripted-only benchmarks (no `--policies`) and Godot screenshots use no compute and are fine.
+- **No CPU inference** for checkpoints: the user wants the GPU used.
+- **Stopping a driver** (kill the driver first, then its child, or the child keeps running as a second GPU process later):
+
+      D=$(pgrep -f '^\.\./\.venv/bin/python -u drivers/driver\.py'); [ -n "$D" ] && kill $D
+      for p in $(pgrep -f '^/home/\S* \S* \S* \S* \S* \S* \S* \S*\.venv/bin/python -m aokrl\.'); do kill $p; done
+
+  Always anchor `pgrep -f` patterns with `^`: an unanchored pattern matches your own shell and kills it.
+- **Changing a running run's settings** (`train_args.json`, `driver.json`): stop the driver, edit, restart it with the same command. The driver reads them only at start, re-rates the starting checkpoint on each start (cached games make that quick), and resumes PPO from `train/last.pt`. A resumed PPO reads the anchor coefficient from `last.pt`, not the command line.
+- **Never train on the holdout maps** (`holdout_battle`, `holdout_full`).
+- **Battle maps** (if you make any): armies at the base map's two spawn positions furthest apart (`tools/make_battle_map.py --spawns`). Never make battle maps of the set pieces.
+- **Ask before** installing anything, downloading, or web lookups; before committing or pushing; before deleting files you did not create in the session; before changing game rules, maps or the scripted AI.
+- Refer to the user as they/them. Keep updates short: rating table, what it means, next step.
+
+## After model 2
+
+- **Model 1:** needs its own benchmark suite of original non-set-piece maps (every age and victory condition), the scripted AIs rated on it first (CPU, beside nothing on the GPU), reward paces from their game lengths, then BC from scripted games on those maps and PPO with `runs/drivers/driver.py`. `driver.py` supports the suites `holdout` and `setpiece`; model 1 needs a new suite in `aokrl/benchmark.py` (`scenarios()`) and in `driver.py` (`SUITE_ARGS`, `in_suite`). Discuss the suite with the user first: it will be large (27 maps × 4 ages × 3 victories × fog).
+- **Model 3:** the holdout's scripted ratings in `runs/benchmark/games.jsonl` predate resting; re-rate them (`python -m aokrl.benchmark play --out ../../runs/benchmark/games.jsonl --seeds 12 --holdout-only`, after moving the old holdout games aside) before using that suite.
+
+## Uncommitted work
+
+Nothing from 2026-10-27/28 is committed. It includes: the threaded benchmark (GPU crash fix), weighted sampling and per-map fog, reward pace and weights in the env and `ppo.py`, the battle-map generator's `--spawns`, 24 new battle maps and the new holdouts, resting (§7.10), idle and unfinished pre-placed buildings and the Hannibal's Crossing change (§18 #33), the AI's `RESTING` feature and home fallback, `aok-sim/examples/rest_usage.rs`, `bc.py --holdout-shards`, and docs (REQUIREMENTS, ROM Findings, README, LEARNINGS, NETWORK). Tests, clippy and the formatter were clean when last run. Ask the user before committing. `runs/` (checkpoints, logs, drivers) is not tracked.
+
+## Other notes
+
+- The reverse-engineering workspace (decompiled ROM, Ghidra project) is in the user's Trash: `~/.local/share/Trash/files/Decomp`. The user may want it restored.
+- Godot 4.7.2 for screenshots: `"../../Godot_v4.7.2-stable_linux.x86_64" --path "<repo>" -- --autoplay --map=NAME --age=Castle --reveal --overview --shot=FILE.png` (after `cargo build -p aok-gdext`). This session cannot attach files; give the user the absolute path.

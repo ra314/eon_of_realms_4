@@ -18,6 +18,9 @@ use crate::systems::movement::effective_speed;
 
 /// HP a newly trained unit gains at its owner's next turn start (REQUIREMENTS.md §7.6).
 const READY_HP: u32 = 50;
+/// HP a unit regains resting on a building (`Unit::AutoRestHeal` 0x020d0958 → `AddHP(unit, 20)`,
+/// REQUIREMENTS.md §7.10).
+pub const REST_HP: u32 = 20;
 
 /// The start of `player`'s turn (ARCHITECTURE.md §6.4).
 pub fn start_of_turn(
@@ -51,7 +54,20 @@ pub fn start_of_turn(
     }
     // 2. Construction: TCs and Mills that will capture wait until step 5.
     let deferred = complete_with_builders(state, data, player, events);
-    // 3. Last turn's trainees are ready.
+    // 3. Resting: a ready unit on a finished, active building of anyone's heals (§7.10).
+    for id in &ids {
+        let u = &state.units[id];
+        let rests = !u.is_newly_trained
+            && u.hp < MAX_HP
+            && u.pos
+                .and_then(|p| state.building_at(p))
+                .is_some_and(|b| b.is_working() && b.hp > 0);
+        if rests {
+            let u = state.unit_mut(*id).expect("listed above");
+            u.hp = (u.hp + REST_HP).min(MAX_HP);
+        }
+    }
+    // 4. Last turn's trainees are ready.
     for id in &ids {
         let u = state.unit_mut(*id).expect("listed above");
         if u.is_newly_trained {
@@ -59,7 +75,7 @@ pub fn start_of_turn(
             u.hp = (u.hp + READY_HP).min(MAX_HP);
         }
     }
-    // 4. Omen, income and the unit cap.
+    // 5. Omen, income and the unit cap.
     state.players[player.index()].omen_pct = 0;
     let income = calculate_turn_income(state, data, player);
     add_food(state, player, income.food);
@@ -69,13 +85,13 @@ pub fn start_of_turn(
     p.turn_income = income.food + income.gold;
     p.unit_cap = cap;
     resolve_research(state, data, player, events);
-    // 5. Deferred completions capture their dependents; they first earn next turn.
+    // 6. Deferred completions capture their dependents; they first earn next turn.
     for id in deferred {
         complete_building(state, data, id, events);
     }
-    // 6. The player's random event.
+    // 7. The player's random event.
     roll_random_event(state, data, player, income.food, income.gold, events);
-    // 7. Visibility, and the income line of the message log.
+    // 8. Visibility, and the income line of the message log.
     refresh_visibility(state, data, events);
     message(
         state,

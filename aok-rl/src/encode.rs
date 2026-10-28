@@ -12,7 +12,7 @@
 //!
 //! Version 2 (`encode_v2`, aok-rl/NETWORK.md) has its own planes, at the map's own size.
 
-use aok_engine::ai::{Feature, Features, Threat, extract_features};
+use aok_engine::ai::{Features, Threat, extract_features};
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{PickupKind, ResourceTileKind, TilePos};
 use aok_engine::data::unit::Ability;
@@ -71,7 +71,11 @@ const ENEMY: u8 = 3;
 
 /// Global features: own economy and research, the round, civilizations, the hand-written
 /// evaluation's features (ARCHITECTURE.md §14.7).
-pub const GLOBALS: usize = 12 + 4 + TechId::COUNT + 2 * CivId::COUNT + Feature::COUNT;
+pub const GLOBALS: usize = 12 + 4 + TechId::COUNT + 2 * CivId::COUNT + ENCODED_FEATURES;
+
+/// The scripted AI's features in the globals: the first 25, so checkpoints keep their input size
+/// when the AI gains features (`Feature::Resting` came later).
+pub const ENCODED_FEATURES: usize = 25;
 
 /// Optional global features, appended after `GLOBALS`: the four score categories and the total
 /// (REQUIREMENTS.md §13.4), own and the leading enemy's. Scores are public in the game.
@@ -402,7 +406,8 @@ fn globals(belief: &GameState, player: PlayerId, max_rounds: u32, features: &Fea
         civs[CivId::COUNT + e.civ.index()] = 1.0;
     }
     g.extend(civs);
-    g.extend(features.values.iter().map(|v| v / 100.0));
+    let encoded = &features.values[..ENCODED_FEATURES];
+    g.extend(encoded.iter().map(|v| v / 100.0));
     debug_assert_eq!(g.len(), GLOBALS);
     g
 }

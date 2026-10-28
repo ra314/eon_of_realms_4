@@ -38,8 +38,12 @@ pub struct EnvConfig {
     /// One entry per seat: `"agent"` or `"ai:PERSONALITY[:DIFFICULTY]"`.
     pub seats: Vec<String>,
     /// Maps, one per episode in turn: a file in `maps_dir` by name, or `random:STYLE[:SIDE]`.
-    /// `MAP@AGE` always starts that map in that age, instead of one drawn from `age`.
+    /// `MAP@AGE` always starts that map in that age, instead of one drawn from `age`; a
+    /// `/fog` or `/nofog` suffix fixes fog of war and blackmap both for that entry.
     pub maps: Vec<String>,
+    /// One weight per entry of `maps`: each episode then draws its entry at random in
+    /// proportion to them, instead of in turn. Empty: in turn.
+    pub map_weights: Vec<f64>,
     pub maps_dir: String,
     /// Version 1 observations cover a `obs_size × obs_size` grid; larger maps are refused.
     /// Version 2 observations are the map's own size, and `obs_size` is unused.
@@ -91,6 +95,9 @@ pub struct EnvConfig {
     /// The pace T of the survival and speed rewards, in rounds; 0 means `max_rounds`. Set it
     /// near a match's usual length when the round limit is far longer.
     pub reward_rounds: u32,
+    /// The pace per entry of `maps`, for maps whose matches differ in length; 0 for an entry
+    /// means `reward_rounds`. Empty: `reward_rounds` for all.
+    pub map_reward_rounds: Vec<u32>,
     /// Weight of the score reward: the change of the seat's score margin (own total minus the
     /// leading enemy's, in thousands) between its decisions. Over a match these add up to the
     /// final margin, so it is zero-sum and pays nothing for a score both sides gain.
@@ -122,6 +129,7 @@ impl Default for EnvConfig {
                 "random:lakelands:30".into(),
                 "random:desert:30".into(),
             ],
+            map_weights: Vec::new(),
             maps_dir: "Maps".into(),
             obs_size: 32,
             obs_version: 1,
@@ -142,6 +150,7 @@ impl Default for EnvConfig {
             survival_reward: 0.0,
             speed_reward: 0.0,
             reward_rounds: 0,
+            map_reward_rounds: Vec::new(),
             score_reward: 0.0,
             score_potential: false,
             score_globals: false,
@@ -162,8 +171,11 @@ pub enum Control {
 #[derive(Clone, Debug)]
 struct Settings {
     controls: Vec<Control>,
-    /// Each map, with the age it always starts in, if any.
-    maps: Vec<(MapChoice, Option<Age>)>,
+    /// Each map, with the age it always starts in and its fog (of war and blackmap), if
+    /// fixed, and the entry as written.
+    maps: Vec<(MapChoice, Option<Age>, Option<bool>, String)>,
+    /// Weights of `maps` in thousandths, or empty to take them in turn.
+    map_weights: Vec<u32>,
     maps_dir: String,
     obs_size: usize,
     obs_version: u8,
@@ -183,7 +195,8 @@ struct Settings {
     draw_score_weight: f32,
     survival_reward: f32,
     speed_reward: f32,
-    reward_rounds: u32,
+    /// The reward pace (`reward_rounds`, `map_reward_rounds`) of each entry of `maps`.
+    map_paces: Vec<u32>,
     score_reward: f32,
     score_potential: bool,
     extras: Extras,
@@ -287,6 +300,16 @@ impl EnvConfig {
         if self.maps.is_empty() {
             return Err("no maps".into());
         }
+        if !self.map_reward_rounds.is_empty() && self.map_reward_rounds.len() != self.maps.len() {
+            return Err("map_reward_rounds: one pace per map".into());
+        }
+        if !self.map_weights.is_empty()
+            && (self.map_weights.len() != self.maps.len()
+                || self.map_weights.iter().any(|w| !w.is_finite() || *w < 0.0)
+                || self.map_weights.iter().all(|w| *w <= 0.0))
+        {
+            return Err("map_weights: one non-negative weight per map, not all zero".into());
+        }
         if !(1..=2).contains(&self.obs_version) {
             return Err(format!("obs_version {}: expected 1 or 2", self.obs_version));
         }
@@ -303,11 +326,28 @@ impl EnvConfig {
             maps: self
                 .maps
                 .iter()
-                .map(|m| match m.split_once('@') {
-                    Some((map, age)) => Ok((parse_map(map)?, Some(parse_age(age)?))),
-                    None => Ok((parse_map(m)?, None)),
+                .map(|m| {
+                    let (rest, fog) = match m.rsplit_once('/') {
+                        Some((rest, "fog")) => (rest, Some(true)),
+                        Some((rest, "nofog")) => (rest, Some(false)),
+                        Some((_, other)) => {
+                            return Err(format!("{m}: /{other}: expected /fog or /nofog"));
+                        }
+                        None => (m.as_str(), None),
+                    };
+                    match rest.split_once('@') {
+                        Some((map, age)) => {
+                            Ok((parse_map(map)?, Some(parse_age(age)?), fog, m.clone()))
+                        }
+                        None => Ok((parse_map(rest)?, None, fog, m.clone())),
+                    }
                 })
                 .collect::<Result<_, String>>()?,
+            map_weights: self
+                .map_weights
+                .iter()
+                .map(|w| (w * 1000.0).round().min(1e9) as u32)
+                .collect(),
             maps_dir: self.maps_dir.clone(),
             obs_size: self.obs_size,
             obs_version: self.obs_version,
@@ -344,7 +384,19 @@ impl EnvConfig {
             draw_score_weight: self.draw_score_weight,
             survival_reward: self.survival_reward,
             speed_reward: self.speed_reward,
-            reward_rounds: if self.reward_rounds == 0 { self.max_rounds } else { self.reward_rounds },
+            map_paces: {
+                let pace = if self.reward_rounds == 0 {
+                    self.max_rounds
+                } else {
+                    self.reward_rounds
+                };
+                (0..self.maps.len())
+                    .map(|k| match self.map_reward_rounds.get(k) {
+                        Some(r) if *r > 0 => *r,
+                        _ => pace,
+                    })
+                    .collect()
+            },
             score_reward: self.score_reward,
             score_potential: self.score_potential,
             extras: Extras {
@@ -371,6 +423,8 @@ pub struct Outcome {
     pub stats: Stats,
     /// The map played.
     pub map: String,
+    /// The entry of `maps` played, as written (`agincourt@castle/fog`).
+    pub scenario: String,
     /// Each seat's starting position on the map (its side on an asymmetric map).
     pub positions: Vec<u8>,
 }
@@ -433,6 +487,9 @@ pub struct Env {
     pending_reward: Vec<f32>,
     /// This episode's map and each seat's starting position on it.
     map_id: String,
+    /// This episode's entry of `maps`, as written, and its reward pace.
+    scenario: String,
+    pace: u32,
     positions: Vec<u8>,
     /// The agent turn under way: its round and seat, its commands, the commands refused in it.
     turn: (u32, u8),
@@ -463,6 +520,8 @@ impl Env {
             margin: Vec::new(),
             pending_reward: Vec::new(),
             map_id: String::new(),
+            scenario: String::new(),
+            pace: 0,
             positions: Vec::new(),
             turn: (0, 0),
             turn_commands: 0,
@@ -554,14 +613,27 @@ impl Env {
                     }
                 })
                 .collect();
-        let (map, map_age) = s.maps[(seed % s.maps.len() as u64) as usize].clone();
+        let entry = if s.map_weights.is_empty() {
+            (seed % s.maps.len() as u64) as usize
+        } else {
+            let mut r = pick.pick_one(s.map_weights.iter().sum::<u32>().max(1));
+            s.map_weights
+                .iter()
+                .position(|w| {
+                    let hit = r < *w;
+                    r = r.saturating_sub(*w);
+                    hit
+                })
+                .unwrap_or(0)
+        };
+        let (map, map_age, map_fog, scenario) = s.maps[entry].clone();
         let starting_age = match map_age {
             Some(age) => age,
             None => choose(&s.ages, &mut pick),
         };
         let victory = choose(&s.victories, &mut pick);
-        let fog_of_war = s.fog_of_war.resolve(&mut pick);
-        let blackmap = s.blackmap.resolve(&mut pick);
+        let fog_of_war = map_fog.unwrap_or_else(|| s.fog_of_war.resolve(&mut pick));
+        let blackmap = map_fog.unwrap_or_else(|| s.blackmap.resolve(&mut pick));
         let spec = MatchSpec {
             seed,
             map,
@@ -587,6 +659,8 @@ impl Env {
         let (state, _) = setup_match(config, &map, &self.data)
             .map_err(|e| format!("setup: {e}"))?;
         self.map_id = map.id.as_str().to_string();
+        self.scenario = scenario;
+        self.pace = s.map_paces[entry];
         self.positions = (0..n).map(|i| start_position(&state, &map, PlayerId(i as u8))).collect();
         self.scripted = (0..n)
             .map(|i| match self.controls[i] {
@@ -793,7 +867,7 @@ impl Env {
                 }
                 let me = PlayerId(i as u8);
                 // The share of the reward pace the match took, at most all of it.
-                let pace = self.settings.reward_rounds.max(1);
+                let pace = self.pace.max(1);
                 let took = state.round_number.min(pace) as f32 / pace as f32;
                 let end = match winner {
                     Some(w) if state.are_friendly(w, me) => {
@@ -825,6 +899,7 @@ impl Env {
                 scores,
                 stats: self.stats,
                 map: self.map_id.clone(),
+                scenario: self.scenario.clone(),
                 positions: self.positions.clone(),
             }),
         }

@@ -66,6 +66,18 @@ def anchor_kl(anchor_logits: torch.Tensor, logits: torch.Tensor) -> torch.Tensor
     return terms.sum(-1).mean()
 
 
+def split(n: int, weights: list[float]) -> list[int]:
+    """`n` environments in proportion to `weights`, at least one each (largest remainders)."""
+    if len(weights) > n:
+        raise ValueError(f"{len(weights)} opponents for {n} environments")
+    extra = n - len(weights)
+    shares = [extra * w / sum(weights) for w in weights]
+    counts = [1 + int(x) for x in shares]
+    for k in sorted(range(len(weights)), key=lambda k: int(shares[k]) - shares[k])[:n - sum(counts)]:
+        counts[k] += 1
+    return counts
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--init", default=None, help="checkpoint to start from (e.g. behaviour cloning)")
@@ -112,6 +124,7 @@ def main(argv=None):
     p.add_argument("--fog", default="on", help="fog of war: on, off or random (per episode)")
     p.add_argument("--blackmap", default="on", help="blackmap: on, off or random (per episode)")
     p.add_argument("--heroes", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--civs", default="", help="one civilization per seat, e.g. FRANKS,FRANKS; default random")
     p.add_argument("--shuffle-seats", action=argparse.BooleanOptionalAction, default=True,
                    help="rotate seats each episode; --no-shuffle-seats keeps the agent first to move")
     p.add_argument("--agent-side", type=int, default=0,
@@ -142,6 +155,12 @@ def main(argv=None):
     p.add_argument("--anchor-decay", type=float, default=0.999, help="per update")
     p.add_argument("--device", default=None)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--map-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
+                   help="one weight per --maps entry: each episode draws its entry in proportion")
+    p.add_argument("--map-reward-rounds", type=lambda s: [int(x) for x in s.split(",")], default=None,
+                   help="one --reward-rounds per --maps entry, for maps whose matches differ in length")
+    p.add_argument("--opponent-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
+                   help="one weight per --opponent: the environments split in proportion (at least one each)")
     args = p.parse_args(argv)
 
     opponents = args.opponent.split(",")
@@ -182,6 +201,7 @@ def main(argv=None):
         "fog_of_war": args.fog,
         "blackmap": args.blackmap,
         "heroes": args.heroes,
+        "civs": [c for c in args.civs.split(",") if c],
         "shuffle_seats": args.shuffle_seats,
         "agent_position": args.agent_side - 1 if args.agent_side > 0 else None,
         "civ_specials": args.civ_specials,
@@ -190,10 +210,20 @@ def main(argv=None):
         config["expert"] = args.expert
     if args.maps:
         config["maps"] = args.maps.split(",")
+    if args.map_weights:
+        config["map_weights"] = args.map_weights
+    if args.map_reward_rounds:
+        config["map_reward_rounds"] = args.map_reward_rounds
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
-    # The environments split evenly between the opponents (the first ones get any remainder).
-    counts = [args.envs // len(opponents) + (k < args.envs % len(opponents)) for k in range(len(opponents))]
+    # The environments split evenly between the opponents (the first ones get any remainder),
+    # or in proportion to --opponent-weights.
+    if args.opponent_weights:
+        if len(args.opponent_weights) != len(opponents):
+            raise SystemExit("--opponent-weights: one per --opponent")
+        counts = split(args.envs, args.opponent_weights)
+    else:
+        counts = [args.envs // len(opponents) + (k < args.envs % len(opponents)) for k in range(len(opponents))]
     env = MultiEnv([({**config, "seats": ["agent", "agent"] if o == "self" else ["agent", o]}, c)
                     for o, c in zip(opponents, counts)], seed=args.seed * 1_000_003 + 17)
     # Each environment's opponent, and whether it is self-play.
@@ -255,6 +285,7 @@ def main(argv=None):
     # Learner decisions where an attack was legal, and how many of them attacked.
     attack_legal = deque(maxlen=20000)
     log = open(os.path.join(args.out, "log.jsonl"), "a")
+    episodes = open(os.path.join(args.out, "episodes.jsonl"), "a")  # one line per finished episode
 
     def new_episode(i: int, o: dict):
         learner_seat[i] = rng.randrange(2) if is_self[i] else o["seat"]
@@ -284,6 +315,8 @@ def main(argv=None):
                 result = 0 if w is None else (1 if w == me else -1)
                 results.append(result)
                 by_opponent[opp_of[i]].append(result)
+                episodes.write(json.dumps({"update": update, "opponent": opp_of[i], "scenario": end["scenario"],
+                                           "result": result, "rounds": end["rounds"]}) + "\n")
                 order = "first" if me == 0 else "second"  # seat 0 moves first
                 case = f"{opp_of[i]}|{end['map']}|side {end['positions'][me] + 1}|{order}"
                 by_case.setdefault(case, deque(maxlen=60)).append(result)
@@ -428,6 +461,7 @@ def main(argv=None):
         }
         log.write(json.dumps(row) + "\n")
         log.flush()
+        episodes.flush()
         wr = "-" if row["win_rate"] is None else f"{row['win_rate']:.2f}"
         mg = "-" if row["mean_margin"] is None else f"{row['mean_margin']:+.0f}"
         print(f"update {update}: {len(batch)} decisions, win rate {wr} over the last {len(r)} episodes, "

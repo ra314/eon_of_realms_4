@@ -24,6 +24,8 @@
             UNIT_CAP_ROOM: 0.3,
             EXPOSURE: -0.5,
             ENEMY_EXPOSURE: 0.9,
+            // HP regained resting on a building next turn (REQUIREMENTS.md §7.10).
+            RESTING: 0.5,
             EXPLORED: 2.0,
             IN_SIGHT: 0.5,
             RELICS: 4.0,
@@ -87,6 +89,8 @@
             UNIT_CAP_ROOM: 0.3,
             EXPOSURE: -1.2,
             ENEMY_EXPOSURE: 0.4,
+            // HP regained resting on a building next turn (REQUIREMENTS.md §7.10).
+            RESTING: 1.5,
             EXPLORED: 2.0,
             IN_SIGHT: 0.5,
             RELICS: 4.0,
@@ -150,6 +154,8 @@
             UNIT_CAP_ROOM: 0.3,
             EXPOSURE: -0.8,
             ENEMY_EXPOSURE: 0.6,
+            // HP regained resting on a building next turn (REQUIREMENTS.md §7.10).
+            RESTING: 0.9,
             EXPLORED: 2.0,
             IN_SIGHT: 0.5,
             RELICS: 4.0,

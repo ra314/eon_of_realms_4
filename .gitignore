@@ -12,4 +12,5 @@
 /aok-rl/python/aokrl/*.pyd
 __pycache__/
 /demos/
+/demos_v*/
 /runs/

@@ -54,6 +54,12 @@ pub struct MapFile {
     pub resource_tiles: Vec<(TilePos, ResourceTileKind)>,
     /// Naval experiment only.
     pub fish: Vec<TilePos>,
+    /// The map's pre-placed buildings are idle (REQUIREMENTS.md §13.2): they work for the units
+    /// on them (DEF bonus, resting) but train and research nothing (Hannibal's Crossing).
+    pub idle_buildings: bool,
+    /// Pre-placed buildings on these tiles start unfinished at 50 HP (REQUIREMENTS.md §5.4c,
+    /// §13.2): Hannibal's Crossing's half-built Town Center.
+    pub unfinished: Vec<TilePos>,
 }
 
 /// Everything placed for the player who starts here (REQUIREMENTS.md §13.2).
@@ -101,6 +107,10 @@ struct RawMap {
     game_map: Vec<Vec<String>>,
     resources: BTreeMap<String, String>,
     spawn_positions: Vec<BTreeMap<String, String>>,
+    #[serde(default)]
+    idle_buildings: bool,
+    #[serde(default)]
+    unfinished: Vec<String>,
 }
 
 impl MapFile {
@@ -219,6 +229,8 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
         pickups: Vec::new(),
         resource_tiles: Vec::new(),
         fish: Vec::new(),
+        idle_buildings: raw.idle_buildings,
+        unfinished: Vec::new(),
     };
 
     for (key, kind) in &raw.resources {
@@ -309,6 +321,16 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
             objects.push(MapObject { pos, kind });
         }
         map.starting_positions.push(StartingPosition { objects });
+    }
+    for key in &raw.unfinished {
+        let Some(pos) = in_bounds(key, "an unfinished building", p) else {
+            continue;
+        };
+        if building_tiles.contains(&pos) {
+            map.unfinished.push(pos);
+        } else {
+            p.push(format!("unfinished at {key}: no building there"));
+        }
     }
     map.tiles = tiles;
     Some(map)

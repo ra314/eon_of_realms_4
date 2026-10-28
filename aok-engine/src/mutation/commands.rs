@@ -211,7 +211,7 @@ pub(super) fn check(
         }
         Command::TrainUnit { building_id, kind } => {
             let b = own_building(state, *building_id)?;
-            if !b.is_working() {
+            if !b.is_working() || b.idle {
                 return Err(CommandError::BuildingNotWorking);
             }
             if state.unit_at(b.pos).is_some() {
@@ -727,6 +727,7 @@ fn build(
         is_active: true,
         has_fired: false,
         wall_level: 0,
+        idle: false,
     });
     if let VictoryCondition::Wonder { rounds_required } = state.config.victory_condition
         && kind == BuildingKind::Wonder

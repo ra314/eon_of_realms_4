@@ -28,6 +28,10 @@ Three specialist models, each trained until it reaches its target on its own ben
 - `runs/model2c/driver.json` and `train_args.json`: PPO from `bc.pt`, adaptive sampling (opponents and scenarios in proportion to recent losses), self-play plus all nine scripted AIs, random civilizations, anchor 0, `--score-potential`, reward pace per set piece (`--map-reward-rounds`: Agincourt 14, Hastings 22, Hannibal 28), rated every 25 updates on 2 seeds, save at +50 over the best saved, stop at 1900.
 - The driver was stopped at 14:40 while rating `bc.pt` (the baseline), before any PPO update. Games already played are in `runs/model2c/bench.jsonl` and are skipped on restart.
 
+## Overnight 2026-10-29: where model 2 stands
+
+Full log: `runs/drivers/NIGHT_NOTES.md` (untracked). Best confirmed (target 2000 each): **Agincourt 2015, target reached** (`runs/saved/model2-agincourt-X2_fine-u00375-elo2015.pt`; fine-tuned from u200 with lr 3e-5, entropy 0.001: `runs/m2x-X2_fine`), **Hastings 1701** (`runs/m2-hastings`), **Hannibal's Crossing 1502** (draw reward −0.3, survival 0: `runs/m2x-H_draw`). Lessons: fine-tune once the fast phase stalls; on Hannibal's Crossing a draw must cost (new `--draw-reward`), and it still drifts toward draws after ~75 updates. `driver.py` has `patience` (stop after N ratings without a save or a new best). The `m2x-*` runs are experiments from these checkpoints; `runs/drivers/night_queue2.sh` was the last queue.
+
 ## Model 2 per set piece (2026-10-28 21:53): running
 
 On the user's call, model 2 is now **three models, one per set piece, each to 2000 Elo on its own map** (8 scenarios: 4 ages × fog on/off). The reason: each map trained alone improved, and every mix stalled or collapsed (LEARNINGS.md "One long, drawish map can wreck a mix"). The game knows which set piece is loaded and picks that map's model.

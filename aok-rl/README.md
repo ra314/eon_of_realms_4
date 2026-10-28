@@ -287,6 +287,10 @@ Model 2 (set pieces) saved checkpoints:
 | `model2-agincourt-u00050-elo1549` | 50 | 1549 ± 14 | 2026-10-28 22:04 |
 | `model2-agincourt-u00100-elo1659` | 100 | 1659 ± 15 | 2026-10-28 22:16 |
 | `model2-agincourt-u00125-elo1717` | 125 | 1717 ± 15 | 2026-10-28 22:26 |
+| `model2-hastings-u00100-elo1515` | 100 | 1515 ± 14 | 2026-10-28 23:44 |
+| `model2-hastings-u00150-elo1571` | 150 | 1571 ± 14 | 2026-10-29 00:16 |
+| `model2-hastings-u00225-elo1643` | 225 | 1643 ± 14 | 2026-10-29 00:59 |
+| `model2-hastings-u00325-elo1701` | 325 | 1701 ± 14 | 2026-10-29 01:55 |
 <!-- model 2 ratings: runs/drivers/driver.py adds rows above this line -->
 
 ## The environment

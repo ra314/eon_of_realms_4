@@ -7,6 +7,7 @@
 pub mod action;
 pub mod encode;
 pub mod env;
+pub mod seat;
 pub mod vec_env;
 
 #[cfg(feature = "python")]
@@ -14,4 +15,5 @@ mod python;
 
 pub use encode::Spec;
 pub use env::{Env, EnvConfig, Observation, Outcome, Stats};
+pub use seat::{Decision, PolicySeat, SeatSettings};
 pub use vec_env::{Step, VecEnv};

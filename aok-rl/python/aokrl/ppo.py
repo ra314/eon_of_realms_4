@@ -106,6 +106,8 @@ def main(argv=None):
     p.add_argument("--expert", default="ave:hard")
     p.add_argument("--shaping", type=float, default=0.0)
     p.add_argument("--draw-score-weight", type=float, default=0.0)
+    p.add_argument("--draw-reward", type=float, default=0.0,
+                   help="a draw's fixed reward; below 0, holding out for the round limit costs")
     p.add_argument("--survival-reward", type=float, default=0.0,
                    help="a loss earns -1 + this x rounds survived / pace (--reward-rounds), so lasting longer pays")
     p.add_argument("--speed-reward", type=float, default=0.0,
@@ -187,6 +189,7 @@ def main(argv=None):
         "max_commands_per_turn": args.max_commands_per_turn,
         "shaping": args.shaping,
         "draw_score_weight": args.draw_score_weight,
+        "draw_reward": args.draw_reward,
         "survival_reward": args.survival_reward,
         "speed_reward": args.speed_reward,
         "reward_rounds": args.reward_rounds,

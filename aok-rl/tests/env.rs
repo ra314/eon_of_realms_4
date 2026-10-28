@@ -3,7 +3,7 @@
 use aok_engine::ai::AiData;
 use aok_engine::command::Command;
 use aok_engine::data::{Age, GameData};
-use aok_engine::state::{VictoryCondition, VisibilityState};
+use aok_engine::state::{PlayerId, VictoryCondition, VisibilityState};
 use aok_engine::prng::PrngState;
 use aok_rl::action::{ACTION_FLOATS, ACTION_FLOATS_V2, ACTION_INTS};
 use aok_rl::encode::{
@@ -11,7 +11,7 @@ use aok_rl::encode::{
     UNIT_TABLE_COLS, unit_table,
 };
 use aok_rl::env::Control;
-use aok_rl::{Env, EnvConfig, Observation, VecEnv};
+use aok_rl::{Env, EnvConfig, Observation, PolicySeat, SeatSettings, VecEnv};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -248,6 +248,24 @@ fn survival_reward_softens_a_late_loss() {
     for i in 0..2 {
         let end = if winner == i { 1.0 } else { -0.5 };
         assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+    }
+}
+
+/// With `draw_reward`, a draw at the round limit pays it to both seats.
+#[test]
+fn draw_reward_pays_a_draw() {
+    let mut c = config(&["agent", "agent"], 3);
+    c.victory = "conquest".into();
+    c.draw_reward = -0.5;
+    let mut e = env(&c);
+    let mut o = e.reset(4).unwrap();
+    while !o.done {
+        o = e.step(-1).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    assert!(out.winner.is_none(), "ending every turn at once draws at the round limit");
+    for i in 0..2 {
+        assert!((out.rewards[i] + 0.5).abs() < 1e-4, "seat {i}: {}", out.rewards[i]);
     }
 }
 
@@ -553,4 +571,38 @@ fn shuffled_seats_vary_the_side_and_the_turn_order() {
     }
     assert_eq!(counts.len(), 4, "every seat and side combination: {counts:?}");
     assert!(counts.values().all(|&n| n >= 10), "{counts:?}");
+}
+
+/// `PolicySeat` (the game's RL seats) sees what the environment's agent seat sees, decision for
+/// decision, so a checkpoint plays in the game as it was rated.
+#[test]
+fn a_policy_seat_sees_what_the_agent_seat_sees() {
+    let c = config(&["agent", "ai:ave:easy"], 6);
+    let mut e = env(&c);
+    let mut o = e.reset(5).unwrap();
+    let settings = SeatSettings {
+        obs_version: c.obs_version,
+        obs_size: c.obs_size,
+        max_rounds: c.max_rounds,
+        max_commands_per_turn: c.max_commands_per_turn,
+        extras: e.extras(),
+    };
+    let mut seat = PolicySeat::new(PlayerId(o.seat), settings, 5);
+    let mut decisions = 0;
+    while !o.done && decisions < 400 {
+        let state = e.state().unwrap();
+        let d = seat.decide(state, e.data()).expect("within the turn's commands");
+        let (mine, theirs) = (&d.planes, o.planes.as_ref().unwrap());
+        assert_eq!(mine.cat, theirs.cat, "decision {decisions}");
+        assert_eq!(mine.num, theirs.num, "decision {decisions}");
+        assert_eq!(mine.globals, theirs.globals, "decision {decisions}");
+        assert_eq!(d.action_ints, o.action_ints, "decision {decisions}");
+        assert_eq!(d.action_floats, o.action_floats, "decision {decisions}");
+        let a = (decisions * 7 + 3) % o.num_actions;
+        // On a copy: the seat learns what the engine refuses, the environment plays on.
+        seat.apply(&mut state.clone(), e.data(), a).unwrap();
+        o = e.step(a as i64).unwrap();
+        decisions += 1;
+    }
+    assert!(decisions > 50, "only {decisions} decisions compared");
 }

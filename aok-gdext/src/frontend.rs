@@ -42,22 +42,27 @@ use std::sync::{Arc, LazyLock};
 /// The shipped AI weights (ARCHITECTURE.md §14.8).
 static AI: LazyLock<AiData> = LazyLock::new(AiData::shipped);
 
-/// A live match, the data it runs on, an AI for each AI seat, and the link serving the Claude
-/// seats, if any.
+/// A live match, the data it runs on, an AI for each AI seat, the link serving the Claude
+/// seats and the sidecar playing the RL seats, if any.
 pub struct Frontend {
     pub data: Arc<GameData>,
     pub session: GameSession,
     pub ai: BTreeMap<PlayerId, AiPlayer>,
     #[cfg(not(target_family = "wasm"))]
     pub claude: Option<aok_claude::link::Link>,
+    #[cfg(not(target_family = "wasm"))]
+    pub rl: Option<crate::rl::RlLink>,
 }
 
-/// One AI command, as played by `Frontend::ai_step`.
+/// One AI or RL seat command, as played by `Frontend::ai_step`.
 pub struct AiStep {
-    pub command: Command,
+    /// `None` while an RL seat's policy is still thinking.
+    pub command: Option<Command>,
     /// The engine refused it: something the AI could not see was in the way, or an AI bug.
     pub refused: Option<String>,
     pub events: Vec<GameEvent>,
+    /// The RL sidecar failed: its seats are now played by hand.
+    pub failure: Option<String>,
 }
 
 impl Frontend {
@@ -86,13 +91,90 @@ impl Frontend {
             ai,
             #[cfg(not(target_family = "wasm"))]
             claude: None,
+            #[cfg(not(target_family = "wasm"))]
+            rl: None,
         }
     }
 
-    /// Whether the player to act now is an AI.
+    /// Whether the player to act now is an AI or an RL seat.
     pub fn is_ai_turn(&self) -> bool {
-        self.session.state.outcome.is_none()
-            && self.ai.contains_key(&self.session.state.active_player)
+        let s = &self.session.state;
+        s.outcome.is_none()
+            && (self.ai.contains_key(&s.active_player) || self.is_rl_seat(s.active_player))
+    }
+
+    /// Whether a trained checkpoint plays `player` (ARCHITECTURE.md §14.14).
+    pub fn is_rl_seat(&self, player: PlayerId) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.rl.as_ref().is_some_and(|l| l.has_seat(player))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = player;
+            false
+        }
+    }
+
+    /// Starts the RL sidecar (`python -m aokrl.serve` in `package_dir`) for the RL seats `specs`.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn host_rl(
+        &mut self,
+        python: &str,
+        package_dir: &str,
+        specs: &[crate::rl::RlSeatSpec],
+    ) -> Result<(), String> {
+        let s = &self.session.state;
+        for spec in specs {
+            match s.config.player_configs.get(usize::from(spec.player)) {
+                None => return Err(format!("no player {}", spec.player)),
+                Some(c) if c.is_ai => {
+                    return Err(format!("player {} is an AI seat", spec.player));
+                }
+                Some(_) => {}
+            }
+        }
+        let seed = s.config.seed;
+        self.rl = Some(crate::rl::RlLink::start(python, package_dir, specs, seed)?);
+        Ok(())
+    }
+
+    /// One frame of the RL seat whose turn it is: its command, or `None` while it thinks.
+    #[cfg(not(target_family = "wasm"))]
+    fn rl_step(&mut self, player: PlayerId) -> AiStep {
+        use crate::rl::RlStep;
+        let link = self.rl.as_mut().expect("an RL seat");
+        let thinking = AiStep {
+            command: None,
+            refused: None,
+            events: Vec::new(),
+            failure: None,
+        };
+        match link.step(&self.session.state, &self.data) {
+            Ok(RlStep::Thinking) => thinking,
+            Ok(RlStep::Play(command)) => match self.session.submit(&self.data, command.clone()) {
+                Ok(events) => AiStep {
+                    command: Some(command),
+                    events,
+                    ..thinking
+                },
+                Err(e) => {
+                    link.refused(player, command.clone());
+                    AiStep {
+                        command: Some(command),
+                        refused: Some(e.to_string()),
+                        ..thinking
+                    }
+                }
+            },
+            Err(e) => {
+                self.rl = None;
+                AiStep {
+                    failure: Some(format!("{e}. The RL seats are now played by hand.")),
+                    ..thinking
+                }
+            }
+        }
     }
 
     /// Plays the AI's next command, if an AI is to act. Call once per frame while
@@ -103,20 +185,26 @@ impl Frontend {
             return None;
         }
         let player = self.session.state.active_player;
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_rl_seat(player) {
+            return Some(self.rl_step(player));
+        }
         let ai = self.ai.get_mut(&player)?;
         let command = ai.next_command(&self.session.state, &self.data);
         match self.session.submit(&self.data, command.clone()) {
             Ok(events) => Some(AiStep {
-                command,
+                command: Some(command),
                 refused: None,
                 events,
+                failure: None,
             }),
             Err(e) => {
                 ai.refused(&self.session.state, &self.data, &command);
                 Some(AiStep {
-                    command,
+                    command: Some(command),
                     refused: Some(e.to_string()),
                     events: Vec::new(),
+                    failure: None,
                 })
             }
         }
@@ -1049,6 +1137,77 @@ mod tests {
         assert!(ai.is_ai);
         assert_eq!(ai.difficulty, Some(aok_engine::state::Difficulty::Hard));
         assert_eq!(ai.ai_cheats.income_bonus, 150);
+    }
+
+    /// A stand-in for `python -m aokrl.serve` (no torch): checks each decision's sizes against
+    /// its header and answers with a legal action.
+    #[cfg(not(target_family = "wasm"))]
+    const FAKE_SERVE: &str = r#"
+import argparse, json, socket
+p = argparse.ArgumentParser()
+p.add_argument("--port", type=int)
+port = p.parse_known_args()[0].port
+conn, _ = socket.create_server(("127.0.0.1", port)).accept()
+f = conn.makefile("rwb")
+k = 0
+while line := f.readline():
+    h = json.loads(line)
+    (c, hh, w), (n, _, _) = h["cat"], h["num"]
+    size = (c + n) * hh * w + 4 * h["globals"] + h["actions"] * (2 * h["ints"] + 4 * h["floats"])
+    assert len(f.read(size)) == size
+    assert h["model"] == "fake.pt" and h["ints"] == 6 and h["floats"] == 12, h
+    k += 1
+    f.write((json.dumps({"action": k % h["actions"]}) + "\n").encode())
+    f.flush()
+"#;
+
+    /// An RL seat (seat 0) against an AI (seat 1) on Agincourt, through a stand-in sidecar: the
+    /// seat's commands play out over several rounds and the turn always comes back.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn rl_seats_play_through_the_sidecar() {
+        let dir = std::env::temp_dir().join(format!("aok-rl-serve-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("aokrl")).unwrap();
+        std::fs::write(dir.join("aokrl/__init__.py"), "").unwrap();
+        std::fs::write(dir.join("aokrl/serve.py"), FAKE_SERVE).unwrap();
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string("../Maps/agincourt.txt").unwrap();
+        let mut cfg = config();
+        cfg.map_id = Some(MapId::new("agincourt"));
+        cfg.player_configs[1].is_ai = true;
+        cfg.player_configs[1].personality = Some(aok_engine::state::AiPersonality::Ave);
+        cfg.player_configs[1].difficulty = Some(aok_engine::state::Difficulty::Easy);
+        let mut f = Frontend::new_match(data, cfg, "agincourt", &text)
+            .unwrap()
+            .0;
+        let spec = crate::rl::RlSeatSpec {
+            player: 0,
+            model: "fake.pt".into(),
+            max_rounds: 100,
+            obs_version: 2,
+            score_globals: true,
+            mode_globals: true,
+        };
+        f.host_rl("python3", dir.to_str().unwrap(), &[spec])
+            .unwrap();
+        assert!(f.is_rl_seat(PlayerId(0)) && !f.is_rl_seat(PlayerId(1)));
+        let (mut played, mut frames) = (0, 0);
+        while f.session.state.round_number <= 3 && f.session.state.outcome.is_none() {
+            assert!(f.is_ai_turn(), "an RL or AI seat is always to act");
+            let rl = f.session.state.active_player == PlayerId(0);
+            let step = f.ai_step().expect("a seat to play");
+            assert!(step.failure.is_none(), "{:?}", step.failure);
+            match step.command {
+                Some(_) if rl => played += 1,
+                Some(_) => {}
+                None => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+            frames += 1;
+            assert!(frames < 200_000, "the RL seat never finished its turns");
+        }
+        assert!(played > 10, "only {played} commands played");
+        f.rl = None; // stops the sidecar
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// A human (seat 0) against an AI (seat 1): each human `EndTurn` hands the turn to the AI,

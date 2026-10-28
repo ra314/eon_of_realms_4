@@ -20,6 +20,13 @@ var buildings_by_kind: Dictionary = {}
 var map_id := ""
 ## The seats Claude plays through Claude Code (player indices). A save keeps them beside it.
 var claude_seats: Array = []
+## Trained checkpoints that can play a seat (ARCHITECTURE.md §14.14), from RL_MODELS: each
+## {map, elo, file, max_rounds}. Only on the map each was trained for.
+const RL_MODELS := "res://Assets/rl_models/models.json"
+var rl_models: Array = []
+## The seats RL checkpoints play: [{player, model}] (`model` indexes `rl_models`). A save keeps
+## them beside it.
+var rl_seats: Array = []
 
 
 func _ready() -> void:
@@ -28,6 +35,10 @@ func _ready() -> void:
 		units_by_kind[u.kind] = u
 	for b in catalog.buildings:
 		buildings_by_kind[b.kind] = b
+	if FileAccess.file_exists(RL_MODELS):
+		var m = JSON.parse_string(FileAccess.get_file_as_string(RL_MODELS))
+		if m is Dictionary:
+			rl_models = m.get("models", [])
 	if "--autoplay" in OS.get_cmdline_user_args():
 		add_child(preload("res://frontend/dev/autoplay.gd").new())
 
@@ -47,8 +58,9 @@ func map_text(id: String) -> String:
 
 
 ## Starts a match. `config` is a `MatchConfig` as a Dictionary; `text` is the map file, read from
-## `Maps/` when empty; `claude` lists the seats Claude plays. Returns "" or the error.
-func start_match(config: Dictionary, id: String, text := "", claude := []) -> String:
+## `Maps/` when empty; `claude` lists the seats Claude plays, `rl` the seats checkpoints play
+## ([{player, model}]). Returns "" or the error.
+func start_match(config: Dictionary, id: String, text := "", claude := [], rl := []) -> String:
 	if text == "":
 		text = map_text(id)
 	var r: Dictionary = JSON.parse_string(engine.new_match(JSON.stringify(config), id, text))
@@ -56,11 +68,53 @@ func start_match(config: Dictionary, id: String, text := "", claude := []) -> St
 		return r.error
 	map_id = id
 	claude_seats = claude.duplicate()
+	rl_seats = rl.duplicate(true)
 	var err := _host_claude()
+	if err == "":
+		err = _host_rl()
 	if err != "":
 		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
+
+
+## The checkpoints on `map` (indices into `rl_models`), weakest first.
+func rl_models_for(map: String) -> Array:
+	var out := []
+	for i in rl_models.size():
+		if rl_models[i].map == map:
+			out.append(i)
+	out.sort_custom(func(a, b): return rl_models[a].elo < rl_models[b].elo)
+	return out
+
+
+## The label of checkpoint `i`, e.g. "RL Agincourt 1831".
+func rl_label(i: int) -> String:
+	var m: Dictionary = rl_models[i]
+	return "RL %s %d" % [String(m.map).capitalize(), int(m.elo)]
+
+
+## Starts the Python sidecar that plays `rl_seats` (the project's .venv, on the GPU).
+## Returns "" or the error.
+func _host_rl() -> String:
+	if rl_seats.is_empty():
+		return ""
+	var root := ProjectSettings.globalize_path("res://")
+	var specs := []
+	for s in rl_seats:
+		var m: Dictionary = rl_models[int(s.model)]
+		specs.append({
+			"player": int(s.player),
+			"model": ProjectSettings.globalize_path("res://Assets/rl_models/" + String(m.file)),
+			"max_rounds": int(m.max_rounds),
+		})
+	var r: Dictionary = JSON.parse_string(engine.rl_host(root.path_join(".venv/bin/python"),
+		root.path_join("aok-rl/python"), JSON.stringify(specs)))
+	return "" if r.ok else "Cannot start the RL seats: %s" % r.error
+
+
+func is_rl_seat(player: int) -> bool:
+	return rl_seats.any(func(s): return int(s.player) == player)
 
 
 ## Serves `claude_seats` to Claude Code. Returns "" or the error.
@@ -147,6 +201,17 @@ func save_game(slot: String) -> String:
 		var c := FileAccess.open(seats_path, FileAccess.WRITE)
 		if c != null:
 			c.store_string(JSON.stringify(claude_seats))
+	var rl_path := "%s/%s.rl.json" % [SAVES_DIR, slot]
+	if rl_seats.is_empty():
+		if FileAccess.file_exists(rl_path):
+			DirAccess.remove_absolute(rl_path)
+	else:
+		# By file and Elo, not index: models.json may change between saves.
+		var saved := rl_seats.map(func(s): return {"player": s.player,
+			"file": rl_models[int(s.model)].file, "elo": rl_models[int(s.model)].elo})
+		var c := FileAccess.open(rl_path, FileAccess.WRITE)
+		if c != null:
+			c.store_string(JSON.stringify(saved))
 	return ""
 
 
@@ -172,7 +237,20 @@ func load_game(slot: String) -> String:
 		if seats is Array:
 			for p in seats:
 				claude_seats.append(int(p))
+	rl_seats = []
+	var rl_path := "%s/%s.rl.json" % [SAVES_DIR, slot]
+	if FileAccess.file_exists(rl_path):
+		var rl = JSON.parse_string(FileAccess.get_file_as_string(rl_path))
+		if rl is Array:
+			for s in rl:
+				for i in rl_models.size():
+					if s is Dictionary and rl_models[i].file == s.get("file") \
+							and int(rl_models[i].elo) == int(s.get("elo", -1)):
+						rl_seats.append({"player": int(s.player), "model": i})
+						break
 	var err := _host_claude()
+	if err == "":
+		err = _host_rl()
 	if err != "":
 		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
@@ -181,5 +259,7 @@ func load_game(slot: String) -> String:
 
 func goto_menu() -> void:
 	engine.claude_stop()
+	engine.rl_stop()
 	claude_seats = []
+	rl_seats = []
 	get_tree().change_scene_to_file(MENU_SCENE)

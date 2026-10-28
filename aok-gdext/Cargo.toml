@@ -17,6 +17,8 @@ serde_json = "1"
 # Claude seats (aok-claude) need a local TCP port: desktop builds only.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 aok-claude = { path = "../aok-claude" }
+# RL seats (aok-rl): a trained checkpoint, served by a Python sidecar on a local port.
+aok-rl = { path = "../aok-rl" }
 
 # The web build (wasm32-unknown-emscripten): no threads, so it runs without the cross-origin
 # isolation headers GitHub Pages cannot send. Build flags: .cargo/config.toml.

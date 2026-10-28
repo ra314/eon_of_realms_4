@@ -52,6 +52,7 @@ version = "0.1.0"
 dependencies = [
  "aok-claude",
  "aok-engine",
+ "aok-rl",
  "godot",
  "serde",
  "serde_json",

@@ -1609,6 +1609,22 @@ Claude Code ──stdio, MCP──▶ aok-claude mcp ──TCP 127.0.0.1:47474, 
 
 **Without Godot:** `aok-claude host` runs a match with scripted AIs inline and Claude seats over the port. `aok-claude autoplay` plays a seat with a fresh `claude -p` per turn: bounded context, the notes carrying the plan. Its relay runs with `--one-turn`, refusing calls after `end_turn`, so a session cannot play on into later turns; a turn counts as unplayed only while the round it started in is still open. `--log FILE` keeps each session's usage.
 
+### 14.14 RL Seats
+
+A seat can be played by a trained checkpoint (§14.12). To the engine it is a human seat (`is_ai: false`); the game plays its commands one per frame, as it steps an AI seat:
+
+```
+GameSession ◀── RlLink (aok-gdext/src/rl.rs) ──TCP 127.0.0.1, header line + arrays──▶ python -m aokrl.serve
+                 PolicySeat builds each decision                                          (the .venv, GPU)
+```
+
+- **`PolicySeat`** (`aok-rl/src/seat.rs`): the seat's `EnemyMemory`, last-seen enemy units and belief PRNG; `decide` returns the observation and legal actions, `take` the chosen command, `refused` leaves a refused command out for the rest of the turn. `Env` builds its agent observations through the same function (`seat::view`), so a checkpoint plays in the game as it was rated (test: `a_policy_seat_sees_what_the_agent_seat_sees`).
+- **Sidecar** (`aokrl/serve.py`): the game starts it on a free port; it loads each checkpoint once and samples the action, as the benchmark does. One decision is a JSON header line with the array shapes, then the arrays as bytes; the answer is `{"action": k}`. If it fails, the game drops it and its seats are played by hand.
+- **`GameEngine`:** `rl_host(python, package_dir, seats_json)`, `rl_stop()`; `is_ai_turn` covers RL seats, and `ai_step` returns no events while the policy thinks.
+- **Models** (`Assets/rl_models/models.json`): `{map, elo, file, max_rounds}` per checkpoint. Each was trained for one map and is offered only on it, at roughly 100 Elo steps; the Elo is on that map's benchmark (the scripted AIs there, Ave Hard at 1500). `max_rounds` is the round limit it was trained with, which scales the round in its observation.
+
+**Godot:** the menu adds the map's checkpoints to each seat's controllers ("RL Agincourt 1831"); `Session` starts the sidecar with the match and keeps the seats beside a save (`<slot>.rl.json`, by file and Elo). Desktop only: it needs the project's Python environment.
+
 ---
 
 ## 15. PRNG

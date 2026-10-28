@@ -5,6 +5,8 @@
 #![allow(clippy::redundant_field_names)]
 
 pub mod frontend;
+#[cfg(not(target_family = "wasm"))]
+pub mod rl;
 
 use aok_engine::data::map::MapFile;
 use aok_engine::data::map_gen::{MapGenParams, MapStyle, generate_json, map_id};
@@ -202,21 +204,25 @@ impl GameEngine {
         self.inner.as_ref().is_some_and(Frontend::is_ai_turn)
     }
 
-    /// Plays one command of the AI whose turn it is; call once per frame while `is_ai_turn`.
-    /// Returns `{"ok": bool, "error": String, "events": [...], "ended": bool}`: `ok` is false
-    /// when the engine refused the command (the AI moves on), `ended` once it ended its turn.
+    /// Plays one command of the AI or RL seat whose turn it is; call once per frame while
+    /// `is_ai_turn`. Returns `{"ok": bool, "error": String, "events": [...], "ended": bool,
+    /// "failure": String}`: `ok` is false when the engine refused the command (the AI moves on),
+    /// `ended` once it ended its turn, `failure` when the RL sidecar failed (its seats are then
+    /// played by hand). An RL seat whose policy is still thinking returns no events.
     #[func]
     fn ai_step(&mut self) -> GString {
         let Some(step) = self.inner.as_mut().and_then(Frontend::ai_step) else {
             return err_json("no AI turn");
         };
-        let ended = step.command == aok_engine::command::Command::EndTurn && step.refused.is_none();
+        let ended =
+            step.command == Some(aok_engine::command::Command::EndTurn) && step.refused.is_none();
         self.emit(&step.events);
         gstr(json!({
             "ok": step.refused.is_none(),
             "error": step.refused,
             "events": events_json(&step.events),
             "ended": ended,
+            "failure": step.failure,
         }))
     }
 
@@ -276,6 +282,42 @@ impl GameEngine {
             }));
         }
         gstr(json!({"events": [], "said": [], "log": [], "connected": []}))
+    }
+
+    /// Starts the RL sidecar for the RL seats (ARCHITECTURE.md §14.14): `python` (the project's
+    /// .venv interpreter) runs `-m aokrl.serve` in `package_dir` (aok-rl/python). `seats_json`:
+    /// `[{"player", "model" (absolute path), "max_rounds", "obs_version", "score_globals",
+    /// "mode_globals"}]`. Returns `{"ok": bool, "error": String}`.
+    #[func]
+    fn rl_host(&mut self, python: GString, package_dir: GString, seats_json: GString) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let specs: Vec<rl::RlSeatSpec> = match serde_json::from_str(&seats_json.to_string()) {
+                Ok(s) => s,
+                Err(e) => return err_json(&format!("RL seats: {e}")),
+            };
+            match f.host_rl(&python.to_string(), &package_dir.to_string(), &specs) {
+                Ok(()) => gstr(json!({"ok": true, "error": null})),
+                Err(e) => err_json(&e),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (f, python, package_dir, seats_json);
+            err_json("RL seats need the desktop build")
+        }
+    }
+
+    /// Stops the RL sidecar (leaving the match screen).
+    #[func]
+    fn rl_stop(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = self.inner.as_mut() {
+            f.rl = None;
+        }
     }
 
     /// Whether a Claude seat is to act now.

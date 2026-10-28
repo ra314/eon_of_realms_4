@@ -209,6 +209,10 @@ func _process(_delta: float) -> void:
 	if not ai_running or busy:
 		return
 	var r := Session.ai_step()
+	if r.get("failure") != null:
+		# The RL sidecar failed: its seats are now played by hand.
+		Session.rl_seats = []
+		hud.show_toast(str(r.failure), true)
 	if r.ended or not Session.engine.is_ai_turn():
 		ai_running = false
 		_turn_passed()

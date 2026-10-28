@@ -307,21 +307,42 @@ func _rebuild_players() -> void:
 		team.select(old[i][1] if i < old.size() else 0)
 		row.add_child(team)
 		# Seat 1 is a person by default, the others the AI.
-		var controller := _options(CONTROLLERS, old[i][2] if i < old.size() else (0 if i == 0 else 2))
+		var controller := _options(CONTROLLERS, 0)
 		controller.set_item_tooltip(CLAUDE, LibraryView.wrap_text(
 			"Claude plays this seat through Claude Code. Start the match, then run claude in the project folder and type /play."))
+		_add_rl_models(controller)
+		var was: int = old[i][2] if i < old.size() else (0 if i == 0 else 2)
+		controller.select(was if was < controller.item_count else 2)
 		row.add_child(controller)
 		var personality := _options(PERSONALITIES, old[i][3] if i < old.size() else 0)
 		row.add_child(personality)
 		var cheats := _options(CHEATS, old[i][4] if i < old.size() else 0)
 		row.add_child(cheats)
 		var ai_only := func(_index := 0):
-			var ai: bool = controller.selected != 0 and controller.selected != CLAUDE
+			var ai := _is_ai(controller.selected)
 			personality.disabled = not ai
 			cheats.disabled = not ai
 		controller.item_selected.connect(ai_only)
 		ai_only.call()
 		player_rows.add_child(row)
+
+
+## The trained checkpoints for this map (ARCHITECTURE.md §14.14), after CONTROLLERS: each item's
+## metadata is its index in `Session.rl_models`.
+func _add_rl_models(controller: OptionButton) -> void:
+	if _is_random():
+		return
+	for m in Session.rl_models_for(maps[map_option.selected - 1]):
+		controller.add_item(Session.rl_label(m))
+		var k := controller.item_count - 1
+		controller.set_item_metadata(k, m)
+		controller.set_item_tooltip(k, LibraryView.wrap_text(
+			"A trained network plays this seat. Its Elo is on this map's benchmark against the scripted AIs (Ave on AI Hard is 1500). Needs the project's Python environment (.venv) and plays on the GPU."))
+
+
+## Whether controller item `k` is the scripted AI (not a person, Claude or a checkpoint).
+func _is_ai(k: int) -> bool:
+	return k > 0 and k < CLAUDE
 
 
 func _options(items: Array, selected: int) -> OptionButton:
@@ -338,13 +359,13 @@ func _config() -> Dictionary:
 		if row.is_queued_for_deletion():
 			continue
 		var controller: int = row.get_child(3).selected
-		var ai := controller != 0 and controller != CLAUDE
+		var ai := _is_ai(controller)
 		var cheats: Array = CHEATS[row.get_child(5).selected] if ai else CHEATS[0]
 		players.append({
 			"civ": Session.catalog.civs[row.get_child(1).selected].id,
 			"is_ai": ai,
 			"personality": PERSONALITIES[row.get_child(4).selected][1] if ai else null,
-			"difficulty": CONTROLLERS[controller][1],
+			"difficulty": CONTROLLERS[controller][1] if ai else null,
 			"ai_cheats": {"income_bonus": cheats[1], "unit_cap_bonus": cheats[2]},
 			"team": row.get_child(2).selected,
 		})
@@ -381,6 +402,20 @@ func _claude_seats() -> Array:
 	return out
 
 
+## The seats checkpoints play: [{player, model}].
+func _rl_seats() -> Array:
+	var out := []
+	var i := 0
+	for row in player_rows.get_children():
+		if row.is_queued_for_deletion():
+			continue
+		var c: OptionButton = row.get_child(3)
+		if c.selected >= CONTROLLERS.size():
+			out.append({"player": i, "model": int(c.get_item_metadata(c.selected))})
+		i += 1
+	return out
+
+
 func _on_start() -> void:
 	if _is_random():
 		if not random_map.get("ok", false):
@@ -388,7 +423,8 @@ func _on_start() -> void:
 			return
 		error_label.text = Session.start_match(_config(), random_map.id, random_map.text, _claude_seats())
 	else:
-		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1], "", _claude_seats())
+		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1], "",
+			_claude_seats(), _rl_seats())
 
 
 func _on_load_pressed(button: Button) -> void:

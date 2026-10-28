@@ -1,0 +1,96 @@
+{
+ "note": "Set-piece specialists (model 2). Elo is on each map's own benchmark: the scripted AIs on that map, Ave Hard fixed at 1500 (aok-rl/README.md). max_rounds: the round limit each was trained with.",
+ "models": [
+  {
+   "map": "agincourt",
+   "elo": 1359,
+   "file": "setpiece-bc.pt",
+   "max_rounds": 100,
+   "source": "model2c/bc.pt"
+  },
+  {
+   "map": "agincourt",
+   "elo": 1549,
+   "file": "agincourt-1549.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-agincourt-u00050-elo1549.pt"
+  },
+  {
+   "map": "agincourt",
+   "elo": 1659,
+   "file": "agincourt-1659.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-agincourt-u00100-elo1659.pt"
+  },
+  {
+   "map": "agincourt",
+   "elo": 1717,
+   "file": "agincourt-1717.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-agincourt-u00125-elo1717.pt"
+  },
+  {
+   "map": "agincourt",
+   "elo": 1831,
+   "file": "agincourt-1831.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-agincourt-X2_fine-u00025-elo1831.pt"
+  },
+  {
+   "map": "agincourt",
+   "elo": 1892,
+   "file": "agincourt-1892.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-agincourt-X2_fine-u00150-elo1892.pt"
+  },
+  {
+   "map": "agincourt",
+   "elo": 2015,
+   "file": "agincourt-2015.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-agincourt-X2_fine-u00375-elo2015.pt"
+  },
+  {
+   "map": "hastings",
+   "elo": 1412,
+   "file": "setpiece-bc.pt",
+   "max_rounds": 100,
+   "source": "model2c/bc.pt"
+  },
+  {
+   "map": "hastings",
+   "elo": 1515,
+   "file": "hastings-1515.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hastings-u00100-elo1515.pt"
+  },
+  {
+   "map": "hastings",
+   "elo": 1571,
+   "file": "hastings-1571.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hastings-u00150-elo1571.pt"
+  },
+  {
+   "map": "hastings",
+   "elo": 1701,
+   "file": "hastings-1701.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hastings-u00325-elo1701.pt"
+  },
+  {
+   "map": "hannibals_crossing",
+   "elo": 1378,
+   "file": "setpiece-bc.pt",
+   "max_rounds": 100,
+   "source": "model2c/bc.pt"
+  },
+  {
+   "map": "hannibals_crossing",
+   "elo": 1502,
+   "file": "hannibals_crossing-1502.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hannibals_crossing-draw-u00075-elo1502.pt"
+  }
+ ]
+}

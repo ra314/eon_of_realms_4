@@ -10,16 +10,14 @@
 //! observation; when the match ends, `Outcome::rewards` carries every seat's last reward.
 
 use crate::action::{encode_actions, find_command};
-use crate::encode::{Extras, Ghost, Planes, encode, encode_v2, unit_stats};
-use aok_engine::ai::belief_state;
+use crate::encode::{Extras, Ghost, Planes, unit_stats};
+use crate::seat::{SeatSettings, view};
 use aok_engine::ai::{AiData, AiPlayer, EnemyMemory, Evaluator, LinearEvaluator, Refusal};
 use aok_engine::command::Command;
 use aok_engine::data::map::MapFile;
 use aok_engine::data::{Age, CivId, GameData};
-use aok_engine::mutation::world::refresh_visibility;
 use aok_engine::mutation::{apply_command, setup_match};
 use aok_engine::prng::PrngState;
-use aok_engine::query::legal_commands;
 use aok_engine::state::{
     AiPersonality, Difficulty, GameState, PlayerId, UnitId, VictoryCondition, VisibilityState,
 };
@@ -83,8 +81,12 @@ pub struct EnvConfig {
     pub shaping: f32,
     /// The personality whose evaluation weights the shaping uses.
     pub shaping_personality: String,
-    /// A draw (round limit) rewards `draw_score_weight × (2 × score share − 1)`; win +1, loss −1.
+    /// A draw (round limit) rewards `draw_reward + draw_score_weight × (2 × score share − 1)`;
+    /// win +1, loss −1.
     pub draw_score_weight: f32,
+    /// The fixed part of a draw's reward; below 0 it makes holding out for the round limit cost,
+    /// for maps where a draw is otherwise the safe result.
+    pub draw_reward: f32,
     /// A loss rewards `−1 + survival_reward × min(rounds survived, T) / T` instead of −1, with T
     /// `reward_rounds`, so holding out longer earns more even in defeat. Below 1, a loss still
     /// earns less than a draw.
@@ -147,6 +149,7 @@ impl Default for EnvConfig {
             shaping: 0.0,
             shaping_personality: "ave".into(),
             draw_score_weight: 0.0,
+            draw_reward: 0.0,
             survival_reward: 0.0,
             speed_reward: 0.0,
             reward_rounds: 0,
@@ -193,6 +196,7 @@ struct Settings {
     shaping: f32,
     shaping_personality: AiPersonality,
     draw_score_weight: f32,
+    draw_reward: f32,
     survival_reward: f32,
     speed_reward: f32,
     /// The reward pace (`reward_rounds`, `map_reward_rounds`) of each entry of `maps`.
@@ -382,6 +386,7 @@ impl EnvConfig {
             shaping: self.shaping,
             shaping_personality: personality(&self.shaping_personality)?,
             draw_score_weight: self.draw_score_weight,
+            draw_reward: self.draw_reward,
             survival_reward: self.survival_reward,
             speed_reward: self.speed_reward,
             map_paces: {
@@ -765,32 +770,23 @@ impl Env {
         let state = self.state.as_ref().expect("checked by advance");
         let data = &*self.data;
         let i = usize::from(seat.0);
-        self.memory[i].observe(state, data, seat);
-        let mut belief = belief_state(state, data, seat, &self.memory[i], &mut self.belief_prng);
-        refresh_visibility(&mut belief, data, &mut Vec::new());
-        let mut commands = legal_commands(&belief, data);
-        commands.retain(|c| !self.refused.contains(c));
         let version = self.settings.obs_version;
-        let planes = if version >= 2 {
-            let ghosts = remember(&mut self.last_seen[i], &belief, data, seat);
-            encode_v2(
-                &belief,
-                data,
-                seat,
-                self.settings.max_rounds,
-                self.settings.extras,
-                &ghosts,
-            )
-        } else {
-            encode(
-                &belief,
-                data,
-                seat,
-                self.settings.obs_size,
-                self.settings.max_rounds,
-                self.settings.extras,
-            )
-        };
+        let (belief, commands, planes) = view(
+            state,
+            data,
+            seat,
+            &mut self.memory[i],
+            &mut self.last_seen[i],
+            &mut self.belief_prng,
+            &self.refused,
+            &SeatSettings {
+                obs_version: version,
+                obs_size: self.settings.obs_size,
+                max_rounds: self.settings.max_rounds,
+                max_commands_per_turn: self.settings.max_commands_per_turn,
+                extras: self.settings.extras,
+            },
+        );
         if self.settings.shaping != 0.0 {
             let phi = self.shaping_eval.evaluate(&planes.features);
             if let Some(prev) = self.potential[i] {
@@ -875,9 +871,11 @@ impl Env {
                     }
                     Some(_) => -1.0 + self.settings.survival_reward * took,
                     None if total > 0.0 => {
-                        self.settings.draw_score_weight * (2.0 * f32::from(scores[i]) / total - 1.0)
+                        self.settings.draw_reward
+                            + self.settings.draw_score_weight
+                                * (2.0 * f32::from(scores[i]) / total - 1.0)
                     }
-                    None => 0.0,
+                    None => self.settings.draw_reward,
                 };
                 end + std::mem::take(&mut self.pending_reward[i])
             })
@@ -931,7 +929,7 @@ fn start_position(state: &GameState, map: &MapFile, player: PlayerId) -> u8 {
 /// ghosts: units seen before, out of sight now, whose last tile is out of sight too. A ghost is
 /// forgotten once its tile is in sight again. A unit that reappears elsewhere replaces its ghost,
 /// as a human would recognise it.
-fn remember(
+pub(crate) fn remember(
     seen: &mut BTreeMap<UnitId, Ghost>,
     belief: &GameState,
     data: &GameData,

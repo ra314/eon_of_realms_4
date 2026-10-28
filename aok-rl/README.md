@@ -270,7 +270,7 @@ Decided with the user on 2026-10-28, after the fifth to seventh trials (one gene
 
 - Order: model 2 first (its games are short, so it trains fastest), then 1, then 3.
 - Benchmark: the same Elo system (`aokrl.benchmark`, Bradley-Terry, Ave Hard fixed at 1500, mirrored games, the nine scripted AIs and saved checkpoints as references), on each model's own maps and settings.
-- Stop when a model reaches 1900 Elo on its benchmark (confirmed over 8 seeds).
+- Stop when a model reaches 2000 Elo on its benchmark (confirmed over 8 seeds; raised from 1900 on 2026-10-28). Model 2 is one model per set piece, each to 2000 on its own map.
 - One GPU job at a time (aok-rl/NETWORK.md "Hardware").
 - Training draws opponents and scenarios in proportion to how often the agent lost against each in the last 25 updates (draws half, at least 5%): `runs/drivers/driver.py` with `adaptive`, through ppo's `--opponent-weights` and `--map-weights`. Self-play loses about half its games by construction, so it takes over as the scripted AIs get easy.
 - Model 2: `runs/model2`, from experiment A's `runs/selfplay3/sp-u00150.pt` (1386 ± 17 on the holdout), random civilizations, against self-play and all nine scripted AIs; speed and survival rewards paced per set piece at the round by which 90% of its decisive scripted games ended (`--map-reward-rounds`: Agincourt 14, Hastings 22, Hannibal's Crossing 60), so a faster win earns more; the 24 scenarios are each set piece in each age with fog on and off (`aokrl.benchmark --scenarios setpiece`); rated every 25 updates on 2 seeds.
@@ -284,6 +284,9 @@ Model 2 (set pieces) saved checkpoints:
 | Checkpoint (`runs/saved/`) | Updates | Set-piece Elo (95%) | Saved |
 |---|---|---|---|
 | `model2-setpieces-u00200-elo1740` | 200 | 1740 ± 14 | 2026-10-28 10:40 |
+| `model2-agincourt-u00050-elo1549` | 50 | 1549 ± 14 | 2026-10-28 22:04 |
+| `model2-agincourt-u00100-elo1659` | 100 | 1659 ± 15 | 2026-10-28 22:16 |
+| `model2-agincourt-u00125-elo1717` | 125 | 1717 ± 15 | 2026-10-28 22:26 |
 <!-- model 2 ratings: runs/drivers/driver.py adds rows above this line -->
 
 ## The environment

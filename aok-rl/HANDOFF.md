@@ -8,7 +8,7 @@ The path has spaces: quote it. Python is `.venv/bin/python` (no need to activate
 
 ## The goal
 
-Three specialist models, each trained until it reaches **1900 Elo** on its own benchmark (confirmed over 8 seeds). Overfitting does not matter for models 1 and 2.
+Three specialist models, each trained until it reaches its target on its own benchmark (confirmed over 8 seeds): **2000 Elo** (raised from 1900 on 2026-10-28 22:57); model 2 must reach it on each set piece separately. Overfitting does not matter for models 1 and 2.
 
 | Model | Maps | Status |
 |---|---|---|
@@ -30,11 +30,11 @@ Three specialist models, each trained until it reaches **1900 Elo** on its own b
 
 ## Model 2 per set piece (2026-10-28 21:53): running
 
-On the user's call, model 2 is now **three models, one per set piece, each to 1900 Elo on its own map** (8 scenarios: 4 ages × fog on/off). The reason: each map trained alone improved, and every mix stalled or collapsed (LEARNINGS.md "One long, drawish map can wreck a mix"). The game knows which set piece is loaded and picks that map's model.
+On the user's call, model 2 is now **three models, one per set piece, each to 2000 Elo on its own map** (8 scenarios: 4 ages × fog on/off). The reason: each map trained alone improved, and every mix stalled or collapsed (LEARNINGS.md "One long, drawish map can wreck a mix"). The game knows which set piece is loaded and picks that map's model.
 
-- `runs/m2-agincourt`, `runs/m2-hastings`, `runs/m2-hannibals_crossing`: model 2c's settings restricted to one map. PPO from `model2c/bc.pt`, self-play plus the nine scripted AIs, adaptive sampler, map paces 14 / 22 / 28. Driver suite `setpiece:MAP`, 4 seeds per rating (one map has a third of the scenarios), save at +50, stop at 1900.
+- `runs/m2-agincourt`, `runs/m2-hastings`, `runs/m2-hannibals_crossing`: model 2c's settings restricted to one map. PPO from `model2c/bc.pt`, self-play plus the nine scripted AIs, adaptive sampler, map paces 14 / 22 / 28. Driver suite `setpiece:MAP`, 4 seeds per rating (one map has a third of the scenarios), save at +50, stop at 2000 (raised from 1900 at 22:57: the chain was stopped and restarted, and Agincourt resumed from update 225).
 - The scripted AIs' ratings differ per map: on Agincourt, Attila Medium and Hard are about 1660.
-- `runs/drivers/model2_chain.sh 10` runs the three in turn, each until 1900 or 10 hours; it logs to `runs/drivers/model2_chain.log`. A 10-minute session cron posts progress.
+- `runs/drivers/model2_chain.sh 10` runs the three in turn, each until 2000 or 10 hours; it logs to `runs/drivers/model2_chain.log`. A 10-minute session cron posts progress.
 - Stopping: kill the chain first (`pgrep -f '^bash drivers/model2_chain\.sh'`), or it starts the next map; then stop the driver and its child as below.
 - Code: `benchmark play --scenarios setpiece:agincourt` plays one map's scenarios; `driver.py` takes suite `setpiece:MAP`.
 

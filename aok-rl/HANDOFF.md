@@ -28,11 +28,11 @@ Three specialist models, each trained until it reaches **1900 Elo** on its own b
 - `runs/model2c/driver.json` and `train_args.json`: PPO from `bc.pt`, adaptive sampling (opponents and scenarios in proportion to recent losses), self-play plus all nine scripted AIs, random civilizations, anchor 0, `--score-potential`, reward pace per set piece (`--map-reward-rounds`: Agincourt 14, Hastings 22, Hannibal 28), rated every 25 updates on 2 seeds, save at +50 over the best saved, stop at 1900.
 - The driver was stopped at 14:40 while rating `bc.pt` (the baseline), before any PPO update. Games already played are in `runs/model2c/bench.jsonl` and are skipped on restart.
 
-## Model 2d (2026-10-28 evening): running
+## Model 2d (2026-10-28 evening): stopped at update 150
 
 `runs/model2c`'s PPO collapsed (rating 1387 → 1292 by update 200; Agincourt 0.30 → 0.08). The diagnosis (`runs/m2diag`, LEARNINGS.md "One long, drawish map can wreck a mix") found that training on Hannibal's Crossing together with the other two set pieces causes it. Each map trained alone improves, and so do Agincourt and Hastings together. The speed reward, learning rate and entropy were not the cause.
 
-`runs/model2d` (on the user's go-ahead) is model 2c's setup with Hannibal's Crossing left out of **training** (16 scenarios, paces 14/22). It is still **rated** on all 24 set-piece scenarios. It started from `model2c/bc.pt` at 20:56 with a 24-hour deadline. A 10-minute session cron posts progress.
+`runs/model2d` (on the user's go-ahead) is model 2c's setup with Hannibal's Crossing left out of **training** (16 scenarios, paces 14/22). It is still **rated** on all 24 set-piece scenarios. It started from `model2c/bc.pt` at 20:56 and was stopped at 21:50 (user's call) at update 150, with `train/last.pt` saved; restarting with the command below resumes it. Ratings: bc.pt 1387, then 1417, 1412, 1387, 1369, 1407 at updates 25–125 (all within noise; no save). Training wins dipped at updates 76–100 with longer games and more draws, then recovered; update 150's partial Agincourt score was 0.38 (bc.pt 0.31). Unlike `m2diag/E4_agin_hast` (same maps, no self-play, uniform sampler, one uninterrupted process), it did not climb steadily; self-play, the sampler, the driver's restarts and single-seed luck are untested explanations.
 
     cd "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs"
     nohup ../.venv/bin/python -u drivers/driver.py 24 "$PWD/model2d" >> model2d/driver.log 2>&1 &

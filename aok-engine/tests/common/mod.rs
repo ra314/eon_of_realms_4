@@ -61,6 +61,7 @@ pub fn map(rows: &[&str]) -> MapFile {
         idle_buildings: false,
         unfinished: Vec::new(),
         hold_out: None,
+        fixed_positions: false,
     }
 }
 
@@ -97,6 +98,7 @@ pub fn config(civs: &[CivId]) -> MatchConfig {
         hero_conversion: false,
         experiments: ExperimentFlags::EMPTY,
         mission: None,
+        first_player: None,
     }
 }
 

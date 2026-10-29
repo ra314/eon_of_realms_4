@@ -338,6 +338,7 @@ impl MissionFile {
             wrap_map: false,
             hero_conversion: false,
             experiments: ExperimentFlags::EMPTY,
+            first_player: None,
             mission: Some(MissionRules {
                 id: self.id.clone(),
                 objectives: self.objectives.clone(),

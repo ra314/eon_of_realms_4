@@ -1189,6 +1189,7 @@ mod tests {
             hero_conversion: false,
             experiments: ExperimentFlags::EMPTY,
             mission: None,
+            first_player: None,
         }
     }
 

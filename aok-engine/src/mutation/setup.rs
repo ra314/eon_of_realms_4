@@ -81,7 +81,23 @@ pub fn setup_match(
         refresh_markets(&mut state, data, PlayerId(i as u8));
     }
     setup_mission(&mut state);
-    start_of_turn(&mut state, data, PlayerId(0), &mut events);
+    // Who moves first: as configured, else player 1, but drawn on a map with fixed positions so
+    // a fixed side does not also fix the turn order (REQUIREMENTS.md §13.2).
+    let players = state.players.len();
+    let first = state
+        .config
+        .first_player
+        .filter(|p| p.index() < players)
+        .unwrap_or_else(|| {
+            if map.fixed_positions {
+                PlayerId(state.prng.pick_one(players as u32) as u8)
+            } else {
+                PlayerId(0)
+            }
+        });
+    state.first_player = first;
+    state.active_player = first;
+    start_of_turn(&mut state, data, first, &mut events);
     check_objectives(&mut state, data, &mut events);
     Ok((state, events))
 }
@@ -90,7 +106,7 @@ pub fn setup_match(
 fn assign_positions(state: &mut GameState, map: &MapFile) -> Vec<usize> {
     let players = state.players.len();
     let count = map.starting_positions.len();
-    if state.config.mode.is_campaign() || state.config.mission.is_some() {
+    if state.config.mode.is_campaign() || state.config.mission.is_some() || map.fixed_positions {
         return (0..players).collect();
     }
     if players == 2 && count == 4 {

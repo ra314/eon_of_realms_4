@@ -232,6 +232,7 @@ pub fn match_config(spec: &MatchSpec, map: &MapFile) -> MatchConfig {
         hero_conversion: spec.options.hero_conversion,
         experiments: ExperimentFlags::EMPTY,
         mission: None,
+        first_player: None,
     }
 }
 

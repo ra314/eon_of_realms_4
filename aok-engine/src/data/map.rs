@@ -63,6 +63,9 @@ pub struct MapFile {
     /// The player starting at this position wins if the match is still on when this many rounds
     /// have ended (REQUIREMENTS.md §13.6): Hannibal's Crossing's camp holds out 100 days.
     pub hold_out: Option<HoldOut>,
+    /// Player i always starts at position i (no shuffle, REQUIREMENTS.md §13.2): Hannibal's
+    /// Crossing gives seat 1 the elephants and seat 2 the camp.
+    pub fixed_positions: bool,
 }
 
 /// A starting position that wins by holding out (`MapFile::hold_out`).
@@ -132,6 +135,8 @@ struct RawMap {
     unfinished: Vec<String>,
     #[serde(default)]
     hold_out: Option<RawHoldOut>,
+    #[serde(default)]
+    fixed_positions: bool,
 }
 
 impl MapFile {
@@ -253,6 +258,7 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
         idle_buildings: raw.idle_buildings,
         unfinished: Vec::new(),
         hold_out: None,
+        fixed_positions: raw.fixed_positions,
     };
 
     for (key, kind) in &raw.resources {

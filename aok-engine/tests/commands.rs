@@ -175,6 +175,53 @@ fn a_map_can_make_a_position_win_by_holding_out() {
     assert_eq!(state.outcome.as_ref().unwrap().winner, camp);
 }
 
+/// The set pieces fix their sides (`fixed_positions`, REQUIREMENTS.md §13.2, DIVERGENCE §18 #33):
+/// whatever the seed, player 1 gets the first position's army (Hannibal's elephants) and player 2
+/// the second's (the camp, which also wins by holding out); who moves first is drawn.
+#[test]
+fn a_map_can_fix_its_start_positions() {
+    for map in ["agincourt", "hastings", "hannibals_crossing"] {
+        let file = load_map(map);
+        let mut firsts = Vec::new();
+        for seed in 0..12 {
+            let mut cfg = config(&[CivId::Britons, CivId::Franks]);
+            cfg.seed = seed;
+            let (state, _) = setup_match(cfg, &file, data()).unwrap();
+            for (i, pos) in file.starting_positions.iter().enumerate() {
+                for obj in &pos.objects {
+                    let owner = state
+                        .units
+                        .values()
+                        .find(|u| u.pos == Some(obj.pos))
+                        .map(|u| u.owner)
+                        .or_else(|| state.building_at(obj.pos).map(|b| b.owner));
+                    assert_eq!(owner, Some(PlayerId(i as u8)), "{map}, seed {seed}");
+                }
+            }
+            assert_eq!(state.active_player, state.first_player);
+            firsts.push(state.first_player);
+        }
+        assert!(
+            firsts.contains(&PlayerId(0)) && firsts.contains(&PlayerId(1)),
+            "{map}: who moves first should vary"
+        );
+    }
+}
+
+/// With player 2 moving first, a day is player 2's turn then player 1's: the day changes as the
+/// turn comes back to player 2.
+#[test]
+fn the_day_starts_with_the_first_player() {
+    let mut cfg = config(&[CivId::Britons, CivId::Franks]);
+    cfg.first_player = Some(PlayerId(1));
+    let (mut state, _) = setup_match(cfg, &load_map("hastings"), data()).unwrap();
+    assert_eq!((state.round_number, state.active_player), (1, PlayerId(1)));
+    apply_command(&mut state, data(), &Command::EndTurn).unwrap();
+    assert_eq!((state.round_number, state.active_player), (1, PlayerId(0)));
+    apply_command(&mut state, data(), &Command::EndTurn).unwrap();
+    assert_eq!((state.round_number, state.active_player), (2, PlayerId(1)));
+}
+
 /// Hannibal's Crossing's buildings are idle (`idle_buildings`, REQUIREMENTS.md §13.2): they work
 /// for the units on them but their owner can neither train nor research at them. Its Town
 /// Center is half built (`unfinished`): 50 HP, not working, and no building depends on it.

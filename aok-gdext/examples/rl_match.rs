@@ -70,6 +70,7 @@ fn main() -> Result<(), String> {
         hero_conversion: false,
         experiments: ExperimentFlags::EMPTY,
         mission: None,
+        first_player: None,
     };
     let text =
         std::fs::read_to_string(root.join(format!("Maps/{map}.txt"))).map_err(|e| e.to_string())?;

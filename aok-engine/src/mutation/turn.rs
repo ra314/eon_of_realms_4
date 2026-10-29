@@ -125,7 +125,9 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
         .find(|i| state.players[*i].defeated_round.is_none())
         .map(|i| PlayerId(i as u8))
         .unwrap_or(player);
-    if next.index() <= player.index() {
+    // The day ends when the turn comes back round to the player who moves first.
+    let order = |p: PlayerId| (p.index() + n - state.first_player.index()) % n;
+    if order(next) <= order(player) {
         state.round_number += 1;
         let defeated: Vec<PlayerId> = state
             .players

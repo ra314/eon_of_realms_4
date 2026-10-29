@@ -21,7 +21,7 @@ pub const MIN_UNIT_CAP: u32 = 7;
 pub struct GameState {
     pub config: MatchConfig,
     pub prng: PrngState,
-    /// Starts at 1; incremented by EndTurn when `active_player` wraps. The UI's "day".
+    /// Starts at 1; incremented by EndTurn when the turn comes back to `first_player`. The UI's "day".
     pub round_number: u32,
     pub active_player: PlayerId,
     /// Indexed by `PlayerId`; one per `config.player_configs` entry.
@@ -45,9 +45,16 @@ pub struct GameState {
     /// The player who wins by holding out, from the map (`MapFile::hold_out`); set at setup.
     #[serde(default)]
     pub hold_out: Option<HoldOutRule>,
+    /// Who moved first on day 1; each day starts with them (`MatchConfig::first_player`).
+    #[serde(default = "first_seat")]
+    pub first_player: PlayerId,
     /// Records replaced values while a command is applied undoably; not saved.
     #[serde(skip)]
     pub journal: Journal,
+}
+
+fn first_seat() -> PlayerId {
+    PlayerId(0)
 }
 
 /// A player who wins if the match is still on when `rounds` rounds have ended (REQUIREMENTS.md
@@ -109,6 +116,10 @@ pub struct MatchConfig {
     /// missions.
     #[serde(default)]
     pub mission: Option<MissionRules>,
+    /// Who moves first each day. `None`: player 1, or on a map with `fixed_positions` a random
+    /// draw (REQUIREMENTS.md §13.2), so a fixed side does not fix the turn order.
+    #[serde(default)]
+    pub first_player: Option<PlayerId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +301,7 @@ impl GameState {
             outcome: None,
             mission: MissionProgress::default(),
             hold_out: None,
+            first_player: PlayerId(0),
             journal: Journal::default(),
         };
         let teams: BTreeSet<TeamId> = (0..n).map(|i| state.team_of(PlayerId(i as u8))).collect();

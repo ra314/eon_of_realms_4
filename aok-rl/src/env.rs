@@ -438,6 +438,8 @@ pub struct Outcome {
     pub scenario: String,
     /// Each seat's starting position on the map (its side on an asymmetric map).
     pub positions: Vec<u8>,
+    /// The seat that moved first (`GameState::first_player`).
+    pub first: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -579,16 +581,20 @@ impl Env {
     /// Starts an episode from `seed` (map, civilizations, the match's dice) and runs to the
     /// first agent decision.
     pub fn reset(&mut self, seed: u64) -> Result<Observation, String> {
-        // With `agent_position`, redraw the match from derived seeds until the first agent seat
-        // starts there; the start positions are drawn inside the engine's setup.
+        // With `agent_position`, redraw the match from derived seeds until an agent seat (the
+        // only one, or in self-play either) starts there; the start positions are drawn inside
+        // the engine's setup.
         let mut s = seed;
         for _ in 0..64 {
             self.set_up(s)?;
-            let agent = self.controls.iter().position(|c| *c == Control::Agent);
-            match (self.settings.agent_position, agent) {
-                (Some(want), Some(i)) if self.positions[i] != want => s = splitmix64(s ^ 0xA6E7),
-                _ => return self.advance(),
+            let placed = self.settings.agent_position.is_none_or(|want| {
+                (0..self.controls.len())
+                    .any(|i| self.controls[i] == Control::Agent && self.positions[i] == want)
+            });
+            if placed {
+                return self.advance();
             }
+            s = splitmix64(s ^ 0xA6E7);
         }
         Err(format!("no match in 64 draws starts the agent in position {:?}", self.settings.agent_position))
     }
@@ -906,6 +912,7 @@ impl Env {
                 map: self.map_id.clone(),
                 scenario: self.scenario.clone(),
                 positions: self.positions.clone(),
+                first: state.first_player.0,
             }),
         }
     }

@@ -316,7 +316,12 @@ def main(argv=None):
     episodes = open(os.path.join(args.out, "episodes.jsonl"), "a")  # one line per finished episode
 
     def new_episode(i: int, o: dict):
-        learner_seat[i] = rng.randrange(2) if is_self[i] else o["seat"]
+        # In self-play the learner takes a random seat, or with --agent-side that side's seat (a map
+        # with fixed positions: seat i starts at position i).
+        if is_self[i]:
+            learner_seat[i] = args.agent_side - 1 if args.agent_side > 0 else rng.randrange(2)
+        else:
+            learner_seat[i] = o["seat"]
         if is_self[i]:
             opponent[i] = None if rng.random() < args.latest_prob else rng.randrange(len(pool))
 
@@ -345,7 +350,7 @@ def main(argv=None):
                 by_opponent[opp_of[i]].append(result)
                 episodes.write(json.dumps({"update": update, "opponent": opp_of[i], "scenario": end["scenario"],
                                            "result": result, "rounds": end["rounds"]}) + "\n")
-                order = "first" if me == 0 else "second"  # seat 0 moves first
+                order = "first" if end.get("first", 0) == me else "second"
                 case = f"{opp_of[i]}|{end['map']}|side {end['positions'][me] + 1}|{order}"
                 by_case.setdefault(case, deque(maxlen=60)).append(result)
                 lengths.append(end["rounds"])

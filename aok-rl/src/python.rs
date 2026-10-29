@@ -38,6 +38,7 @@ fn outcome_dict<'py>(py: Python<'py>, o: &Outcome) -> PyResult<Bound<'py, PyDict
     d.set_item("map", &o.map)?;
     d.set_item("scenario", &o.scenario)?;
     d.set_item("positions", o.positions.clone())?;
+    d.set_item("first", o.first)?;
     Ok(d)
 }
 

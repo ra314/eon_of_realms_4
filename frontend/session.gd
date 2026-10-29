@@ -23,7 +23,8 @@ var map_id := ""
 ## The seats Claude plays through Claude Code (player indices). A save keeps them beside it.
 var claude_seats: Array = []
 ## Trained checkpoints that can play a seat (ARCHITECTURE.md §14.14), from RL_MODELS: each
-## {map, elo, file, max_rounds}. Only on the map each was trained for.
+## {map, elo, file, max_rounds} and, for a map with fixed sides, `side` (1 or 2): that seat only.
+## Only on the map each was trained for.
 const RL_MODELS := "res://Assets/rl_models/models.json"
 var rl_models: Array = []
 ## The seats RL checkpoints play: [{player, model}] (`model` indexes `rl_models`). A save keeps
@@ -91,20 +92,22 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	return ""
 
 
-## The checkpoints on `map` (indices into `rl_models`), weakest first.
-func rl_models_for(map: String) -> Array:
+## The checkpoints on `map` for seat `seat` (0-based) (indices into `rl_models`), weakest first.
+func rl_models_for(map: String, seat: int) -> Array:
 	var out := []
 	for i in rl_models.size():
-		if rl_models[i].map == map:
+		var side = rl_models[i].get("side")
+		if rl_models[i].map == map and (side == null or int(side) == seat + 1):
 			out.append(i)
 	out.sort_custom(func(a, b): return rl_models[a].elo < rl_models[b].elo)
 	return out
 
 
-## The label of checkpoint `i`, e.g. "RL Agincourt 1831".
+## The label of checkpoint `i`, e.g. "RL Agincourt 1831" or "RL Hannibals Crossing Elephants 1600".
 func rl_label(i: int) -> String:
 	var m: Dictionary = rl_models[i]
-	return "RL %s %d" % [String(m.map).capitalize(), int(m.elo)]
+	var side: String = (" " + String(m.side_name)) if m.has("side_name") else ""
+	return "RL %s%s %d" % [String(m.map).capitalize(), side, int(m.elo)]
 
 
 ## Starts the Python sidecar that plays `rl_seats` (the project's .venv, on the GPU).

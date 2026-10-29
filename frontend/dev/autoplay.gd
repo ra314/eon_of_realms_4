@@ -2,7 +2,7 @@ extends Node
 ## Development hook: drives the game from the command line, for screenshots and smoke tests.
 ##
 ##   godot --path . -- --autoplay [--map=arabia] [--seed=1] [--age=Dark] [--reveal]
-##       [--menu]          screenshot the setup menu instead of starting a match
+##       [--menu]          screenshot the setup menu instead of starting a match (on --map)
 ##       [--tutorial]      with --menu: open the Tutorial screen ([--glance]: Rules at a glance)
 ##       [--lesson=ID]     play tutorial lesson ID (e.g. 01_road) instead; [--silent] without
 ##                         the advisor; [--next=N] read N advisor lines first; [--pan] pan the
@@ -58,6 +58,11 @@ func _run() -> void:
 			var menu = get_tree().current_scene
 			menu.map_option.select(0)
 			menu._on_map_selected(0)
+		elif args.has("map"):
+			var menu = get_tree().current_scene
+			var k: int = menu.maps.find(args.map) + 1
+			menu.map_option.select(k)
+			menu._on_map_selected(k)
 		if args.has("tutorial"):
 			var menu = get_tree().current_scene
 			Session.tutorial().veteran = false

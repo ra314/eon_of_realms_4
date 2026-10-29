@@ -355,7 +355,7 @@ func _rebuild_players() -> void:
 		var controller := _options(CONTROLLERS, 0)
 		controller.set_item_tooltip(CLAUDE, LibraryView.wrap_text(
 			"Claude plays this seat through Claude Code. Start the match, then run claude in the project folder and type /play."))
-		_add_rl_models(controller)
+		_add_rl_models(controller, i)
 		var was: int = old[i][2] if i < old.size() else (0 if i == 0 else 2)
 		controller.select(was if was < controller.item_count else 2)
 		row.add_child(controller)
@@ -372,12 +372,12 @@ func _rebuild_players() -> void:
 		player_rows.add_child(row)
 
 
-## The trained checkpoints for this map (ARCHITECTURE.md §14.14), after CONTROLLERS: each item's
-## metadata is its index in `Session.rl_models`.
-func _add_rl_models(controller: OptionButton) -> void:
+## The trained checkpoints for this map and seat (ARCHITECTURE.md §14.14), after CONTROLLERS: each
+## item's metadata is its index in `Session.rl_models`.
+func _add_rl_models(controller: OptionButton, seat: int) -> void:
 	if _is_random():
 		return
-	for m in Session.rl_models_for(maps[map_option.selected - 1]):
+	for m in Session.rl_models_for(maps[map_option.selected - 1], seat):
 		controller.add_item(Session.rl_label(m))
 		var k := controller.item_count - 1
 		controller.set_item_metadata(k, m)

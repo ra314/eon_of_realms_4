@@ -100,6 +100,11 @@ def main(argv=None):
                    help="first updates that train only the value head (calibrates it for --init)")
     p.add_argument("--target-kl", type=float, default=None,
                    help="stop an update's epochs early once their mean KL exceeds this")
+    p.add_argument("--kl-adaptive-lr", type=float, default=None, metavar="KL",
+                   help="adapt the learning rate to keep each update's mean KL near KL: divide it "
+                        "by 1.5 above 2 KL, multiply by 1.5 below KL / 2 (as rsl_rl); --lr starts it")
+    p.add_argument("--lr-min", type=float, default=1e-5, help="--kl-adaptive-lr: the lowest rate")
+    p.add_argument("--lr-max", type=float, default=1e-3, help="--kl-adaptive-lr: the highest rate")
     p.add_argument("--expert-coef", type=float, default=0.0,
                    help="weight of a cross-entropy pull toward the scripted expert's choice")
     p.add_argument("--expert-decay", type=float, default=0.999, help="per update")
@@ -247,6 +252,11 @@ def main(argv=None):
     if args.resume:
         opt.load_state_dict(ckpt["opt"])
         args.anchor_coef = ckpt.get("anchor_coef", args.anchor_coef)
+    # The optimizer's state carries the rate it was saved with: an adapted rate continues across
+    # resumes; otherwise --lr applies, so a resumed run can change it.
+    lr = ckpt["lr"] if args.resume and args.kl_adaptive_lr and "lr" in ckpt else args.lr
+    for g in opt.param_groups:
+        g["lr"] = lr
     critic_opt = torch.optim.Adam(net.value.parameters(), lr=args.lr, eps=1e-5)
     amp = args.amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
@@ -437,6 +447,14 @@ def main(argv=None):
                 count += 1
         args.expert_coef *= args.expert_decay
         args.anchor_coef *= args.anchor_decay
+        if args.kl_adaptive_lr and count and not warmup:
+            kl = sums["kl"] / count
+            if kl > 2 * args.kl_adaptive_lr:
+                lr = max(lr / 1.5, args.lr_min)
+            elif kl < args.kl_adaptive_lr / 2:
+                lr = min(lr * 1.5, args.lr_max)
+            for g in opt.param_groups:
+                g["lr"] = lr
 
         r = list(results)
         row = {
@@ -456,6 +474,7 @@ def main(argv=None):
             **{k: v / max(count, 1) for k, v in sums.items()},
             "expert_coef": args.expert_coef,
             "anchor_coef": args.anchor_coef,
+            "lr": lr,
             "nonfinite_minibatches": nonfinite,
             "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
             **stats_sum,
@@ -485,7 +504,7 @@ def main(argv=None):
                 if opponent[i] is not None and opponent[i] >= len(pool):
                     opponent[i] = None
         if update % args.save_every == 0 or update == args.updates:
-            extra = {"kind": "ppo", "update": update, "opt": opt.state_dict(),
+            extra = {"kind": "ppo", "update": update, "opt": opt.state_dict(), "lr": lr,
                      "expert_coef": args.expert_coef, "anchor_coef": args.anchor_coef, "config": config}
             if anchor is not None:
                 extra["anchor"] = anchor.state_dict()

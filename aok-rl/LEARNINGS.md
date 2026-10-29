@@ -26,6 +26,7 @@ Lessons from every local run so far, for the next sessions on model 1 (original 
 - **`--critic-warmup`** (20–30 updates training only the value head) before moving a loaded policy: without it, update 1 had KL 0.46.
 - **`--target-kl 0.02`** stops runaway updates.
 - **`--ent-coef`:** 0.01 is too strong for about 300 legal actions (entropy climbed, play got random); 0.001–0.003 works.
+- **Lower the learning rate once progress stalls.** At lr 1e-4 a typical update moved the policy by a KL of 0.024–0.032, above `--target-kl 0.02`, so most updates were cut short. Agincourt stalled at ~1720 there; from u200 at lr 3e-5 and entropy 0.001 it climbed to 2015 (2026-10-29, `runs/m2x-X2_fine`). Hastings stalled at ~1700–1755; lr 3e-5 from u550 held ~1790 (`runs/m2x-HS_fixed`). `--kl-adaptive-lr 0.01` (the rate ÷1.5 above twice the target, ×1.5 below half, rsl_rl style) found the same rate by itself (3–4.4e-5 within 10 updates) but rated ~30 lower than the fixed arm over 125 updates from the same checkpoint (`runs/m2x-HS_adapt`): no gain over a manual drop. A resumed run now takes `--lr` from the command line (it used to keep the checkpoint's rate silently) unless the rate is adaptive.
 - **The anchor** (`--anchor-coef`, KL to the starting policy) trades specialization for stability:
   - At 0.05 with lr 1e-4, general self-play drifted off unseen maps (fifth and sixth trials).
   - At 0.2 with lr 5e-5 against scripted AIs only, the drift was smaller and slower but still came (seventh: `runs/selfplay3`, peak at update 150).

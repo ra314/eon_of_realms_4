@@ -291,6 +291,7 @@ Model 2 (set pieces) saved checkpoints:
 | `model2-hastings-u00150-elo1571` | 150 | 1571 ± 14 | 2026-10-29 00:16 |
 | `model2-hastings-u00225-elo1643` | 225 | 1643 ± 14 | 2026-10-29 00:59 |
 | `model2-hastings-u00325-elo1701` | 325 | 1701 ± 14 | 2026-10-29 01:55 |
+| `model2-hastings-u00550-elo1754` | 550 | 1754 ± 15 | 2026-10-29 09:47 |
 <!-- model 2 ratings: runs/drivers/driver.py adds rows above this line -->
 
 ## The environment

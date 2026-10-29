@@ -1,0 +1,134 @@
+//! A whole match between an RL seat and the scripted AI, through the game's own code
+//! (`Frontend`, `RlLink`) and the real sidecar (`python -m aokrl.serve`, the GPU): checks that a
+//! checkpoint plays in the game as it does in training.
+//!
+//!     cargo run --release -p aok-gdext --example rl_match -- [MODEL_FILE] [MAP] [AI] [SEED]
+//!
+//! MODEL_FILE is in Assets/rl_models (default agincourt-2015.pt); AI is PERSONALITY:DIFFICULTY
+//! (default attila:hard). The RL seat is player 0, the AI player 1.
+
+#![allow(clippy::float_arithmetic)] // timings for the report; the engine is not touched
+
+use aok_engine::data::{Age, CivId, ExperimentFlags, GameData, MapId};
+use aok_engine::state::{
+    AiPersonality, Difficulty, MatchConfig, MatchMode, PlayerConfig, PlayerId, VictoryCondition,
+};
+use aok_gdext::frontend::Frontend;
+use aok_gdext::rl::RlSeatSpec;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let arg = |i: usize, default: &str| args.get(i).cloned().unwrap_or_else(|| default.into());
+    let (file, map, ai, seed) = (
+        arg(0, "agincourt-2015.pt"),
+        arg(1, "agincourt"),
+        arg(2, "attila:hard"),
+        arg(3, "1").parse::<u64>().map_err(|e| e.to_string())?,
+    );
+    let root = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+        .map_err(|e| e.to_string())?;
+    let (personality, difficulty) = ai.split_once(':').ok_or("AI is PERSONALITY:DIFFICULTY")?;
+    let personality = match personality {
+        "attila" => AiPersonality::Attila,
+        "turtle" => AiPersonality::Turtle,
+        _ => AiPersonality::Ave,
+    };
+    let difficulty = match difficulty {
+        "easy" => Difficulty::Easy,
+        "medium" => Difficulty::Medium,
+        _ => Difficulty::Hard,
+    };
+    let player = |civ, ai: bool| PlayerConfig {
+        civ,
+        is_ai: ai,
+        personality: ai.then_some(personality),
+        difficulty: ai.then_some(difficulty),
+        ai_cheats: Default::default(),
+        team: 0,
+    };
+    let config = MatchConfig {
+        match_id: seed,
+        seed,
+        mode: MatchMode::Hotseat,
+        map_id: Some(MapId::new(&map)),
+        map_seed: 0,
+        player_configs: vec![player(CivId::Franks, false), player(CivId::Franks, true)],
+        starting_age: Age::Castle,
+        victory_condition: VictoryCondition::Conquest,
+        blackmap: true,
+        fog_of_war: true,
+        heroes_enabled: true,
+        civ_specials: true,
+        random_events: false,
+        bonus_units: false,
+        garrison_bonus: false,
+        building_attacks: false,
+        tc_walls: false,
+        wrap_map: false,
+        hero_conversion: false,
+        experiments: ExperimentFlags::EMPTY,
+        mission: None,
+    };
+    let text =
+        std::fs::read_to_string(root.join(format!("Maps/{map}.txt"))).map_err(|e| e.to_string())?;
+    let data = Arc::new(GameData::load_test());
+    let mut f = Frontend::new_match(data, config, &map, &text)?.0;
+    let spec = RlSeatSpec {
+        player: 0,
+        model: root
+            .join("Assets/rl_models")
+            .join(&file)
+            .display()
+            .to_string(),
+        max_rounds: 100,
+        obs_version: 2,
+        score_globals: true,
+        mode_globals: true,
+    };
+    let python = root.join(".venv/bin/python").display().to_string();
+    let package = root.join("aok-rl/python").display().to_string();
+    f.host_rl(&python, &package, &[spec])?;
+    let start = Instant::now();
+    let (mut decisions, mut refused, mut thinking) = (0u32, 0u32, Duration::ZERO);
+    let mut asked = None;
+    while f.session.state.outcome.is_none() && f.session.state.round_number <= 100 {
+        if !f.is_ai_turn() {
+            return Err("a human seat is to act: the RL seat was dropped".into());
+        }
+        let rl = f.is_rl_seat(f.session.state.active_player);
+        let step = f.ai_step().ok_or("no seat to play")?;
+        if let Some(e) = step.failure {
+            return Err(e);
+        }
+        match (rl, &step.command) {
+            (true, None) => {
+                asked.get_or_insert_with(Instant::now);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            (true, Some(_)) => {
+                decisions += 1;
+                refused += u32::from(step.refused.is_some());
+                if let Some(t) = asked.take() {
+                    thinking += t.elapsed();
+                }
+            }
+            _ => {}
+        }
+    }
+    let s = &f.session.state;
+    let result = match &s.outcome {
+        Some(o) if o.winner == PlayerId(0) => "the RL seat won",
+        Some(_) => "the AI won",
+        None => "a draw (round limit)",
+    };
+    println!(
+        "{file} vs {ai} on {map}, seed {seed}: {result} in round {}; {decisions} RL decisions \
+         ({refused} refused), {:.1} ms per decision on average, {:.1} s in all",
+        s.round_number,
+        thinking.as_secs_f64() * 1000.0 / f64::from(decisions.max(1)),
+        start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}

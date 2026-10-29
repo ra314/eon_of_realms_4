@@ -118,6 +118,9 @@ pub struct EnvConfig {
     /// The starting position (0-based) of the first agent seat; `reset` redraws the match
     /// until it starts there. None: any.
     pub agent_position: Option<u8>,
+    /// The seat (0-based, after any rotation) that moves first; None: the engine's choice
+    /// (`MatchConfig::first_player`: seat 0, or drawn on a map with fixed positions).
+    pub first_seat: Option<u8>,
 }
 
 impl Default for EnvConfig {
@@ -160,6 +163,7 @@ impl Default for EnvConfig {
             mode_globals: false,
             shuffle_seats: true,
             agent_position: None,
+            first_seat: None,
         }
     }
 }
@@ -206,6 +210,7 @@ struct Settings {
     extras: Extras,
     shuffle_seats: bool,
     agent_position: Option<u8>,
+    first_seat: Option<u8>,
 }
 
 /// A match setting that is on, off, or drawn for each episode.
@@ -410,6 +415,7 @@ impl EnvConfig {
             },
             shuffle_seats: self.shuffle_seats,
             agent_position: self.agent_position,
+            first_seat: self.first_seat,
         })
     }
 }
@@ -661,6 +667,7 @@ impl Env {
         config.blackmap = blackmap;
         config.heroes_enabled = s.heroes;
         config.civ_specials = s.civ_specials;
+        config.first_player = s.first_seat.map(PlayerId);
         let (state, _) = setup_match(config, &map, &self.data)
             .map_err(|e| format!("setup: {e}"))?;
         self.map_id = map.id.as_str().to_string();

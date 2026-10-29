@@ -441,6 +441,7 @@ fn each_map_can_have_its_own_reward_pace() {
         let mut c = config(&["agent", "ai:attila:hard"], 100);
         c.maps = vec!["agincourt@imperial/nofog".into()];
         c.survival_reward = 0.5;
+        c.speed_reward = 0.5;
         c.reward_rounds = 1000;
         c.map_reward_rounds = vec![pace];
         let mut v = VecEnv::new(&c, 1, 3, 1).unwrap();
@@ -552,7 +553,8 @@ fn version_2_observations_are_well_formed() {
 }
 
 /// With shuffled seats the agent starts on either side of an asymmetric map and moves first or
-/// second, each about half the time, and the two vary independently.
+/// second, each about half the time, and the two vary independently. On a set piece the side
+/// follows the seat (`fixed_positions`) and the engine draws who moves first.
 #[test]
 fn shuffled_seats_vary_the_side_and_the_turn_order() {
     let mut c = config(&["agent", "ai:ave:easy"], 2);
@@ -563,13 +565,14 @@ fn shuffled_seats_vary_the_side_and_the_turn_order() {
         let mut e = env(&c);
         let mut o = e.reset(seed).unwrap();
         let agent = e.controls().iter().position(|x| *x == Control::Agent).unwrap();
+        let first = e.state().unwrap().first_player.index() == agent;
         while !o.done {
             o = e.step(-1).unwrap();
         }
         let side = o.outcome.unwrap().positions[agent];
-        *counts.entry((agent, side)).or_insert(0) += 1;
+        *counts.entry((first, side)).or_insert(0) += 1;
     }
-    assert_eq!(counts.len(), 4, "every seat and side combination: {counts:?}");
+    assert_eq!(counts.len(), 4, "every turn order and side combination: {counts:?}");
     assert!(counts.values().all(|&n| n >= 10), "{counts:?}");
 }
 

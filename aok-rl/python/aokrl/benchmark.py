@@ -77,23 +77,46 @@ def starts(map_name: str) -> int:
         return len(json.load(f)["spawn_positions"])
 
 
+def mirrors(map_name: str, side: int = 0) -> list[tuple[int, bool]]:
+    """The (side, moves first) games of each seed: each side moving first and second; `side`
+    (1 or 2) keeps that side's."""
+    out = list(itertools.product((0, 1), (True, False)))
+    return [m for m in out if not side or m[0] == side - 1]
+
+
 def policy_name(path: str) -> str:
     return "rl:" + os.path.splitext(os.path.basename(path))[0]
+
+
+def fixed_positions(map_name: str) -> bool:
+    with open(os.path.join(default_maps_dir(), f"{map_name}.txt")) as f:
+        return json.load(f).get("fixed_positions", False)
+
+
+def seat_of(s: dict, side: int, first: bool) -> int:
+    """The seat player `a` takes: on a map with `fixed_positions` its side's (seat i starts at
+    position i), else seat 0 to move first."""
+    return side if fixed_positions(s["map"]) else (0 if first else 1)
 
 
 def config(s: dict, a: str, b: str, side: int, first: bool, spec: dict | None = None) -> dict:
     """The env config of a game: player `a` (played by the agent seat, as its expert) starts
     on `side` (0 or 1) and moves first or second; `b` is the scripted seat. On a map with more
-    than two starts the engine pairs opposite corners, so the side is left to the seed."""
-    rl = b.startswith("rl:")  # a checkpoint opponent: both seats are agents, seat 0 first
-    seats = ["agent", "agent"] if rl else ["agent", b] if first else [b, "agent"]
+    than two starts the engine pairs opposite corners, so the side is left to the seed. On a
+    map with fixed positions the seat sets the side and `first_seat` the turn order."""
+    rl = b.startswith("rl:")  # a checkpoint opponent: both seats are agents
+    me = seat_of(s, side, first)
+    seats = ["agent", "agent"] if rl else ["agent", b] if me == 0 else [b, "agent"]
     two = starts(s["map"]) == 2
+    fixed = fixed_positions(s["map"])
     # The first agent seat's start: `a`'s side, or with `b` in seat 0, the other one.
-    pos = side if first or not rl else 1 - side
+    pos = side if me == 0 or not rl else 1 - side
     c = {"seats": seats, "maps": [s["map"]], "age": s["age"], "victory": "conquest",
          "max_rounds": s["max_rounds"], "fog_of_war": s["fog"], "blackmap": s["fog"],
          "civs": s.get("civs", ["FRANKS", "FRANKS"]), "shuffle_seats": False,
-         "agent_position": pos if two else None}
+         "agent_position": pos if two and not fixed else None}
+    if fixed:
+        c["first_seat"] = me if first else 1 - me
     if spec is None:  # a scripted player, as the agent seat's expert
         c.update(expert=a.removeprefix("ai:"), obs_version=2, score_globals=True, mode_globals=True)
     else:  # a checkpoint: the observations it was trained on
@@ -107,7 +130,7 @@ def play_item(item) -> list[dict]:
     name, a, b, seeds, base = item
     s = scenarios()[name]
     games = []
-    for side, first in itertools.product((0, 1), (True, False)):
+    for side, first in mirrors(s["map"]):
         # Two-start maps fix the side; on others the side's games take other seeds.
         offset = 0 if starts(s["map"]) == 2 else 100_000 * side
         env = VecEnv(config(s, a, b, side, first), num_envs=len(seeds), seed=base + offset, threads=1)
@@ -117,7 +140,7 @@ def play_item(item) -> list[dict]:
             for i, o in enumerate(obs):
                 end = o["ended"]
                 if end is not None and done[i] is None:
-                    me = 0 if first else 1
+                    me = seat_of(s, side, first)
                     w = end["winner"]
                     result = 0.5 if w is None else (1.0 if w == me else 0.0)
                     done[i] = {"scenario": name, "category": s["category"], "map": s["map"],
@@ -134,7 +157,7 @@ def play_item(item) -> list[dict]:
 def play_policy_item(item) -> list[dict]:
     """All games of one scenario for a checkpoint against every opponent, batched: one network
     call per step for each network. `refs` maps reference checkpoints' names to their paths."""
-    name, path, opponents, seeds, base, device, refs = item
+    name, path, opponents, seeds, base, device, refs, side = item
     import torch
     from . import model as M
     device = M.pick_device(device)
@@ -151,7 +174,7 @@ def play_policy_item(item) -> list[dict]:
     a = policy_name(path)
     parts = []  # (env, opponent, side, first, results)
     for b in opponents:
-        for side, first in itertools.product((0, 1), (True, False)):
+        for side, first in mirrors(s["map"], side):
             offset = 0 if starts(s["map"]) == 2 else 100_000 * side
             env = VecEnv(config(s, a, b, side, first, net.spec), num_envs=len(seeds),
                          seed=base + offset, threads=2)
@@ -165,7 +188,7 @@ def play_policy_item(item) -> list[dict]:
             for i, o in enumerate(obs):
                 end = o["ended"]
                 if end is not None and res[i] is None:
-                    me = 0 if first else 1
+                    me = seat_of(s, side, first)
                     w = end["winner"]
                     res[i] = {"scenario": name, "category": s["category"], "map": s["map"],
                               "a": a, "b": b, "seed": base + i, "a_side": side + 1,
@@ -176,7 +199,7 @@ def play_policy_item(item) -> list[dict]:
         if not live:
             break
         # Who decides each observation: `a`, or a reference checkpoint in the other seat.
-        who = [(k, i, None if not p[1].startswith("rl:") or o["seat"] == (0 if p[3] else 1) else p[1])
+        who = [(k, i, None if not p[1].startswith("rl:") or o["seat"] == seat_of(s, p[2], p[3]) else p[1])
                for k, p in enumerate(live) for i, o in enumerate(p[5])]
         acts = [[0] * p[0].num_envs for p in live]
         for w in {w for _, _, w in who}:
@@ -212,8 +235,8 @@ def cmd_play(args) -> None:
     for name in (names if not args.no_scripted else []):
         for a, b in itertools.combinations(args.players, 2):
             seeds = list(range(args.seeds))
-            want = [(name, a, b, args.seed + i, side, first) for i in seeds
-                    for side in (1, 2) for first in (True, False)]
+            want = [(name, a, b, args.seed + i, side + 1, first) for i in seeds
+                    for side, first in mirrors(scenarios()[name]["map"])]
             if all(w in have for w in want):
                 continue
             items.append((name, a, b, seeds, args.seed))
@@ -226,10 +249,12 @@ def cmd_play(args) -> None:
             for lo in range(0, args.seeds, chunk):
                 n = min(chunk, args.seeds - lo)
                 opps = [b for b in args.players + list(refs) if not all(
-                    (name, a, b, args.seed + lo + i, side, first) in have
-                    for i in range(n) for side in (1, 2) for first in (True, False))]
+                    (name, a, b, args.seed + lo + i, side + 1, first) in have
+                    for i in range(n)
+                    for side, first in mirrors(scenarios()[name]["map"], args.policy_side))]
                 if opps:
-                    pitems.append((name, path, opps, list(range(n)), args.seed + lo, args.device, refs))
+                    pitems.append((name, path, opps, list(range(n)), args.seed + lo, args.device, refs,
+                                   args.policy_side))
     print(f"{len(items)} scripted batches, {len(pitems)} checkpoint batches to play", flush=True)
     if pitems:
         # Threads in this one process, not processes: several processes with GPU contexts made
@@ -369,6 +394,8 @@ def main(argv=None):
     q.add_argument("--no-holdout", action="store_true", help="skip the holdout maps")
     q.add_argument("--holdout-only", action="store_true", help="play only the holdout maps")
     q.add_argument("--device", default=None, help="device for the checkpoints, e.g. cpu (default: the GPU if any)")
+    q.add_argument("--policy-side", type=int, default=0,
+                   help="checkpoints play only this side (1 or 2), e.g. a side's own model; 0: both")
     r = sub.add_parser("rate", help="fit ratings to the games")
     r.add_argument("--games", default="runs/benchmark/games.jsonl")
     r.add_argument("--bootstrap", type=int, default=200)

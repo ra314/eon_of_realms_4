@@ -151,6 +151,8 @@ def main(argv=None):
     p.add_argument("--save-every", type=int, default=10)
     p.add_argument("--snapshot-every", type=int, default=25, help="self-play: updates between snapshots")
     p.add_argument("--pool-size", type=int, default=10)
+    p.add_argument("--pool-add", type=lambda s: s.split(","), default=[],
+                   help="self-play: checkpoints in the pool from the start, never dropped (e.g. the best saved)")
     p.add_argument("--latest-prob", type=float, default=0.5,
                    help="self-play: chance an episode is against the current policy, not a snapshot")
     p.add_argument("--channels", type=int, default=64)
@@ -168,6 +170,9 @@ def main(argv=None):
                    help="one --reward-rounds per --maps entry, for maps whose matches differ in length")
     p.add_argument("--opponent-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
                    help="one weight per --opponent: the environments split in proportion (at least one each)")
+    p.add_argument("--opponent-sampling", action="store_true",
+                   help="each environment draws its opponent from --opponent-weights, instead of a "
+                        "share of the environments in proportion to them, at least one each")
     args = p.parse_args(argv)
 
     opponents = args.opponent.split(",")
@@ -225,11 +230,17 @@ def main(argv=None):
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
     # The environments split evenly between the opponents (the first ones get any remainder),
-    # or in proportion to --opponent-weights.
+    # or in proportion to --opponent-weights, or each draws its opponent from them
+    # (--opponent-sampling: an opponent may get none).
     if args.opponent_weights:
         if len(args.opponent_weights) != len(opponents):
             raise SystemExit("--opponent-weights: one per --opponent")
-        counts = split(args.envs, args.opponent_weights)
+        if args.opponent_sampling:
+            draw = random.Random(f"{args.seed}:{args.opponent_weights}")
+            picks = draw.choices(range(len(opponents)), weights=args.opponent_weights, k=args.envs)
+            counts = [picks.count(k) for k in range(len(opponents))]
+        else:
+            counts = split(args.envs, args.opponent_weights)
     else:
         counts = [args.envs // len(opponents) + (k < args.envs % len(opponents)) for k in range(len(opponents))]
     env = MultiEnv([({**config, "seats": ["agent", "agent"] if o == "self" else ["agent", o]}, c)
@@ -270,8 +281,12 @@ def main(argv=None):
             anchor = M.build(net.spec, **net.hparams).to(device)
             anchor.load_state_dict(src)
             anchor.eval()
+    if args.pool_size <= 1 + len(args.pool_add):
+        raise SystemExit("--pool-size must leave room for snapshots beside the first and --pool-add")
     if selfplay and not pool_states:
         pool_states.append(copy.deepcopy(net.state_dict()))
+        # Past checkpoints to play from the start (e.g. the best saved ones), kept like the first.
+        pool_states += [M.load(path, device)[0].state_dict() for path in args.pool_add]
 
     def pool_model(k: int):
         m = M.build(net.spec, **net.hparams).to(device)
@@ -498,7 +513,7 @@ def main(argv=None):
         if selfplay and update % args.snapshot_every == 0:
             pool_states.append(copy.deepcopy(net.state_dict()))
             if len(pool_states) > args.pool_size:
-                pool_states.pop(1)  # keep the first (the starting policy) for variety
+                pool_states.pop(1 + len(args.pool_add))  # keep the first and --pool-add for variety
             pool[:] = [pool_model(k) for k in range(len(pool_states))]
             for i in range(n):
                 if opponent[i] is not None and opponent[i] >= len(pool):

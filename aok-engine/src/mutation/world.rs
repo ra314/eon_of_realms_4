@@ -365,6 +365,25 @@ pub fn wonder_rollover(state: &mut GameState, events: &mut Vec<GameEvent>) {
 }
 
 /// Time Limit: the match ends at the rollover where the round passes the limit (§13.6).
+/// The map's holding-out player wins once its rounds have ended with the match still on
+/// (REQUIREMENTS.md §13.6, DIVERGENCE §18 #33): every other player loses.
+pub fn check_hold_out(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    let Some(h) = state.hold_out else { return };
+    if state.outcome.is_some()
+        || state.round_number <= h.rounds
+        || state.player(h.player).defeated_round.is_some()
+    {
+        return;
+    }
+    let round = state.round_number - 1;
+    for p in &mut state.players {
+        if p.id != h.player && p.defeated_round.is_none() {
+            p.defeated_round = Some(round);
+        }
+    }
+    end_match(state, events);
+}
+
 pub fn check_time_limit(state: &mut GameState, events: &mut Vec<GameEvent>) {
     if let crate::state::VictoryCondition::TimeLimit { rounds } = state.config.victory_condition
         && state.outcome.is_none()

@@ -171,6 +171,9 @@ fn historical_maps_preplace_armies_and_buildings() {
     let hannibal = map("hannibals_crossing");
     assert!(hannibal.idle_buildings);
     assert_eq!(hannibal.unfinished, [TilePos::new(14, 14)]);
+    // The camp (the second position, 0-based 1) wins if it holds out 100 days.
+    let h = hannibal.hold_out.expect("a hold-out rule");
+    assert_eq!((h.position, h.rounds), (1, 100));
 }
 
 #[test]

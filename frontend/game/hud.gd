@@ -169,12 +169,24 @@ func _build_top_bar() -> void:
 	controls.end_turn = end_turn_button
 
 
+## The hold-out rule in words, e.g. "Player 2 wins if still standing at the end of day 100."
+static func hold_out_text(view: Dictionary) -> String:
+	var hold: Dictionary = view.hold_out
+	return "Player %d wins if still standing at the end of day %d." % [int(hold.player) + 1, int(hold.rounds)]
+
+
 func update_top(view: Dictionary, actions: Dictionary) -> void:
 	var me: Dictionary = view.players[int(view.viewer)]
 	top_player.text = "Player %d — %s" % [int(me.id) + 1, me.civ_name]
 	top_player.add_theme_color_override("font_color", Art.player_color(int(me.id)).lightened(0.3))
 	top_player.tooltip_text = LibraryView.wrap_text(LibraryView.civ_bonuses(me.civ))
 	top_day.text = "Day %d" % int(view.round)
+	top_day.tooltip_text = ""
+	var hold = view.get("hold_out")
+	if hold != null:
+		# Hannibal's Crossing (REQUIREMENTS.md §13.6): the camp wins by holding out.
+		top_day.text = "Day %d of %d" % [int(view.round), int(hold.rounds)]
+		top_day.tooltip_text = hold_out_text(view)
 	top_age.text = "%s Age (%d techs)" % [me.age, int(me.techs_this_age)]
 	top_age.tooltip_text = LibraryView.wrap_text(LibraryView.age_quote(me.age))
 	var inc: Dictionary = me.income if me.income else {"food": 0, "gold": 0}

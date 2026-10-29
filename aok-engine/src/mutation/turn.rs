@@ -7,8 +7,8 @@ use super::economy::{
 use super::mission::run_spawns;
 use super::random::roll_random_event;
 use super::world::{
-    add_food, add_gold, check_elimination, check_time_limit, message, refresh_visibility,
-    update_score, wonder_rollover,
+    add_food, add_gold, check_elimination, check_hold_out, check_time_limit, message,
+    refresh_visibility, update_score, wonder_rollover,
 };
 use crate::data::GameData;
 use crate::data::unit::MAX_HP;
@@ -138,6 +138,7 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
         }
         check_elimination(state, events);
         wonder_rollover(state, events);
+        check_hold_out(state, events);
         check_time_limit(state, events);
     }
     if state.outcome.is_none() {

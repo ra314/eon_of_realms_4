@@ -60,6 +60,7 @@ pub fn map(rows: &[&str]) -> MapFile {
         fish: Vec::new(),
         idle_buildings: false,
         unfinished: Vec::new(),
+        hold_out: None,
     }
 }
 

@@ -149,6 +149,32 @@ fn historical_maps_place_their_armies() {
     );
 }
 
+/// Hannibal's Crossing's camp wins if it holds out (`hold_out`, REQUIREMENTS.md §13.6,
+/// DIVERGENCE §18 #33): with nobody fighting, the match ends as day 100 ends, won by the player
+/// who started at the camp.
+#[test]
+fn a_map_can_make_a_position_win_by_holding_out() {
+    let (mut state, _) = setup_match(
+        config(&[CivId::Britons, CivId::Franks]),
+        &load_map("hannibals_crossing"),
+        data(),
+    )
+    .unwrap();
+    let camp = state.hold_out.expect("the camp holds out").player;
+    assert!(
+        state
+            .buildings
+            .values()
+            .any(|b| b.kind == BuildingKind::TownCenter && b.owner == camp)
+    );
+    while state.outcome.is_none() {
+        assert!(state.round_number <= 100, "the match ran past day 100");
+        apply_command(&mut state, data(), &Command::EndTurn).unwrap();
+    }
+    assert_eq!(state.round_number, 101);
+    assert_eq!(state.outcome.as_ref().unwrap().winner, camp);
+}
+
 /// Hannibal's Crossing's buildings are idle (`idle_buildings`, REQUIREMENTS.md §13.2): they work
 /// for the units on them but their owner can neither train nor research at them. Its Town
 /// Center is half built (`unfinished`): 50 HP, not working, and no building depends on it.

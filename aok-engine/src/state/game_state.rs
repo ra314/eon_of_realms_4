@@ -42,9 +42,20 @@ pub struct GameState {
     /// How a mission's objectives and spawns stand (`crate::mission`).
     #[serde(default)]
     pub mission: MissionProgress,
+    /// The player who wins by holding out, from the map (`MapFile::hold_out`); set at setup.
+    #[serde(default)]
+    pub hold_out: Option<HoldOutRule>,
     /// Records replaced values while a command is applied undoably; not saved.
     #[serde(skip)]
     pub journal: Journal,
+}
+
+/// A player who wins if the match is still on when `rounds` rounds have ended (REQUIREMENTS.md
+/// §13.6): the player who started at the map's `hold_out` position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldOutRule {
+    pub player: PlayerId,
+    pub rounds: u32,
 }
 
 /// The end of a match (REQUIREMENTS.md §13.6).
@@ -278,6 +289,7 @@ impl GameState {
             message_log: Vec::new(),
             outcome: None,
             mission: MissionProgress::default(),
+            hold_out: None,
             journal: Journal::default(),
         };
         let teams: BTreeSet<TeamId> = (0..n).map(|i| state.team_of(PlayerId(i as u8))).collect();

@@ -60,6 +60,25 @@ pub struct MapFile {
     /// Pre-placed buildings on these tiles start unfinished at 50 HP (REQUIREMENTS.md §5.4c,
     /// §13.2): Hannibal's Crossing's half-built Town Center.
     pub unfinished: Vec<TilePos>,
+    /// The player starting at this position wins if the match is still on when this many rounds
+    /// have ended (REQUIREMENTS.md §13.6): Hannibal's Crossing's camp holds out 100 days.
+    pub hold_out: Option<HoldOut>,
+}
+
+/// A starting position that wins by holding out (`MapFile::hold_out`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldOut {
+    /// 0-based index into `starting_positions` (1-based `position` in the map file).
+    pub position: usize,
+    pub rounds: u32,
+}
+
+/// `hold_out` as written in a map file: the starting position counts from 1.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHoldOut {
+    position: usize,
+    rounds: u32,
 }
 
 /// Everything placed for the player who starts here (REQUIREMENTS.md §13.2).
@@ -111,6 +130,8 @@ struct RawMap {
     idle_buildings: bool,
     #[serde(default)]
     unfinished: Vec<String>,
+    #[serde(default)]
+    hold_out: Option<RawHoldOut>,
 }
 
 impl MapFile {
@@ -231,6 +252,7 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
         fish: Vec::new(),
         idle_buildings: raw.idle_buildings,
         unfinished: Vec::new(),
+        hold_out: None,
     };
 
     for (key, kind) in &raw.resources {
@@ -330,6 +352,21 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
             map.unfinished.push(pos);
         } else {
             p.push(format!("unfinished at {key}: no building there"));
+        }
+    }
+    if let Some(h) = &raw.hold_out {
+        if h.position == 0 || h.position > map.starting_positions.len() || h.rounds == 0 {
+            p.push(format!(
+                "hold_out: position {} of {}, {} rounds",
+                h.position,
+                map.starting_positions.len(),
+                h.rounds
+            ));
+        } else {
+            map.hold_out = Some(HoldOut {
+                position: h.position - 1,
+                rounds: h.rounds,
+            });
         }
     }
     map.tiles = tiles;

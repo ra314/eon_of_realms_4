@@ -110,6 +110,10 @@ func _ready() -> void:
 		hud.show_handoff(viewer, int(view.round))
 	else:
 		begin_turn()
+	# A map won by holding out (Hannibal's Crossing): say so as the match opens; the day counter
+	# keeps showing it.
+	if view.get("hold_out") != null and int(view.round) == 1:
+		hud.show_toast(hud.hold_out_text(view))
 
 
 ## The advisor: a lesson's script, or the advisor tips in an ordinary game.

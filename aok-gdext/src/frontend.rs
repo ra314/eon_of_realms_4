@@ -457,6 +457,8 @@ impl Frontend {
                 "ranking": o.ranking.iter().map(|p| p.0).collect::<Vec<_>>(),
             })),
             "victory": s.config.victory_condition,
+            // A player who wins by holding out (REQUIREMENTS.md §13.6): Hannibal's Crossing.
+            "hold_out": s.hold_out.map(|h| json!({"player": h.player.0, "rounds": h.rounds})),
             "players": players,
             "visibility": visibility,
             "units": units,

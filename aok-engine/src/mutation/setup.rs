@@ -8,7 +8,7 @@ use crate::data::map::{MapFile, MapObjectKind, TilePos};
 use crate::data::{Age, AgeSet, GameData, UnitKind};
 use crate::events::GameEvent;
 use crate::state::game_state::SetupError;
-use crate::state::{BuildingInstance, GameState, MatchConfig, PlayerId, UnitInstance};
+use crate::state::{BuildingInstance, GameState, HoldOutRule, MatchConfig, PlayerId, UnitInstance};
 use crate::systems::building::anchor_for;
 use crate::systems::movement::effective_speed;
 
@@ -27,6 +27,13 @@ pub fn setup_match(
     let mut state = GameState::new(config, map, data)?;
     let mut events = Vec::new();
     let positions = assign_positions(&mut state, map);
+    state.hold_out = map.hold_out.and_then(|h| {
+        let i = positions.iter().position(|&p| p == h.position)?;
+        Some(HoldOutRule {
+            player: PlayerId(i as u8),
+            rounds: h.rounds,
+        })
+    });
 
     let starting_age = state.config.starting_age;
     let earlier: Vec<_> = data

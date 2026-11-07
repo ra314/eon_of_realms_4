@@ -14,3 +14,6 @@ __pycache__/
 /demos/
 /demos_v*/
 /runs/
+
+# Local experiments, kept out of the repository
+/aok-rl/tests/tmp_*.rs

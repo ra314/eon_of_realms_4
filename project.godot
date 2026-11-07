@@ -1,6 +1,10 @@
 ; Engine configuration file.
-; The game's frontend: frontend/ (scenes and scripts), Assets/ (art), Maps/ (map files).
-; The game logic is aok-engine, loaded through the aok-gdext extension (aok.gdextension).
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -30,6 +34,5 @@ theme/custom_font="res://Assets/Montserrat-Regular.ttf"
 
 [rendering]
 
-textures/canvas_textures/default_texture_filter=1
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"

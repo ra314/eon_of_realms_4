@@ -377,12 +377,14 @@ func _rebuild_players() -> void:
 func _add_rl_models(controller: OptionButton, seat: int) -> void:
 	if _is_random():
 		return
-	for m in Session.rl_models_for(maps[map_option.selected - 1], seat):
+	for m in Session.rl_models_for(maps[map_option.selected - 1], seat, int(player_count.value)):
 		controller.add_item(Session.rl_label(m))
 		var k := controller.item_count - 1
 		controller.set_item_metadata(k, m)
+		var rated := "this map's benchmark" if Session.rl_models[m].has("map") \
+			else "full 1v1 games on the original maps"
 		controller.set_item_tooltip(k, LibraryView.wrap_text(
-			"A trained network plays this seat. Its Elo is on this map's benchmark against the scripted AIs (Ave on AI Hard is 1500). Needs the project's Python environment (.venv) and plays on the GPU."))
+			"A trained network plays this seat. Its Elo is on %s against the scripted AIs (Ave on AI Hard is 1500). Needs the project's Python environment (.venv) and plays on the GPU." % rated))
 
 
 ## Whether controller item `k` is the scripted AI (not a person, Claude or a checkpoint).
@@ -456,7 +458,9 @@ func _rl_seats() -> Array:
 			continue
 		var c: OptionButton = row.get_child(3)
 		if c.selected >= CONTROLLERS.size():
-			out.append({"player": i, "model": int(c.get_item_metadata(c.selected))})
+			var m := int(c.get_item_metadata(c.selected))
+			out.append({"player": i, "model": m,
+				"max_rounds": Session.rl_max_rounds(m, maps[map_option.selected - 1])})
 		i += 1
 	return out
 

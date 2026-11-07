@@ -24,11 +24,14 @@ var map_id := ""
 var claude_seats: Array = []
 ## Trained checkpoints that can play a seat (ARCHITECTURE.md §14.14), from RL_MODELS: each
 ## {map, elo, file, max_rounds} and, for a map with fixed sides, `side` (1 or 2): that seat only.
-## Only on the map each was trained for.
+## Only on the map each was trained for. A full-game model has `maps: "legacy"` instead of `map`:
+## it plays every original map that has no model of its own, with `players` seats only, and
+## `map_max_rounds` overrides `max_rounds` per map. `option_globals` (default false) and the
+## other observation switches must match how it was trained.
 const RL_MODELS := "res://Assets/rl_models/models.json"
 var rl_models: Array = []
-## The seats RL checkpoints play: [{player, model}] (`model` indexes `rl_models`). A save keeps
-## them beside it.
+## The seats RL checkpoints play: [{player, model, max_rounds}] (`model` indexes `rl_models`;
+## `max_rounds` is the model's round limit on this match's map). A save keeps them beside it.
 var rl_seats: Array = []
 ## The tutorial lesson being played (an entry of `engine.lessons()`, plus "advisor": bool), or
 ## empty. Design Docs/TUTORIAL.md.
@@ -92,22 +95,42 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	return ""
 
 
-## The checkpoints on `map` for seat `seat` (0-based) (indices into `rl_models`), weakest first.
-func rl_models_for(map: String, seat: int) -> Array:
+## The checkpoints on `map` for seat `seat` (0-based) in a `players`-seat match (indices into
+## `rl_models`), weakest first: the map's own models, or else the full-game models if it is one
+## of the original maps.
+func rl_models_for(map: String, seat: int, players: int) -> Array:
 	var out := []
 	for i in rl_models.size():
 		var side = rl_models[i].get("side")
-		if rl_models[i].map == map and (side == null or int(side) == seat + 1):
+		if rl_models[i].get("map") == map and (side == null or int(side) == seat + 1):
 			out.append(i)
+	if out.is_empty() and _is_legacy(map):
+		for i in rl_models.size():
+			var m: Dictionary = rl_models[i]
+			if m.get("maps") == "legacy" and int(m.get("players", players)) == players:
+				out.append(i)
 	out.sort_custom(func(a, b): return rl_models[a].elo < rl_models[b].elo)
 	return out
 
 
-## The label of checkpoint `i`, e.g. "RL Agincourt 1831" or "RL Hannibals Crossing Elephants 1600".
+func _is_legacy(map: String) -> bool:
+	var data = JSON.parse_string(map_text(map))
+	return data is Dictionary and data.get("is_legacy", false)
+
+
+## Checkpoint `i`'s round limit on `map`.
+func rl_max_rounds(i: int, map: String) -> int:
+	var m: Dictionary = rl_models[i]
+	return int(m.get("map_max_rounds", {}).get(map, m.max_rounds))
+
+
+## The label of checkpoint `i`, e.g. "RL Agincourt 1831", "RL Hannibals Crossing Elephants 1600"
+## or "RL Full game 1718".
 func rl_label(i: int) -> String:
 	var m: Dictionary = rl_models[i]
 	var side: String = (" " + String(m.side_name)) if m.has("side_name") else ""
-	return "RL %s%s %d" % [String(m.map).capitalize(), side, int(m.elo)]
+	var name: String = m.get("name", String(m.get("map", "")).capitalize())
+	return "RL %s%s %d" % [name, side, int(m.elo)]
 
 
 ## Starts the Python sidecar that plays `rl_seats` (the project's .venv, on the GPU).
@@ -122,7 +145,8 @@ func _host_rl() -> String:
 		specs.append({
 			"player": int(s.player),
 			"model": ProjectSettings.globalize_path("res://Assets/rl_models/" + String(m.file)),
-			"max_rounds": int(m.max_rounds),
+			"max_rounds": int(s.get("max_rounds", m.max_rounds)),
+			"option_globals": bool(m.get("option_globals", false)),
 		})
 	var r: Dictionary = JSON.parse_string(engine.rl_host(root.path_join(".venv/bin/python"),
 		root.path_join("aok-rl/python"), JSON.stringify(specs)))
@@ -305,7 +329,8 @@ func save_game(slot: String) -> String:
 	else:
 		# By file and Elo, not index: models.json may change between saves.
 		var saved := rl_seats.map(func(s): return {"player": s.player,
-			"file": rl_models[int(s.model)].file, "elo": rl_models[int(s.model)].elo})
+			"file": rl_models[int(s.model)].file, "elo": rl_models[int(s.model)].elo,
+			"max_rounds": s.get("max_rounds", rl_models[int(s.model)].max_rounds)})
 		var c := FileAccess.open(rl_path, FileAccess.WRITE)
 		if c != null:
 			c.store_string(JSON.stringify(saved))
@@ -345,7 +370,8 @@ func load_game(slot: String) -> String:
 				for i in rl_models.size():
 					if s is Dictionary and rl_models[i].file == s.get("file") \
 							and int(rl_models[i].elo) == int(s.get("elo", -1)):
-						rl_seats.append({"player": int(s.player), "model": i})
+						rl_seats.append({"player": int(s.player), "model": i,
+							"max_rounds": int(s.get("max_rounds", rl_models[i].max_rounds))})
 						break
 	var err := _host_claude()
 	if err == "":

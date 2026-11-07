@@ -2,10 +2,12 @@
 //! (`Frontend`, `RlLink`) and the real sidecar (`python -m aokrl.serve`, the GPU): checks that a
 //! checkpoint plays in the game as it does in training.
 //!
-//!     cargo run --release -p aok-gdext --example rl_match -- [MODEL_FILE] [MAP] [AI] [SEED]
+//!     cargo run --release -p aok-gdext --example rl_match -- [MODEL_FILE] [MAP] [AI] [SEED] [AGE]
 //!
-//! MODEL_FILE is in Assets/rl_models (default agincourt-2015.pt); AI is PERSONALITY:DIFFICULTY
-//! (default attila:hard). The RL seat is player 0, the AI player 1.
+//! MODEL_FILE is in Assets/rl_models (default agincourt-2015.pt); its round limit and observation
+//! switches come from its models.json entry, as in the game. AI is PERSONALITY:DIFFICULTY
+//! (default attila:hard); AGE dark|feudal|castle|imperial (default castle). The RL seat is
+//! player 0, the AI player 1.
 
 #![allow(clippy::float_arithmetic)] // timings for the report; the engine is not touched
 
@@ -27,6 +29,12 @@ fn main() -> Result<(), String> {
         arg(2, "attila:hard"),
         arg(3, "1").parse::<u64>().map_err(|e| e.to_string())?,
     );
+    let age = match arg(4, "castle").as_str() {
+        "dark" => Age::Dark,
+        "feudal" => Age::Feudal,
+        "imperial" => Age::Imperial,
+        _ => Age::Castle,
+    };
     let root = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
         .map_err(|e| e.to_string())?;
     let (personality, difficulty) = ai.split_once(':').ok_or("AI is PERSONALITY:DIFFICULTY")?;
@@ -55,7 +63,7 @@ fn main() -> Result<(), String> {
         map_id: Some(MapId::new(&map)),
         map_seed: 0,
         player_configs: vec![player(CivId::Franks, false), player(CivId::Franks, true)],
-        starting_age: Age::Castle,
+        starting_age: age,
         victory_condition: VictoryCondition::Conquest,
         blackmap: true,
         fog_of_war: true,
@@ -76,6 +84,20 @@ fn main() -> Result<(), String> {
         std::fs::read_to_string(root.join(format!("Maps/{map}.txt"))).map_err(|e| e.to_string())?;
     let data = Arc::new(GameData::load_test());
     let mut f = Frontend::new_match(data, config, &map, &text)?.0;
+    // The model's entry in models.json, as the game reads it (frontend/session.gd).
+    let models: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("Assets/rl_models/models.json"))
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let entry = models["models"]
+        .as_array()
+        .and_then(|ms| ms.iter().find(|m| m["file"] == file.as_str()))
+        .ok_or_else(|| format!("{file} is not in models.json"))?;
+    let max_rounds = entry["map_max_rounds"][&map]
+        .as_u64()
+        .or_else(|| entry["max_rounds"].as_u64())
+        .unwrap_or(100) as u32;
     let spec = RlSeatSpec {
         player: 0,
         model: root
@@ -83,10 +105,11 @@ fn main() -> Result<(), String> {
             .join(&file)
             .display()
             .to_string(),
-        max_rounds: 100,
+        max_rounds,
         obs_version: 2,
         score_globals: true,
         mode_globals: true,
+        option_globals: entry["option_globals"].as_bool().unwrap_or(false),
     };
     let python = root.join(".venv/bin/python").display().to_string();
     let package = root.join("aok-rl/python").display().to_string();
@@ -94,7 +117,7 @@ fn main() -> Result<(), String> {
     let start = Instant::now();
     let (mut decisions, mut refused, mut thinking) = (0u32, 0u32, Duration::ZERO);
     let mut asked = None;
-    while f.session.state.outcome.is_none() && f.session.state.round_number <= 100 {
+    while f.session.state.outcome.is_none() && f.session.state.round_number <= max_rounds {
         if !f.is_ai_turn() {
             return Err("a human seat is to act: the RL seat was dropped".into());
         }

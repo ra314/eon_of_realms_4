@@ -1,5 +1,5 @@
 {
- "note": "Set-piece specialists (model 2). Elo is on each map's own benchmark: the scripted AIs on that map, Ave Hard fixed at 1500 (aok-rl/README.md). Hannibal's Crossing has one model per side (`side` 1 = elephants, 2 = camp; seats are fixed there), each rated on its own side's games under the 100-day rule. max_rounds: the round limit each was trained with.",
+ "note": "Set-piece specialists (model 2). Elo is on each map's own benchmark: the scripted AIs on that map, Ave Hard fixed at 1500 (aok-rl/README.md). Hannibal's Crossing has one model per side (`side` 1 = elephants, 2 = camp; seats are fixed there), each rated on its own side's games under the 100-day rule. max_rounds: the round limit each was trained with. Full-game models (model 1) have `maps: \"legacy\"`: every original map (`is_legacy`) without a set-piece model, 1v1 only (`players`); Elo on the legacy benchmark (Ave Hard 1500), round limit `max_rounds`, or `map_max_rounds` on the maps listed there.",
  "models": [
   {
    "map": "agincourt",
@@ -179,6 +179,52 @@
    "source": "saved/model2-hannibal-elephants-uniform_fast-u00075-elo1380.pt",
    "side": 1,
    "side_name": "Elephants"
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1405,
+   "file": "model1-1405.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-u00050-elo1405.pt"
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1486,
+   "file": "model1-1486.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-fine-u00025-elo1486.pt"
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1600,
+   "file": "model1-1600.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-fine-u00050-elo1600.pt"
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1718,
+   "file": "model1-1718.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-league3-u00125-elo1718.pt",
+   "map_max_rounds": {
+    "archipelago_large": 250,
+    "bridges_large": 250,
+    "corner_kingdoms": 250,
+    "desertstrife": 250
+   }
   }
  ]
 }

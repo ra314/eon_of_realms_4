@@ -38,7 +38,7 @@ const HELP := [
 	["Select, or act on the cursor tile", "Enter / Space", "A (Cross)"],
 	["Open the selection's actions", "Enter on the selection", "A on the selection"],
 	["Back / deselect", "Esc", "B (Circle)"],
-	["Next unit that hasn't moved", "Tab", "RB (R1)"],
+	["Cursor to the next unit that hasn't moved", "Tab", "RB (R1)"],
 	["Unit → building → terrain on the tile", "Q", "LB (L1)"],
 	["Research", "R", "X (Square)"],
 	["Empire Review", "E", "Y (Triangle)"],

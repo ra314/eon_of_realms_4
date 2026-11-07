@@ -379,9 +379,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cursor_select()
 	elif event.is_action_pressed("next_unit"):
 		_unfocus()
-		select_next_ready_unit()
-		if not selection.is_empty():
-			_set_cursor(board.selected_tile, false)
+		cursor_next_ready_unit()
 	elif event.is_action_pressed("cycle_layer"):
 		_unfocus()
 		cycle_layer()
@@ -792,7 +790,25 @@ func _spark(at: Vector2) -> void:
 	tw.tween_callback(s.queue_free)
 
 
-## The Next Unit button (and Tab / RB): selects the next own unit that has neither moved nor acted.
+## Tab / RB: puts the cursor on the next own unit that has neither moved nor acted, without
+## selecting it (Enter / A does that).
+func cursor_next_ready_unit() -> void:
+	if hud.overlay != null:
+		return
+	var own: Array = ready_units()
+	if own.is_empty():
+		return
+	var start := -1
+	if board.cursor_active:
+		for i in own.size():
+			if Vector2i(int(own[i].x), int(own[i].y)) == board.cursor_tile:
+				start = i
+	var u: Dictionary = own[(start + 1) % own.size()]
+	_set_cursor(Vector2i(int(u.x), int(u.y)), false)
+	camera.focus(Vector2(u.x, u.y) * T)
+
+
+## The Next Unit button: selects the next own unit that has neither moved nor acted.
 func select_next_ready_unit() -> void:
 	if busy or ai_running or claude_running or hud.overlay != null:
 		return

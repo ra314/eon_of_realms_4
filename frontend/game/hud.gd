@@ -175,7 +175,7 @@ func _build_top_bar() -> void:
 	menu.pressed.connect(show_game_menu)
 	h.add_child(menu)
 	next_unit_button = Ui.button("Next Unit")
-	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab / RB)"
+	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab / RB move the cursor to it)"
 	next_unit_button.pressed.connect(func(): game.select_next_ready_unit())
 	h.add_child(next_unit_button)
 	controls.next_unit = next_unit_button

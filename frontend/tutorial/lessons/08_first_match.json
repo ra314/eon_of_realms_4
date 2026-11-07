@@ -1,6 +1,9 @@
 {
   "tips": true,
   "steps": [
+    {"id": "blackmap",
+     "line": "Black is land nobody on your side has seen yet. Explore it to find the enemy, Goats, Coins and Ruins.",
+     "more": ["Once seen, land stays shown under the Fog of War."]},
     {"id": "goal",
      "line": "Defeat the enemy: a player is out with no units, Town Centers or Castles. The checklist shows a good opening.",
      "more": ["Other games can be won by keeping a Wonder standing for 15 days, or by score at a time limit.", "Each civilization has its own hero, unique unit and bonuses: see the Great Library."]},

@@ -56,14 +56,14 @@ The tutorial is not a remake of the original's tutorial campaign. It borrows its
 
 | # | Lesson | Teaches | Age | Days | Wins when |
 |---|--------|---------|-----|------|-----------|
-| 1 | The Road to Chinon | Camera, select, move, undo, confirm, Tab, End Day, terrain costs, Blackmap, Fog of War, high ground, Goats, Coins, Ruins | Dark | 3 | Joan reaches Chinon |
-| 2 | Bandits | Attacking, battle preview, counterattacks, damage scaling with HP, ranged attacks, terrain defense, unit counters, the hero, ribbons | Feudal | 3–4 | Every bandit is defeated |
+| 1 | The Road to Chinon | Camera, select, move, undo, confirm, Tab, End Day, terrain costs, Goats, Coins, Ruins | Dark | 3 | Joan reaches Chinon |
+| 2 | Bandits | Fog of War, sight, attacking, battle preview, counterattacks, damage scaling with HP, ranged attacks, terrain defense, unit counters, the hero, ribbons | Feudal | 3–4 | Every bandit is defeated |
 | 3 | A Town | Villagers, Town Center placement, construction, Mill, Farms, Mine, income, trading | Dark | 4 | TC, Mill, 2 Farms and Mine built |
 | 4 | Call to Arms | Town buildings, training, newly trained units, Villagers, the unit cap, a raid, repair, demolish | Dark | 5 | Raiders defeated |
 | 5 | A New Age | Research, cancelling, Age Up, promotion, Feudal buildings, Market trade and hiring, Towers | Dark → Feudal | 5 | Feudal Age and a Feudal building |
 | 6 | Faith *(advanced)* | Hero powers, Monks (heal, convert), relics, merging | Castle | 4–5 | Relic in the Church, patrol defeated |
 | 7 | Siege *(advanced)* | Siege units, Tower defense, Castles and unique units, destroying a TC, white flags, capturing a town and Farms | Castle | 5–6 | Enemy town captured |
-| 8 | First Match | Everything, on High Pass against Easy Turtle, with a milestone checklist; victory conditions | Dark | 30+ | Conquest |
+| 8 | First Match | Everything, on High Pass against Easy Turtle, with a milestone checklist; Blackmap, victory conditions | Dark | 30+ | Conquest |
 
 Lessons 1–5 are the core. All lessons are open from the start; ticks show which are done. The Tutorial screen suggests the next one.
 
@@ -139,7 +139,7 @@ Lines in quotes are the advisor's text as designed; the shipped text, marks and 
 
 **Map** (24 × 12): a road from Joan's camp in the west to Chinon in the east. Forest and a hill north of the road, swamp and a river with a ford to the south. A Goat and Coins one tile off the road; a Ruin on the hill.
 
-**Setup:** Franks, Dark Age; Joan and 2 Militia. Blackmap and Fog of War on. Chinon is a Castle owned by a **dormant allied player** on the player's team (§7.1). A dormant enemy has one Militia far behind the river, out of reach; it keeps the match from ending and hints at lesson 2. The mission seed makes the Ruin give gold.
+**Setup:** Franks, Dark Age; Joan and 2 Militia. Blackmap and Fog of War off: the first lesson shows the whole road, and hidden terrain waits for lessons 2 (Fog) and 8 (Blackmap). Chinon is a Castle owned by a **dormant allied player** on the player's team (§7.1). A dormant enemy has one Militia far behind the river, out of reach; it keeps the match from ending and hints at lesson 2. The mission seed makes the Ruin give gold.
 
 **Objectives:** Bring Joan next to Chinon. Joan must survive. *Bonus:* collect the Goat, the Coins and the Ruin.
 
@@ -153,12 +153,10 @@ Lines in quotes are the advisor's text as designed; the shipped text, marks and 
 6. Mark a forest tile. "Roads cost 1 move point, plains 2, forest and hills 3. Hover a tile to see its stats." *More:* "Terrain also changes defense, sight and archers' range."
 7. *(basic)* "Tab selects the next unit that can still act." 
 8. *(basic)* Mark **End Day**. "End Day when you're done. The enemy moves, then a new day starts." Until: day 2.
-9. Day 2. "Black is unexplored. Grey haze is Fog of War: you see the land, but not the units on it."
-10. Mark the hill. "Hills add sight. Mountains add more." Until: a unit on the hill.
-11. *Reactive, first pickup in sight:* "Stop on a Goat for 100 food, on Coins for 100 gold."
-12. *Reactive, Ruin in sight:* "Ruins hold a random reward, or a surprise. Stop a unit on one to explore it."
-13. *Reactive, unit selected beside the river:* "Rivers are crossed only at fords and bridges."
-14. Win: "Chinon. Well ridden."
+9. *Reactive, after the first confirmed move:* mark the Goat and Coins. "Stop on a Goat for 100 food, on Coins for 100 gold."
+10. *Reactive, day 2:* mark the Ruin. "Ruins hold a random reward, or a surprise. Stop a unit on one to explore it."
+11. *Reactive, day 2:* "Rivers are crossed only at fords and bridges."
+12. Win: "Chinon. Well ridden."
 
 ### Lesson 2 — Bandits
 
@@ -170,6 +168,7 @@ Lines in quotes are the advisor's text as designed; the shipped text, marks and 
 
 **Steps:**
 
+0. "The grey haze is Fog of War: you see the land, but not who stands on it. Each unit sees a few tiles around it." *More:* "Hills add sight, mountains more."
 1. Mark a Man-at-Arms and its target. "Move next to an enemy: it turns red. Diagonals don't count." Until: preview opened.
 2. Mark the preview. "The preview shows both units' health after the fight. Check it before every attack." *More:* "It counts terrain, technology, abilities and ribbons. Cancelling costs nothing." Until: attack done.
 3. "The attacker strikes first, then the defender strikes back."
@@ -286,6 +285,7 @@ Lines in quotes are the advisor's text as designed; the shipped text, marks and 
 
 **Steps:**
 
+0. "Black is land nobody on your side has seen yet. Explore it to find the enemy, Goats, Coins and Ruins." *More:* "Once seen, land stays shown under the Fog of War."
 1. "Defeat the enemy: they're out when they have no units, Town Centers or Castles. The checklist shows a good opening." *More:* "Other games can be won by keeping a Wonder standing for 15 days, or by score at a time limit. Each civilization has its own hero, unique unit and bonuses: see the Library."
 2. After that, advisor tips (§6) only, plus a line at each milestone.
 

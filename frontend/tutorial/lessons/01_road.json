@@ -25,23 +25,18 @@
     {"id": "end_turn", "basic": true, "marks": [{"control": "end_turn"}],
      "line": "Press **End Turn** when you're done. The others move, then a new day starts.",
      "until": {"round": 2}},
-    {"id": "fog", "when": {"round": 2},
-     "line": "Black is unexplored. The grey haze is Fog of War: you see the land, not who stands on it."},
-    {"id": "hill", "marks": [{"tiles": [[12, 2], [12, 3]]}],
-     "line": "Hills add sight, mountains more. Move a unit onto the hill.",
-     "until": {"on_tiles": [[11, 2], [12, 2], [13, 2], [14, 2], [11, 3], [12, 3], [13, 3], [14, 3], [13, 4]]}},
     {"id": "chinon", "marks": [{"tiles": [[20, 6], [20, 5]]}],
      "line": "Now bring Joan to Chinon, at the end of the road.",
      "until": {"objective": 0}}
   ],
   "reactive": [
-    {"id": "pickup", "when": {"in_sight": "pickup"},
+    {"id": "pickup", "when": {"all": [{"event": "cmd:Wait"}, {"in_sight": "pickup"}]}, "marks": [{"tiles": [[6, 4], [13, 7]]}],
      "line": "Stop on a Goat for 100 food, or on Coins for 100 gold."},
-    {"id": "ruin", "when": {"in_sight": "ruin"},
+    {"id": "ruin", "when": {"all": [{"round": 2}, {"in_sight": "ruin"}]}, "marks": [{"tiles": [[12, 3]]}],
      "line": "Ruins hold a random reward, or a surprise. Stop a unit on one to explore it."},
     {"id": "ruin_done", "when": {"event": "message:RuinExplored"}, "marks": [{"control": "log"}],
      "line": "What the Ruin held is in the message log."},
-    {"id": "river", "when": {"in_sight": "river"},
+    {"id": "river", "when": {"all": [{"round": 2}, {"in_sight": "river"}]},
      "line": "Rivers can be crossed only at fords and bridges."}
   ]
 }

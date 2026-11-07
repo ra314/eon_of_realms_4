@@ -1,6 +1,8 @@
 extends Node2D
-## Map features, buildings and move/target highlights, drawn above the terrain; unit nodes are
-## children, so they draw on top. Rebuilt from each view the engine returns.
+## Map features and buildings, drawn above the terrain; unit nodes are children, so they draw on
+## top. Move/target highlights, hover and selection go on `overlay`, which draws above the fog, so
+## a unit's options show even on Blackmap (as outlines, without the terrain). Rebuilt from each
+## view the engine returns.
 
 const UnitNode := preload("res://frontend/game/unit_node.gd")
 const T := Art.TILE
@@ -22,6 +24,14 @@ var flash_alpha := 0.0:
 		flash_alpha = a
 		queue_redraw()
 var _flash_tween: Tween
+## Above the fog layer (z_index), for what the player must see to click.
+var overlay := Node2D.new()
+
+
+func _ready() -> void:
+	overlay.z_index = 1
+	overlay.draw.connect(_draw_overlay)
+	add_child(overlay)
 
 
 static func key(x, y) -> String:
@@ -80,6 +90,7 @@ func flash(tiles: Array, color: Color) -> void:
 
 
 func _draw() -> void:
+	overlay.queue_redraw()
 	if view.is_empty():
 		return
 	var font := ThemeDB.fallback_font
@@ -95,21 +106,26 @@ func _draw() -> void:
 		_building(b, font)
 	for p in view.white_flags + view.mill_flags:
 		_feature(Art.feature_texture("Flag"), p[0], p[1], 0.6)
+
+
+func _draw_overlay() -> void:
+	if view.is_empty():
+		return
 	for k in highlights:
 		var xy: PackedStringArray = k.split(",")
 		var r := Rect2(int(xy[0]) * T, int(xy[1]) * T, T, T).grow(-2)
 		var c: Color = highlights[k]
-		draw_rect(r, Color(c, 0.35))
-		draw_rect(r, Color(c, 0.9), false, 2.0)
+		overlay.draw_rect(r, Color(c, 0.35))
+		overlay.draw_rect(r, Color(c, 0.9), false, 2.0)
 	if flash_alpha > 0.0:
 		for t in flash_tiles:
 			var r := Rect2(int(t[0]) * T, int(t[1]) * T, T, T).grow(-2)
-			draw_rect(r, Color(flash_color, 0.3 * flash_alpha))
-			draw_rect(r, Color(flash_color, 0.8 * flash_alpha), false, 2.0)
+			overlay.draw_rect(r, Color(flash_color, 0.3 * flash_alpha))
+			overlay.draw_rect(r, Color(flash_color, 0.8 * flash_alpha), false, 2.0)
 	if hover_tile.x >= 0:
-		draw_rect(Rect2(hover_tile * T, Vector2(T, T)), Color(1, 1, 1, 0.5), false, 2.0)
+		overlay.draw_rect(Rect2(hover_tile * T, Vector2(T, T)), Color(1, 1, 1, 0.5), false, 2.0)
 	if selected_tile.x >= 0:
-		draw_rect(Rect2(selected_tile * T, Vector2(T, T)).grow(-1), Color("ffd84a"), false, 3.0)
+		overlay.draw_rect(Rect2(selected_tile * T, Vector2(T, T)).grow(-1), Color("ffd84a"), false, 3.0)
 
 
 func _feature(tex: Texture2D, x, y, scale: float) -> void:

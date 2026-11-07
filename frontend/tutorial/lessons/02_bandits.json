@@ -1,5 +1,8 @@
 {
   "steps": [
+    {"id": "fog",
+     "line": "The grey haze is Fog of War: you see the land, but not who stands on it. Each unit sees a few tiles around it.",
+     "more": ["Hills add sight, mountains more.", "Bandits may be waiting in the haze."]},
     {"id": "attack", "marks": [{"tiles": [[3, 6], [6, 6]]}],
      "line": "Move a soldier next to an enemy and it turns red. Diagonals don't count.",
      "until": {"event": "preview"},

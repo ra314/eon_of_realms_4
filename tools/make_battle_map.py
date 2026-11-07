@@ -31,7 +31,8 @@ well both formations fit (the summed distance of units from their slots), worst 
 
 Shipped maps: germania_battle (BASE Maps/germania.txt, 13 11 12 24), holdout_battle (BASE
 Maps/holdout_full.txt, --spawns; that is `cargo run -p aok-engine --example gen_map -- 27102
-RiverValleys 36 36 OUT`) and a battle map per original map but the set pieces (--spawns).
+RiverValleys 36 36 OUT`). A battle map per original map but the set pieces (--spawns) was made
+for runs/selfplay2 on 2026-10-28 and deleted on 2026-11-07, unused by any current model.
 """
 import itertools, json, sys
 from collections import deque

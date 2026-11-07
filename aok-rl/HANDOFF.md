@@ -16,6 +16,8 @@ Three specialist models, each trained until it reaches its target on its own ben
 | 1 | Every other original map (`is_legacy`), **full games only (no battle maps)**, 1v1; every age, victory, fog and match option | **Stopped 2026-10-31 15:00 at 1637 (best reading), 1600 confirmed; below** |
 | 3 | Generated maps; River Valleys seed 27102 (`Maps/holdout_full.txt`, `Maps/holdout_battle.txt`) is the holdout and never trained on | Not started |
 
+Model 1's best checkpoint (1718) and how to train it again: `aok-rl/recipes/model1/README.md`.
+
 ## Model 1, 2026-11-02: longer games on four maps, quick readings (the user's call)
 
 The user chose option (b) below and asked for a cheaper benchmark between saves:

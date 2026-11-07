@@ -54,38 +54,19 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 62);
+    assert_eq!(MAPS.len(), 39);
     let new: Vec<&str> = MAPS
         .values()
         .filter(|m| !m.legacy && !m.id.as_str().starts_with("tutorial/"))
         .map(|m| m.id.as_str())
         .collect();
-    // Besides bastion, proving_grounds and the holdout maps: a battle map per original map
-    // (tools/make_battle_map.py), except the set pieces, which are battles already.
-    let set_pieces = ["agincourt", "hannibals_crossing", "hastings"];
-    let battles: Vec<&str> = new
-        .iter()
-        .copied()
-        .filter(|id| id.ends_with("_battle"))
-        .collect();
-    let others: Vec<&str> = new
-        .iter()
-        .copied()
-        .filter(|id| !id.ends_with("_battle"))
-        .collect();
-    assert_eq!(others, ["bastion", "holdout_full", "proving_grounds"]);
-    let originals: Vec<String> = MAPS
-        .values()
-        .filter(|m| m.legacy && !set_pieces.contains(&m.id.as_str()))
-        .map(|m| format!("{}_battle", m.id))
-        .collect();
-    let mut want: Vec<&str> = originals
-        .iter()
-        .map(String::as_str)
-        .chain(["holdout_battle"])
-        .collect();
-    want.sort();
-    assert_eq!(battles, want);
+    // Besides bastion and proving_grounds: the RL benchmark's battle maps (germania_battle,
+    // holdout_battle) and the holdout full game. The other battle maps were deleted on
+    // 2026-11-07: no current model trains on them.
+    assert_eq!(
+        new,
+        ["bastion", "germania_battle", "holdout_battle", "holdout_full", "proving_grounds"]
+    );
 }
 
 #[test]

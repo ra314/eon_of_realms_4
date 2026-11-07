@@ -31,6 +31,7 @@ category, and on the holdout maps alone, each with a 95% interval from resamplin
 from __future__ import annotations
 
 import argparse
+import functools
 import itertools
 import json
 import math
@@ -50,8 +51,82 @@ HOLDOUT = {"holdout_battle", "holdout_full"}
 # The original game's set pieces: armies already placed, played as they are (`--scenarios setpiece`).
 SET_PIECES = ("agincourt", "hastings", "hannibals_crossing")
 AGES = ("dark", "feudal", "castle", "imperial")
+VICTORIES = ("conquest", "wonder", "time_limit")
 
 
+@functools.cache
+def legacy_maps() -> tuple[str, ...]:
+    """Model 1's maps: the original game's (`is_legacy`) other than the set pieces, as full games."""
+    d = default_maps_dir()
+    names = sorted(f[:-4] for f in os.listdir(d) if f.endswith(".txt"))
+    return tuple(n for n in names if n not in SET_PIECES
+                 and json.load(open(os.path.join(d, f"{n}.txt"))).get("is_legacy"))
+
+
+# Model 1's round limit: 150, and longer on the maps where games often reach it (raised on
+# 2026-11-02 from 150; their scenario names end `/rROUNDS`, so games at the old limit stay apart).
+LEGACY_ROUNDS = 150
+LONG_MAPS = {"archipelago_large": 250, "bridges_large": 250, "corner_kingdoms": 250, "desertstrife": 250}
+
+
+def legacy_rounds(map_name: str) -> int:
+    return LONG_MAPS.get(map_name, LEGACY_ROUNDS)
+
+
+# The match settings model 1 trains with each drawn per episode (env `random_options`).
+OPTIONS = ("heroes", "specials", "garrison", "fire", "walls", "wrap", "convert")
+
+
+def legacy_scenario(name: str) -> dict:
+    """The settings of a model 1 scenario, from its name:
+    `legacy:MAP@AGE/fog|nofog/VICTORY/OPTION+OPTION...` (or `none`), then `/rROUNDS` for a
+    round limit other than 150."""
+    m, rest = name.removeprefix("legacy:").split("@")
+    age, fog, victory, opts, *limit = rest.split("/")
+    on = set() if opts == "none" else set(opts.split("+"))
+    rounds = int(limit[0].removeprefix("r")) if limit else LEGACY_ROUNDS
+    return {"category": "legacy", "map": m, "age": age, "max_rounds": rounds,
+            "fog": "on" if fog == "fog" else "off", "victory": victory, "civs": [],
+            "heroes": "heroes" in on, "civ_specials": "specials" in on,
+            "options": ",".join(o for o in OPTIONS[2:] if o in on)}
+
+
+def legacy_random(n: int, seed: int, maps: list[str] | None = None) -> list[str]:
+    """`n` model 1 scenarios drawn uniformly at random from every legacy map (or only `maps`),
+    age, fog setting, victory and match option (`--scenarios legacy:N:SEED[:MAP+MAP...]`); each
+    rating draws its own, so the model is never tuned to a fixed set."""
+    rng = random.Random(seed)
+    pool = tuple(maps) if maps else legacy_maps()
+    out = []
+    while len(out) < n:
+        opts = "+".join(o for o in OPTIONS if rng.random() < 0.5) or "none"
+        m = rng.choice(pool)
+        name = (f"legacy:{m}@{rng.choice(AGES)}/{rng.choice(('fog', 'nofog'))}"
+                f"/{rng.choice(VICTORIES)}/{opts}")
+        if legacy_rounds(m) != LEGACY_ROUNDS:
+            name += f"/r{legacy_rounds(m)}"
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def parse_draw(spec: str) -> tuple[int, int, list[str] | None]:
+    """`legacy:N:SEED[:MAP+MAP...]` -> legacy_random's arguments."""
+    _, n, seed, *maps = spec.split(":")
+    return int(n), int(seed), maps[0].split("+") if maps else None
+
+
+def current(g: dict) -> bool:
+    """A game played at its map's round limit now (legacy games at a limit since raised are not)."""
+    return g.get("category") != "legacy" or (
+        legacy_scenario(g["scenario"])["max_rounds"] == legacy_rounds(g["map"]))
+
+
+def scenario(name: str) -> dict:
+    return legacy_scenario(name) if name.startswith("legacy:") else scenario(name)
+
+
+@functools.cache
 def scenarios() -> dict[str, dict]:
     """Name -> settings. Each has `category`, `map` and the env config."""
     out = {}
@@ -111,24 +186,28 @@ def config(s: dict, a: str, b: str, side: int, first: bool, spec: dict | None = 
     fixed = fixed_positions(s["map"])
     # The first agent seat's start: `a`'s side, or with `b` in seat 0, the other one.
     pos = side if me == 0 or not rl else 1 - side
-    c = {"seats": seats, "maps": [s["map"]], "age": s["age"], "victory": "conquest",
+    c = {"seats": seats, "maps": [s["map"]], "age": s["age"], "victory": s.get("victory", "conquest"),
          "max_rounds": s["max_rounds"], "fog_of_war": s["fog"], "blackmap": s["fog"],
          "civs": s.get("civs", ["FRANKS", "FRANKS"]), "shuffle_seats": False,
+         "heroes": s.get("heroes", True), "civ_specials": s.get("civ_specials", True),
+         "options": s.get("options", ""),
          "agent_position": pos if two and not fixed else None}
     if fixed:
         c["first_seat"] = me if first else 1 - me
     if spec is None:  # a scripted player, as the agent seat's expert
-        c.update(expert=a.removeprefix("ai:"), obs_version=2, score_globals=True, mode_globals=True)
+        c.update(expert=a.removeprefix("ai:"), obs_version=2, score_globals=True, mode_globals=True,
+                 option_globals=True)
     else:  # a checkpoint: the observations it was trained on
         c.update(obs_version=spec.get("version", 1), obs_size=spec.get("size", 32),
-                 score_globals=bool(spec.get("score_globals")), mode_globals=bool(spec.get("mode_globals")))
+                 score_globals=bool(spec.get("score_globals")), mode_globals=bool(spec.get("mode_globals")),
+                 option_globals=bool(spec.get("option_globals")))
     return c
 
 
 def play_item(item) -> list[dict]:
     """All games of one scenario and pair: seeds × sides × turn orders."""
     name, a, b, seeds, base = item
-    s = scenarios()[name]
+    s = scenario(name)
     games = []
     for side, first in mirrors(s["map"]):
         # Two-start maps fix the side; on others the side's games take other seeds.
@@ -170,7 +249,7 @@ def play_policy_item(item) -> list[dict]:
             nets[b].eval()
             if nets[b].spec != net.spec:
                 raise ValueError(f"{b} takes other observations than {policy_name(path)}")
-    s = scenarios()[name]
+    s = scenario(name)
     a = policy_name(path)
     parts = []  # (env, opponent, side, first, results)
     for b in opponents:
@@ -224,19 +303,21 @@ def cmd_play(args) -> None:
         have = {key(json.loads(l)) for l in open(args.out) if l.strip()}
     # An entry is a category ("setpiece") or a category and map ("setpiece:agincourt").
     wanted = args.scenarios.split(",")
+    # "legacy:N:SEED[:MAP+MAP...]": N of model 1's scenarios drawn at random (legacy_random).
+    drawn = [n for w in wanted if w.startswith("legacy:") for n in legacy_random(*parse_draw(w))]
     names = [n for n in scenarios() if n.split(":")[0] in wanted
              or f"{scenarios()[n]['category']}:{scenarios()[n]['map']}" in wanted
-             or not args.scenarios and scenarios()[n]["category"] != "setpiece"]
+             or not args.scenarios and scenarios()[n]["category"] != "setpiece"] + drawn
     if args.no_holdout:
-        names = [n for n in names if scenarios()[n]["map"] not in HOLDOUT]
+        names = [n for n in names if scenario(n)["map"] not in HOLDOUT]
     if args.holdout_only:
-        names = [n for n in names if scenarios()[n]["map"] in HOLDOUT]
+        names = [n for n in names if scenario(n)["map"] in HOLDOUT]
     items = []
     for name in (names if not args.no_scripted else []):
         for a, b in itertools.combinations(args.players, 2):
             seeds = list(range(args.seeds))
             want = [(name, a, b, args.seed + i, side + 1, first) for i in seeds
-                    for side, first in mirrors(scenarios()[name]["map"])]
+                    for side, first in mirrors(scenario(name)["map"])]
             if all(w in have for w in want):
                 continue
             items.append((name, a, b, seeds, args.seed))
@@ -251,7 +332,7 @@ def cmd_play(args) -> None:
                 opps = [b for b in args.players + list(refs) if not all(
                     (name, a, b, args.seed + lo + i, side + 1, first) in have
                     for i in range(n)
-                    for side, first in mirrors(scenarios()[name]["map"], args.policy_side))]
+                    for side, first in mirrors(scenario(name)["map"], args.policy_side))]
                 if opps:
                     pitems.append((name, path, opps, list(range(n)), args.seed + lo, args.device, refs,
                                    args.policy_side))
@@ -382,7 +463,8 @@ def main(argv=None):
     q.add_argument("--seeds", type=int, default=6, help="seeds per scenario and pair; 4 games each")
     q.add_argument("--seed", type=int, default=1000, help="the first seed")
     q.add_argument("--scenarios", default="",
-                   help="categories to play (default all), e.g. combat,full; or one map's, e.g. setpiece:agincourt")
+                   help="categories to play (default all), e.g. combat,full; or one map's, e.g. setpiece:agincourt; "
+                        "or legacy:N:SEED[:MAP+MAP], N of model 1's scenarios drawn at random")
     q.add_argument("--workers", type=int, default=os.cpu_count() or 4)
     q.add_argument("--policies", type=lambda s: s.split(","), default=[], help="checkpoint paths")
     q.add_argument("--policy-workers", type=int, default=4, help="threads playing checkpoints (one GPU context)")

@@ -1,4 +1,4 @@
-# Handoff: RL training state (2026-10-28 14:40 AEDT)
+# Handoff: RL training state (2026-10-31 15:00 AEDT)
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 
@@ -12,9 +12,107 @@ Three specialist models, each trained until it reaches its target on its own ben
 
 | Model | Maps | Status |
 |---|---|---|
-| 2 | The original set pieces, as placed: Agincourt, Hastings, Hannibal's Crossing; every starting age; fog on and off | **In progress: one model per set piece, below** |
-| 1 | Every other original map (`is_legacy`), as battle maps and full games; every starting age and victory condition | Not started |
+| 2 | The original set pieces, as placed: Agincourt, Hastings, Hannibal's Crossing; every starting age; fog on and off | Done except Hannibal's Crossing elephants (1380, on hold): Agincourt 2015, Hastings 2027, Hannibal camp 2024 |
+| 1 | Every other original map (`is_legacy`), **full games only (no battle maps)**, 1v1; every age, victory, fog and match option | **Stopped 2026-10-31 15:00 at 1637 (best reading), 1600 confirmed; below** |
 | 3 | Generated maps; River Valleys seed 27102 (`Maps/holdout_full.txt`, `Maps/holdout_battle.txt`) is the holdout and never trained on | Not started |
+
+## Model 1, 2026-11-02: longer games on four maps, quick readings (the user's call)
+
+The user chose option (b) below and asked for a cheaper benchmark between saves:
+- **Round limit 250** (was 150) on Corner Kingdoms, Bridges Large, Archipelago Large and Desertstrife (the maps whose games reached the limit most: 22–47% of the model's rating games). Env `map_max_rounds` (one limit per `maps` entry, 0 = `max_rounds`; a time limit is decided at that round too), ppo `--map-max-rounds`, test `each_map_can_have_its_own_round_limit`. Benchmark: `benchmark.LONG_MAPS`; those maps' legacy scenario names end `/r250`, so cached 150-round games never mix in, and `benchmark.current(g)` drops the old ones from every rating in the driver. Reward paces unchanged.
+- **Scripted AIs re-rated** on those maps' scenarios of `legacy:384:1` (`runs/benchmark/legacy_rate_long.sh`, CPU, ~1 h, `legacy_rate_long.log`); the file before is `legacy_games.before-r250.jsonl`.
+- **Quick readings** (driver.json `"quick": {"sample": 48}`): the baseline and every 25-update reading play one seed of 48 freshly drawn scenarios against the nine scripted AIs only (no reference checkpoints). Only a quick reading at the save mark (bar + 50) earns the full rating (96 scenarios with the references, line `FULL update`) and its confirmation, and only those decide a save. Patience counts quick readings. The old driver is `runs/drivers/driver.before-quick.py`.
+- The references (1405, 1486, 1600) keep their ratings from the 150-round benchmark: slightly off scale on the long maps.
+- Started by `runs/drivers/model1_r250_start.sh` (waits for the scripted re-rating, then resumes the league from update 150).
+- **Result: collapsed; stopped 2026-11-02 15:47.** Quick readings: start 1612, u150 1625, u175 1588, u200 1566, u225 1596, u250 1551, u275 1498 (±21 each). Quick readings took 14–35 min (full ones 1.5–2 h). Entropy fell 1.43 → 0.91; training win rate 73% → 49% while the sampler (power 2) put ~60% of the weight on Ave Hard and Attila Hard; the 250-round games left ~1.4 finished games per update. Nothing saved; best checkpoints unchanged. Proposed next (not yet agreed): restart from `model1-fine-u00050-elo1600` with more games per update (48 envs or longer updates) and `power` 1.
+- **`runs/model1-league2`** (user's go-ahead): from `model1-fine-u00050-elo1600`, 48 envs, `power` 1, otherwise as above. Started 16:06, stopped 18:20 at update 100 (u100 never rated): quick readings start 1611, u25 1555, u50 1547, u75 1513. Entropy held (1.50 → 1.43; 1.15 at u100), ~5 finished games per update, losses spread over every opponent and map type from the first 25 updates. Suspected: lr 3e-5 too high from this checkpoint; also possible, the round feature (round / limit) on the long maps changed under the network. Proposed next (asked, not answered): same from 1600 at lr 1e-5.
+- **`runs/model1-league3` (2026-11-02 19:51, running): the fix.** From `model1-fine-u00050-elo1600`, 96 envs, `--train-fraction 0.5`, lr 1e-5, `--critic-warmup 25`, `power` 1. Quick readings: start 1612, u25 1583 (policy unchanged), u50 1597, u75 1646, u100 1676 (full 1645 ± 12, no save), u125 1683 (full 1697 ± 13, confirmed **1718 ± 10**: saved `runs/saved/model1-league3-u00125-elo1718.pt`, 2026-11-03 04:59; bar now 1718). KL per update ~0.001–0.003 (was ~0.008 at lr 3e-5), entropy 1.55–1.74. A full rating plus confirmation took ~4 h of the GPU (games against the reference checkpoints dominate).
+  Then: u150 1681, u175 1712, u200 1685, u225 1671, **u250 1531**; entropy slid 1.75 (u150) → 1.03 (u250) → 0.93 (u275), training win rate 82% → 59%. Stopped 2026-11-03 09:12 at update ~275. Then restarted (user's go-ahead; the user also said not to wait for approval before pivoting during training):
+- **`runs/model1-league4`** (2026-11-03 09:39): from `runs/saved/model1-league3-u00125-elo1718.pt`, `--ent-coef` 0.003, `--critic-warmup` 10, the 1718 checkpoint added to `--pool-add` and to the references (bar 1718); otherwise as league3.
+  Quick readings: start 1710, u25 1687, u50 1688, u75 1672, u100 1648; entropy held 1.55–1.67 throughout (the higher bonus stopped the narrowing) but the rating drifted down slowly. Stopped 12:45 at u~100.
+- **`runs/model1-league5`** (2026-11-03 12:45, my call): as league4 with `--train-fraction 1.0` (learn from all ~12k decisions per update: less gradient noise, ~1.5× time per update). No anchor (LEARNINGS: an anchor held model 2 back).
+  Quick readings: start 1717, u25 1694, u50 1663; entropy rose 1.69 → 1.85; ~50 s per update. Training games after u25: 76–96% won against every scripted AI, 52% in self-play (only 9% of finished games). Stopped 14:47.
+- **`runs/model1-league6`** (2026-11-03 14:47, my call): as league5 but training opponents only `self,ai:attila:medium,ai:attila:hard,ai:ave:hard,ai:turtle:hard` (ratings still against all nine) and `--ent-coef` 0.002. Reason: from 1718, games the model wins 80–95% of teach little; self-play and the Hard AIs carry the signal.
+  Quick readings: start 1717, u25 1689, u50 1666. Stopped 16:40.
+- **Diagnosis across league4–6** (all from the 1718 checkpoint, games against the scripted AIs): on the four long maps the start won 85% / drew 4% / lost 12%; checkpoints from u50 on won 65% / **drew 22%** / lost 13%. Other maps barely moved (0.843 → 0.829). Training turns long-map wins into round-limit draws. Likely cause: `--gamma 0.999` over ~2,500 decisions per long game discounts the final result to ~8% at the start, while the score reward (taken back only at the end, equally discounted) is collected along the way, so holding a score lead counts about as much as winning.
+- **`runs/model1-league7`** (2026-11-03 16:41, my call): league4's settings (all nine opponents, `--train-fraction 0.5`, `--ent-coef` 0.003, lr 1e-5) with **`--gamma 0.9997`** (horizon ~3,300 decisions) and `--critic-warmup` 25 (new gamma, new value scale).
+  Result: u25 (policy unchanged) 1714, long-map draws 4%; **u50 1645, long-map draws 28%**, other maps 0.86 → 0.81. Gamma was not the cause. Stopped 18:13.
+- **`runs/model1-league8`** (2026-11-03 18:13, my call): league4's settings (gamma back to 0.999) with **`--draw-reward -0.5`** (a draw now costs as much as the latest loss; it was 0 against −1…−0.5 for losses, so stalling to the limit was the safe choice) and `--critic-warmup` 25 (the value scale changes).
+  Result: u25 (unchanged) 1692, **u50 1659, long-map draws 29%, losses 18%**. The draw penalty did not stop it either. Stopped 19:45.
+- **Root cause (2026-11-03 19:45):** every rating draw was a conquest game at round 250, but no training game on a long map ever reached 250 rounds or drew (league8: mean 56 rounds, longest 122; league3: longest 250, no draws). The driver restarts the PPO process every `eval_every` updates and `ppo.py` starts from `env.reset()`, so games still in progress are dropped; with 128 decisions per environment per update a 25-update segment gives a game at most ~3,200 decisions, while a long-map game takes ~2,500–5,000. Training never sees how long games end, so long-map play drifts unchecked (the value of late positions is only ever bootstrapped).
+- **`runs/model1-league9`** (2026-11-03 19:46, my call): league4's settings (draw reward 0, gamma 0.999) with **`--envs 48 --steps 256`** (same 12,288 decisions per update) and driver **`eval_every` 50** (`window` 50): ~12,800 decisions per game per segment, 4× more. Proper fix still to do: carry games across PPO restarts, or run PPO as one process with ratings in between.
+  Result: long-map training games now reach 250 rounds (11 of 56 ≥ 200, 5 draws), but **u50 1633**, long-map draws 27%, other maps 0.85 → 0.80. Stopped 20:48. Re-reading league3's checkpoints: their long-map draw share swung 0–23% while climbing, so the draws are noisy and not the main cause; the drop from 1718 is broad. Conclusion: this PPO recipe plateaus at ~1700 (league3 u125–u225 quick 1670–1712); restarts from 1718 lose ~50–80 within 50 updates whatever the setting.
+- **`runs/model1-league10`** (2026-11-03 20:49, my call): league9 with lr **5e-6**, the last cheap lever. Bigger options were put to the user.
+- **Games carried over PPO restarts (2026-11-03 21:40, user's go-ahead), in use from the next PPO start.** `Env` records each episode's seed, map entry and actions; `Env::snapshot`/`replay` (as the game's own saves replay their action log; the entry is pinned so new map weights do not change the game; a hash of the whole `GameState` checks the replay), `VecEnv::snapshot`/`restore`, Python `VecEnv`/`MultiEnv` `snapshot()`/`restore()`. `ppo.py` saves the games under way in `last.pt` (`games`) and `--resume` continues them in environments with the same opponent, keeping learner seat and pool opponent (`--fresh-games` to start over). Also fixed: every restart used the same environment seed and Python RNG, so each segment began with the same games; seeds now include the resumed update. Test `an_episode_replays_from_its_snapshot` (scripted and self-play, random options, long-map limit, map weights changed); Python round trip: 12 of 12 games restored in 0.3 s, observations identical.
+- **league10 result** (stopped 2026-11-04 01:50, GPU left idle): quick readings start 1713, u50 1689, u100 1662, u150 1693, u200 1673, **u250 1606**. Games carried over from u100 on (resumed 38, 36, 34, 30 of 48; no replay failed). Long maps recovered (0.73 → 0.85 by u200, draws 25% → 1–15%) but the other maps eased 0.85 → 0.81 and then fell (u250 0.76) as entropy dropped 1.85 → 1.38. **Conclusion: with this network, PPO from 1718 holds at best ~1680 and then slides; the cheap settings are exhausted.** Options put to the user: (1) a larger network distilled from the 1718 model, then fine-tuned with lr 5e-6 and carried-over games; (2) park model 1 at 1718 and move to model 3 or the Hannibal elephants. Waiting for their pick.
+- **`runs/model1-ck` (2026-11-04, user's request): Corner Kingdoms only.** From a copy of the 1718 checkpoint (`runs/model1-ck/start-elo1718.pt`), league10's settings with `--maps corner_kingdoms` (round limit 250). Rated on Corner Kingdoms draws only (driver `maps`; `legacy:N:SEED:MAP+MAP` in benchmark), scripted AIs fixed from their Corner Kingdoms games (Attila Hard 1493 … Turtle Easy 1306). Quick readings: start 1566, u50 1569, u100 1546; training draws 16% → 28%, entropy ~2.0. Stopped 2026-11-04 ~12:40 by the user before u150. One map alone did not lift the model on that map within 100 updates.
+- **Speed (2026-11-02 evening).** Measured at model 1's settings (scratchpad benchmarks): learning is ~80% of the cost of a game (0.70 ms per decision per epoch at minibatch 256, 3 epochs; minibatch 512 needs 12 GB, 1024 runs out of memory; padding boards to repeat shapes, `cudnn.benchmark` and channels_last gave nothing), network inference 0.41 ms per decision (linear in batch size from 48), game step 0.26 ms per decision. Changes: `MultiEnv` steps its parts (one per opponent) on threads at once (game step 2× faster); ppo `--train-fraction F` learns from a random share F of each update's decisions (advantages over all of them). Timed: 96 envs at F 0.5 = 22.5 s per update (12.2k decisions played, 6.1k learned) against ~17.5 s for 48 envs at F 1, so twice the games per update for +30% time. `aokrl/lr_bandit.py` (`--lr-arms`, LRRL, arXiv:2410.12598) is in ppo but unused: a simulation at our effect sizes showed it cannot tell the rates apart from ~25 game results per round.
+
+## Model 1: where it stands (2026-10-31 15:00, stopped at the user's request)
+
+Nothing is running; the GPU is free. Training was stopped during league update 125 → 150 (`runs/model1-league/train/last.pt` is update 150, trained but never rated).
+
+### Progress (legacy Elo, Ave Hard fixed at 1500; target 2000)
+
+| Phase (run) | Settings | Readings (25-update steps) | Best confirmed / saved |
+|---|---|---|---|
+| Behaviour clone (`runs/model1/bc.pt`) | 829k decisions, 8 epochs, held-out expert match 50.6% | 1139 | — |
+| Fast phase (`runs/model1`) | lr 1e-4, entropy 0.003, adaptive sampler | 1198, 1409, 1308 | `model1-u00050-elo1405` |
+| Fine-tune (`runs/model1-fine`) | from 1405; lr 3e-5, entropy 0.001 | 1488, 1607, 1590, 1572 | `model1-fine-u00025-elo1486`, **`model1-fine-u00050-elo1600`** |
+| League (`runs/model1-league`) | from 1600; lr 3e-5, entropy 0.001, `sampling`, `power` 2, the three saved checkpoints in the pool (`--pool-add`) | baseline 1576, then 1609, 1623, 1628, 1618, **1637** (u125) | none (save mark 1650); u125 copied by hand to `runs/saved/model1-league-u00125-elo1637-unconfirmed.pt` |
+
+Scripted AIs on this suite: Attila Hard 1515, Ave Hard 1500, Attila Medium 1486, Ave Medium 1462, Turtle Hard 1397, Turtle Medium 1356, Attila Easy 1317, Ave Easy 1296, Turtle Easy 1222. So the model is ~120 above the best scripted AI and ~360 short of 2000.
+
+### To resume
+
+From `runs/`: `nohup ../.venv/bin/python -u drivers/driver.py 30 "$PWD/model1-league" >> model1-league/driver.log 2>&1 &` resumes the league from `train/last.pt` (update 150), after re-rating its start (cached games make that quicker; budget ~1–3 h for a baseline, since ratings with reference checkpoints are slow). Stop as in "Rules you must follow". Progress: `grep -E '^[0-9]{2}:[0-9]{2} (BASELINE|ELO|CONFIRM|SAVED|WEIGHTS)' runs/model1-league/driver.log | tail`.
+
+### Open decision for the user (asked 2026-10-31 12:06, not answered)
+
+The league climbs slowly (+60 in 125 updates). Rating games of the recent checkpoints against the scripted AIs (30.7k games, score 0.73) show the weakness is the long maps, not the settings:
+- Victory, age, fog and every option score 0.69–0.77 (options within ±0.02 of off).
+- Worst maps: Corner Kingdoms 0.48, Bridge 0.52, Bridges Large 0.58 (others ≥ 0.67). They are 13% of games but 29% of the points lost to the Easy AIs; the model still loses 16–18% to Easy AIs overall.
+- Draws at the 150-round limit: a quarter of Corner Kingdoms and a fifth of Archipelago Large games against Easy AIs. Bridge is outright losses (choke points), not draws.
+- Moving first 0.77, second 0.68.
+
+Options offered: (a) keep the league running to its patience stop; (b) raise the round limit on the largest maps (e.g. 250 for Corner Kingdoms, Archipelago Large, Bridges Large, Desertstrife), which changes the benchmark and needs those scripted ratings redone (CPU); (c) more games per update (more envs or a bigger update): each update now finishes only ~2 games, so the sampler and value function see little of the long maps.
+
+### Design (decided with the user, 2026-10-30)
+
+- **Full games only, 1v1**, on the 24 `is_legacy` maps other than the set pieces (`benchmark.legacy_maps()`); **no battle maps** (battles are model 2's). Multiplayer (3–4 players) discussed: later, as a fine-tune after 1v1 reaches 2000, with its own measure (Elo is two-player).
+- **Every setting, sampled:** 4 ages × fog on/off × conquest/wonder/time limit × heroes, civilization specials and the five match options (garrison, building attacks, TC walls, wrap, Joan's conversion) on/off: 73,728 combinations, so the env draws them per episode. Random events always on, bonus units off, random civilizations, 150 rounds.
+- **Rating on random samples (the user insists, against overfitting):** each rating draws its own 96 scenarios uniformly from the grid; never a fixed set.
+
+### Code (all uncommitted)
+
+- `aok-rl/src/env.rs`: `random_options` (comma list of `heroes,specials,garrison,fire,walls,wrap,convert`, each drawn on/off per episode; drawn only when listed, so fixed settings replay as before) and `option_globals`.
+- `aok-rl/src/encode.rs`: `OPTION_GLOBALS` = 7 globals (the options above), after the mode globals, when `Extras::option_globals`; `globals_len` now takes `Extras`. Off by default: older checkpoints see exactly what they did.
+- `aok-rl/src/python.rs`, `aok-gdext/src/rl.rs` (`RlSeatSpec.option_globals`, default false), `frontend.rs` test and `examples/rl_match.rs`: the new field.
+- Python: `model.EXTRAS` has `option_globals` (`fit_to_spec` widens with zero weights); `ppo.py` `--option-globals`, `--random-options`; `collect.py` the same; `bc.py` detects option globals from the shards; `evaluate.py` passes it through.
+- `aokrl/benchmark.py`: `legacy_maps()`, `OPTIONS`, `VICTORIES`, `legacy_scenario(name)` (names `legacy:MAP@AGE/fog|nofog/VICTORY/OPT+OPT|none` parse back), `legacy_random(n, seed)`, `scenario(name)` (any legacy name is valid), `--scenarios legacy:N:SEED`; `config()` passes victory, heroes, specials and options; `scenarios()` is cached.
+- `runs/drivers/driver.py`: suite `legacy` with `sample` (default 96): each `bench` call draws its own sample, seeded by crc32 of the checkpoint name and first seed (restarts reuse cached games); a confirmation adds a second draw; the scripted AIs' fixed ratings come from all their legacy games.
+- Checks run: cargo build, clippy (clean), `cargo test -p aok-rl` (21 pass), `tests/test_smoke.py`. `cargo fmt --check` flags code that was already there before these sessions (`env.rs`, `action.rs`, `tests/env.rs`, `aok-engine/tests/endgame.rs`), not the new code.
+
+### Data and files
+
+- Scripted ratings: `runs/benchmark/legacy_games.jsonl` (55,296 games on `legacy:384:1`, all 36 pairs, 1 seed; `legacy_rate.sh`, `legacy_rate.log`), `legacy_ratings.json`. Draws 3%; 90% of decisive games end by round 51 (Mongol Steppes) to 150 (Corner Kingdoms); age barely matters (92–103).
+- Reward paces per map (`--map-reward-rounds`, in `legacy_maps()` order, from those games): arabia 68, archipelago 110, archipelago_large 140, archipelago_small 98, asia_major 67, black_forest 121, bridge 121, bridges 130, bridges_large 141, brittania 70, castles 62, corner_kingdoms 150, crossroads 68, desertstrife 122, germania 61, high_pass 103, moats 96, mongol_steppes 51, nippon 68, oasis 97, ring 122, riverlands 92, scar 72, twin_peaks 95.
+- Demos: `runs/model1/demos` (44 shards; Attila Hard, Ave Hard, Attila Medium self-play, 200 games each, seeds 11–13; `runs/model1/collect.sh`). BC: `runs/model1/bc.pt` (= epoch 8), `bc-e4…e8.pt`, `bc.log`.
+- Runs: `runs/model1`, `runs/model1-fine`, `runs/model1-league`, each with `driver.json`, `train_args.json`, `references.json`, `driver.log`, `train.log`, `bench.jsonl`, `train/`.
+- Saved: `runs/saved/model1-u00050-elo1405.pt`, `model1-fine-u00025-elo1486.pt`, `model1-fine-u00050-elo1600.pt`, `model1-league-u00125-elo1637-unconfirmed.pt` (rows in `runs/saved/README.md` for the first three).
+- For the game's RL seat, model 1 entries in `Assets/rl_models/models.json` need `option_globals: true`. None added yet.
+
+### Costs on this suite
+
+- PPO: about 1 minute per update (24 envs, ~3,000 decisions, ~2 finished games).
+- A rating (96 scenarios, 1 seed, 4 mirrored games each): 18–80 minutes, longer with each reference checkpoint, since network-against-network games are slow and the GPU becomes the limit. A confirmation adds a second draw, and a baseline uses 2 seeds (1–3 h). Capping the reference opponents at the best two would bound this; offered to the user, not done.
+- A fresh draw re-rates a checkpoint 20–25 points off its saved rating (1405 → 1385, 1600 → 1576): scenario variance on top of the ±14.
+
+### Lessons (also in LEARNINGS.md "Model 1")
+
+- The recipe held: lr 1e-4 climbed fast then slid within 25 updates (entropy and fewer attacks); lr 3e-5 from the best checkpoint added ~200; the league is slower here than on Hastings.
+- Settings the network was told about (option globals) cost nothing: no setting is a weakness.
+- Long maps are the bottleneck: draws at the round limit and losses even to Easy AIs.
 
 ## Model 2: where it stands
 
@@ -99,12 +197,12 @@ What to watch for (from the previous model 2 attempts, before resting existed): 
 
 ## After model 2
 
-- **Model 1:** needs its own benchmark suite of original non-set-piece maps (every age and victory condition), the scripted AIs rated on it first (CPU, beside nothing on the GPU), reward paces from their game lengths, then BC from scripted games on those maps and PPO with `runs/drivers/driver.py`. `driver.py` supports the suites `holdout` and `setpiece`; model 1 needs a new suite in `aokrl/benchmark.py` (`scenarios()`) and in `driver.py` (`SUITE_ARGS`, `in_suite`). Discuss the suite with the user first: it will be large (27 maps × 4 ages × 3 victories × fog).
+- **Model 1:** see "Model 1: where it stands" at the top.
 - **Model 3:** the holdout's scripted ratings in `runs/benchmark/games.jsonl` predate resting; re-rate them (`python -m aokrl.benchmark play --out ../../runs/benchmark/games.jsonl --seeds 12 --holdout-only`, after moving the old holdout games aside) before using that suite.
 
 ## Uncommitted work
 
-Nothing from 2026-10-27/28 is committed. It includes: the threaded benchmark (GPU crash fix), weighted sampling and per-map fog, reward pace and weights in the env and `ppo.py`, the battle-map generator's `--spawns`, 24 new battle maps and the new holdouts, resting (§7.10), idle and unfinished pre-placed buildings and the Hannibal's Crossing change (§18 #33), the AI's `RESTING` feature and home fallback, `aok-sim/examples/rest_usage.rs`, `bc.py --holdout-shards`, and docs (REQUIREMENTS, ROM Findings, README, LEARNINGS, NETWORK). Tests, clippy and the formatter were clean when last run. Ask the user before committing. `runs/` (checkpoints, logs, drivers) is not tracked.
+Only model 1's work (2026-10-30/31) is uncommitted; everything earlier is in the last commit, a492486. Modified: `aok-rl/src/{env,encode,python}.rs`, `aok-gdext/src/{rl,frontend}.rs`, `aok-gdext/examples/rl_match.rs`, `aok-rl/python/aokrl/{benchmark,ppo,collect,bc,evaluate,model}.py`, `aok-rl/HANDOFF.md`, `aok-rl/LEARNINGS.md` (details under "Model 1: Code"). `runs/drivers/driver.py` (suite `legacy`) is in the untracked `runs/`. `aok-rl/tests/tmp_fairness.rs` is untracked and not from these sessions. Ask the user before committing.
 
 ## Other notes
 

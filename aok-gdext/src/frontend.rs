@@ -1258,6 +1258,7 @@ while line := f.readline():
             obs_version: 2,
             score_globals: true,
             mode_globals: true,
+            option_globals: false,
         };
         f.host_rl("python3", dir.to_str().unwrap(), &[spec])
             .unwrap();

@@ -38,6 +38,8 @@ pub struct RlSeatSpec {
     pub score_globals: bool,
     #[serde(default = "yes")]
     pub mode_globals: bool,
+    #[serde(default)]
+    pub option_globals: bool,
 }
 
 fn default_version() -> u8 {
@@ -106,6 +108,7 @@ impl RlLink {
                     extras: Extras {
                         score_globals: s.score_globals,
                         mode_globals: s.mode_globals,
+                        option_globals: s.option_globals,
                     },
                 };
                 let p = PlayerId(s.player);

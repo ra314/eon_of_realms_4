@@ -49,6 +49,7 @@ def main(argv=None):
     config = {"seats": ["agent", args.opponent], "max_rounds": args.max_rounds,
               "victory": args.victory, "age": args.age, "fog_of_war": args.fog, "blackmap": args.blackmap,
               "score_globals": bool(spec.get("score_globals")), "mode_globals": bool(spec.get("mode_globals")),
+              "option_globals": bool(spec.get("option_globals")),
               "obs_size": spec.get("size", 32), "obs_version": spec.get("version", 1 if net else 2)}
     if args.expert:
         config["expert"] = args.expert

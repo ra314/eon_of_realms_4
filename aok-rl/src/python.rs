@@ -101,6 +101,7 @@ impl VecEnv {
             extras: Extras {
                 score_globals: cfg.score_globals,
                 mode_globals: cfg.mode_globals,
+                option_globals: cfg.option_globals,
             },
             version: cfg.obs_version,
         })
@@ -136,6 +137,26 @@ impl VecEnv {
             .into_iter()
             .map(|s| step_dict(py, s, self.version))
             .collect()
+    }
+
+    /// Each environment's episode in progress, as JSON (a list with null between episodes):
+    /// `restore` on a new VecEnv with the same config replays and continues them.
+    fn snapshot(&self) -> String {
+        serde_json::to_string(&self.inner.snapshot()).expect("snapshots serialise")
+    }
+
+    /// Like `reset`, but environments given a snapshot (`snapshot`'s JSON) continue that episode.
+    /// Returns the observations and, per environment, None or why its replay failed (it then
+    /// started a new episode).
+    fn restore(&mut self, py: Python<'_>, snapshots: &str) -> PyResult<(Vec<PyObject>, Vec<Option<String>>)> {
+        let snaps: Vec<Option<crate::env::Snapshot>> =
+            serde_json::from_str(snapshots).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let (steps, errors) = py.allow_threads(|| self.inner.restore(&snaps)).map_err(err)?;
+        let obs = steps
+            .into_iter()
+            .map(|s| step_dict(py, s, self.version))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok((obs, errors))
     }
 
     /// The command behind an action of an environment's current decision, for debugging.

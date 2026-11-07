@@ -291,7 +291,7 @@ def load(path: str, device="cpu") -> tuple[nn.Module, dict[str, Any]]:
 
 
 # The optional global features, in the order they are appended (aok-rl/src/encode.rs).
-EXTRAS = ("score_globals", "mode_globals")
+EXTRAS = ("score_globals", "mode_globals", "option_globals")
 
 
 def fit_to_spec(model: Policy, spec: dict[str, Any]) -> Policy:

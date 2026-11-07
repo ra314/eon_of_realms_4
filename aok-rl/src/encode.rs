@@ -6,7 +6,8 @@
 //!   the network embeds (0 always means "nothing here" or "unknown").
 //! - `num`: numeric planes, `NUM_PLANES × size × size` bytes, 0–255 for 0–1.
 //! - `globals`: `GLOBALS` floats for the player as a whole, then `SCORE_GLOBALS` more with
-//!   `score_globals` on, then `MODE_GLOBALS` more with `mode_globals` on.
+//!   `score_globals` on, then `MODE_GLOBALS` more with `mode_globals` on, then `OPTION_GLOBALS`
+//!   more with `option_globals` on.
 //!
 //! The map sits in the top-left corner; tiles past its edge have `ON_MAP` = 0.
 //!
@@ -86,11 +87,17 @@ pub const SCORE_GLOBALS: usize = 10;
 /// the map's width and height in 64ths.
 pub const MODE_GLOBALS: usize = 7;
 
+/// Optional global features, appended after the mode features: the match options that change
+/// play (REQUIREMENTS.md §13.2). Heroes, civilization specials, garrison bonus, building
+/// attacks, Town Center walls, wrapping map, Joan's conversion.
+pub const OPTION_GLOBALS: usize = 7;
+
 /// The number of global features.
-pub fn globals_len(score_globals: bool, mode_globals: bool) -> usize {
+pub fn globals_len(extras: Extras) -> usize {
     GLOBALS
-        + if score_globals { SCORE_GLOBALS } else { 0 }
-        + if mode_globals { MODE_GLOBALS } else { 0 }
+        + if extras.score_globals { SCORE_GLOBALS } else { 0 }
+        + if extras.mode_globals { MODE_GLOBALS } else { 0 }
+        + if extras.option_globals { OPTION_GLOBALS } else { 0 }
 }
 
 /// Which optional features an observation has.
@@ -98,6 +105,7 @@ pub fn globals_len(score_globals: bool, mode_globals: bool) -> usize {
 pub struct Extras {
     pub score_globals: bool,
     pub mode_globals: bool,
+    pub option_globals: bool,
 }
 
 /// What an observation's arrays look like, for sizing a network (`spec()` in Python).
@@ -110,9 +118,11 @@ pub struct Spec {
     pub cat_planes: Vec<(&'static str, usize)>,
     pub num_planes: Vec<&'static str>,
     pub globals: usize,
-    /// The globals end with `SCORE_GLOBALS` score features, then `MODE_GLOBALS` mode features.
+    /// The globals end with `SCORE_GLOBALS` score features, then `MODE_GLOBALS` mode features,
+    /// then `OPTION_GLOBALS` option features.
     pub score_globals: bool,
     pub mode_globals: bool,
+    pub option_globals: bool,
     pub action_types: usize,
     pub action_items: usize,
     pub action_ints: usize,
@@ -139,9 +149,10 @@ impl Spec {
             } else {
                 NUM_PLANES.to_vec()
             },
-            globals: globals_len(extras.score_globals, extras.mode_globals),
+            globals: globals_len(extras),
             score_globals: extras.score_globals,
             mode_globals: extras.mode_globals,
+            option_globals: extras.option_globals,
             action_types: crate::action::ACTION_TYPES,
             action_items: crate::action::ACTION_ITEMS,
             action_ints: crate::action::ACTION_INTS,
@@ -354,6 +365,19 @@ fn all_globals(
             flag(c.blackmap),
             f32::from(map.width) / 64.0,
             f32::from(map.height) / 64.0,
+        ]);
+    }
+    if extras.option_globals {
+        let c = &belief.config;
+        let flag = |b: bool| if b { 1.0 } else { 0.0 };
+        globals.extend([
+            flag(c.heroes_enabled),
+            flag(c.civ_specials),
+            flag(c.garrison_bonus),
+            flag(c.building_attacks),
+            flag(c.tc_walls),
+            flag(c.wrap_map),
+            flag(c.hero_conversion),
         ]);
     }
     globals

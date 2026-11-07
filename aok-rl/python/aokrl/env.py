@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import _env
@@ -48,6 +49,17 @@ class VecEnv:
     def step(self, actions) -> list[dict[str, Any]]:
         return self._inner.step([int(a) for a in actions])
 
+    def snapshot(self) -> list[dict | None]:
+        """Each environment's episode in progress (seed, map entry, actions, a state check), or
+        None between episodes: `restore` on a VecEnv with the same config continues them."""
+        return json.loads(self._inner.snapshot())
+
+    def restore(self, snapshots: list[dict | None]) -> tuple[list[dict[str, Any]], list[str | None]]:
+        """Like `reset`, but an environment given a snapshot replays that episode and continues
+        it. Returns the observations and, per environment, None or why its replay failed (it
+        then started a new episode)."""
+        return self._inner.restore(json.dumps(snapshots))
+
     def describe(self, env: int, action: int) -> str:
         """The command behind an action of an environment's current decision."""
         return self._inner.describe(env, action)
@@ -66,16 +78,35 @@ class MultiEnv:
         self.num_envs = sum(p.num_envs for p in self.parts)
         # The part and local index of each environment.
         self.index = [(k, i) for k, p in enumerate(self.parts) for i in range(p.num_envs)]
+        self._pool = ThreadPoolExecutor(len(self.parts))
 
     def reset(self) -> list[dict[str, Any]]:
-        return [o for p in self.parts for o in p.reset()]
+        return [o for j in [self._pool.submit(p.reset) for p in self.parts] for o in j.result()]
+
+    def snapshot(self) -> list[dict | None]:
+        return [s for p in self.parts for s in p.snapshot()]
+
+    def restore(self, snapshots: list[dict | None]) -> tuple[list[dict[str, Any]], list[str | None]]:
+        jobs, at = [], 0
+        for p in self.parts:
+            jobs.append(self._pool.submit(p.restore, snapshots[at:at + p.num_envs]))
+            at += p.num_envs
+        obs, errors = [], []
+        for j in jobs:
+            o, e = j.result()
+            obs += o
+            errors += e
+        return obs, errors
 
     def step(self, actions) -> list[dict[str, Any]]:
-        out, at = [], 0
+        """Steps every part at once (the Rust step releases the GIL), so the CPU is not left
+        waiting on one opponent's few environments at a time: about twice as fast at model 1's
+        48 environments over 10 opponents."""
+        jobs, at = [], 0
         for p in self.parts:
-            out.extend(p.step(actions[at:at + p.num_envs]))
+            jobs.append(self._pool.submit(p.step, actions[at:at + p.num_envs]))
             at += p.num_envs
-        return out
+        return [o for j in jobs for o in j.result()]
 
     def describe(self, env: int, action: int) -> str:
         k, i = self.index[env]

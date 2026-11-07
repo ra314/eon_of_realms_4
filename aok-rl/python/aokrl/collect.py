@@ -55,6 +55,9 @@ def main(argv=None):
     p.add_argument("--victory", default="conquest", help="conquest, wonder, time_limit; comma-separated")
     p.add_argument("--fog", default="on", help="on, off or random")
     p.add_argument("--blackmap", default="on", help="on, off or random")
+    p.add_argument("--random-options", default="",
+                   help="settings drawn on or off each episode: heroes,specials,garrison,fire,walls,wrap,convert")
+    p.add_argument("--option-globals", action="store_true", help="record the match-option features")
     p.add_argument("--max-rounds", type=int, default=80)
     p.add_argument("--envs", type=int, default=os.cpu_count() or 4)
     p.add_argument("--seed", type=int, default=1)
@@ -65,7 +68,8 @@ def main(argv=None):
     config = {"seats": seats, "expert": args.expert, "max_rounds": args.max_rounds,
               "obs_version": args.obs_version, "age": args.age, "victory": args.victory,
               "fog_of_war": args.fog, "blackmap": args.blackmap,
-              "score_globals": args.obs_version >= 2, "mode_globals": args.obs_version >= 2}
+              "score_globals": args.obs_version >= 2, "mode_globals": args.obs_version >= 2,
+              "option_globals": args.option_globals, "random_options": args.random_options}
     if args.maps:
         config["maps"] = args.maps.split(",")
     env = VecEnv(config, num_envs=args.envs, seed=args.seed)

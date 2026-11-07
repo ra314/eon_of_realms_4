@@ -470,6 +470,36 @@ fn each_map_can_have_its_own_reward_pace() {
     }
 }
 
+/// `map_max_rounds` sets each entry's round limit, and a time limit's: a conquest match on a
+/// 4-round limit stops after round 4, and a time limit is decided at that entry's own limit.
+#[test]
+fn each_map_can_have_its_own_round_limit() {
+    let mut c = config(&["agent", "ai:ave:easy"], 200);
+    c.maps = vec!["arabia".into(), "arabia".into()];
+    c.victory = "time_limit".into();
+    c.map_max_rounds = vec![4, 0];
+    c.obs_version = 2;
+    let mut e = env(&c);
+    for (seed, limit) in [(0u64, 4), (1, 200)] {
+        e.reset(seed).unwrap();
+        match e.state().unwrap().config.victory_condition {
+            VictoryCondition::TimeLimit { rounds } => assert_eq!(rounds, limit),
+            v => panic!("{v:?}"),
+        }
+    }
+    c.victory = "conquest".into();
+    let mut e = env(&c);
+    let mut o = e.reset(0).unwrap();
+    while !o.done {
+        o = e.step(-1).unwrap();
+    }
+    assert_eq!(o.outcome.unwrap().rounds, 4);
+    assert!(e.state().unwrap().round_number <= 5);
+    c.map_max_rounds = vec![4];
+    let data = Arc::new(GameData::load_test());
+    assert!(Env::new(&c, data, Arc::new(AiData::shipped())).is_err());
+}
+
 /// `MAP@AGE` fixes that map's age; other maps draw theirs from `age`.
 #[test]
 fn a_map_can_fix_its_age() {
@@ -608,4 +638,67 @@ fn a_policy_seat_sees_what_the_agent_seat_sees() {
         decisions += 1;
     }
     assert!(decisions > 50, "only {decisions} decisions compared");
+}
+
+/// `snapshot` and `replay` carry an episode over a restart: a fresh environment, even with other
+/// map weights, replays it to the same state, and both then play on identically (scripted AI
+/// opponent, then self-play, with random options and the long-map round limit).
+#[test]
+fn an_episode_replays_from_its_snapshot() {
+    for seats in [&["agent", "ai:attila:hard"][..], &["agent", "agent"][..]] {
+        let mut c = config(seats, 150);
+        c.obs_version = 2;
+        c.maps = vec!["arabia".into(), "corner_kingdoms".into(), "bridge".into()];
+        c.map_weights = vec![1.0, 1.0, 1.0];
+        c.map_max_rounds = vec![0, 250, 0];
+        c.victory = "conquest,wonder,time_limit".into();
+        c.age = "dark,castle".into();
+        c.fog_of_war = "random".into();
+        c.blackmap = "random".into();
+        c.random_options = "heroes,specials,garrison,fire,walls,wrap,convert".into();
+        c.expert = None;
+        let play = |e: &mut Env, o: &Observation, pick: &mut PrngState| {
+            let n = o.num_actions as u32;
+            let x = if pick.roll_percent(30) { n - 1 } else { pick.pick_one(n) };
+            e.step(i64::from(x)).unwrap()
+        };
+        let mut a = env(&c);
+        let mut pick = PrngState::from_seed(7);
+        // A seed whose match is still under way after 40 random decisions (random play loses fast).
+        let mut o = 'found: {
+            for seed in 0..50 {
+                let mut o = a.reset(seed).unwrap();
+                let mut steps = 0;
+                while !o.done && steps < 40 {
+                    o = play(&mut a, &o, &mut pick);
+                    steps += 1;
+                }
+                if !o.done {
+                    break 'found o;
+                }
+
+            }
+            panic!("every match ended within 40 random decisions");
+        };
+        let snap = a.snapshot().expect("an episode under way");
+        assert_eq!(snap.actions.len(), 40);
+        c.map_weights = vec![5.0, 0.1, 3.0]; // the sampler moved on: the entry must not
+        let mut b = env(&c);
+        let mut ob = b.replay(&snap).unwrap();
+        assert_eq!(a.state(), b.state());
+        let mut pa = pick.clone();
+        let mut pb = pick;
+        for _ in 0..300 {
+            assert_eq!((o.seat, &o.action_ints, o.done), (ob.seat, &ob.action_ints, ob.done));
+            if o.done {
+                break;
+            }
+            o = play(&mut a, &o, &mut pa);
+            ob = play(&mut b, &ob, &mut pb);
+        }
+        assert_eq!(a.state(), b.state());
+        let mut bad = snap.clone();
+        bad.seed += 1;
+        assert!(env(&c).replay(&bad).is_err(), "another match does not pass the check");
+    }
 }

@@ -29,6 +29,16 @@ use std::sync::Arc;
 /// Commands in one scripted AI turn at most; more is a stall (as in `aok-sim`).
 const MAX_AI_COMMANDS: u32 = 600;
 
+/// An episode in progress, as `Env::snapshot` records it and `Env::replay` resumes it.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Snapshot {
+    pub seed: u64,
+    pub entry: usize,
+    pub actions: Vec<i64>,
+    /// `Env::fingerprint` when it was taken.
+    pub check: String,
+}
+
 /// The environment's settings, from JSON (Python passes a dict). Every field has a default.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -69,6 +79,9 @@ pub struct EnvConfig {
     /// Civilization bonuses (resources, costs, the bonus tech in the score); off makes the
     /// civilizations play alike once heroes are off too.
     pub civ_specials: bool,
+    /// Settings drawn on or off for each episode, overriding the fixed ones: a comma-separated
+    /// list of `heroes`, `specials` and the `options` names (`garrison,fire,walls,wrap,convert`).
+    pub random_options: String,
     /// One civilization per seat by data name (`FRANKS`); empty for random ones each episode.
     pub civs: Vec<String>,
     /// `PERSONALITY:DIFFICULTY` of a scripted AI that shadows each agent seat and says what it
@@ -100,6 +113,9 @@ pub struct EnvConfig {
     /// The pace per entry of `maps`, for maps whose matches differ in length; 0 for an entry
     /// means `reward_rounds`. Empty: `reward_rounds` for all.
     pub map_reward_rounds: Vec<u32>,
+    /// The round limit per entry of `maps`, for maps whose matches run longer (a time limit is
+    /// decided there too); 0 for an entry means `max_rounds`. Empty: `max_rounds` for all.
+    pub map_max_rounds: Vec<u32>,
     /// Weight of the score reward: the change of the seat's score margin (own total minus the
     /// leading enemy's, in thousands) between its decisions. Over a match these add up to the
     /// final margin, so it is zero-sum and pays nothing for a score both sides gain.
@@ -112,6 +128,8 @@ pub struct EnvConfig {
     pub score_globals: bool,
     /// Append the match-settings features (`encode::MODE_GLOBALS`) to the globals.
     pub mode_globals: bool,
+    /// Append the match-options features (`encode::OPTION_GLOBALS`) to the globals.
+    pub option_globals: bool,
     /// Rotate the seats by a random amount each episode, so an agent seat does not always
     /// move first (civilizations stay with their seat number).
     pub shuffle_seats: bool,
@@ -146,6 +164,7 @@ impl Default for EnvConfig {
             options: String::new(),
             heroes: true,
             civ_specials: true,
+            random_options: String::new(),
             civs: Vec::new(),
             expert: None,
             max_commands_per_turn: 200,
@@ -157,10 +176,12 @@ impl Default for EnvConfig {
             speed_reward: 0.0,
             reward_rounds: 0,
             map_reward_rounds: Vec::new(),
+            map_max_rounds: Vec::new(),
             score_reward: 0.0,
             score_potential: false,
             score_globals: false,
             mode_globals: false,
+            option_globals: false,
             shuffle_seats: true,
             agent_position: None,
             first_seat: None,
@@ -186,7 +207,6 @@ struct Settings {
     maps_dir: String,
     obs_size: usize,
     obs_version: u8,
-    max_rounds: u32,
     ages: Vec<Age>,
     victories: Vec<VictoryCondition>,
     fog_of_war: Toggle,
@@ -194,6 +214,7 @@ struct Settings {
     options: MatchOptions,
     heroes: bool,
     civ_specials: bool,
+    random_options: Vec<String>,
     civs: Vec<CivId>,
     expert: Option<(AiPersonality, Difficulty)>,
     max_commands_per_turn: u32,
@@ -205,6 +226,8 @@ struct Settings {
     speed_reward: f32,
     /// The reward pace (`reward_rounds`, `map_reward_rounds`) of each entry of `maps`.
     map_paces: Vec<u32>,
+    /// The round limit (`max_rounds`, `map_max_rounds`) of each entry of `maps`.
+    map_limits: Vec<u32>,
     score_reward: f32,
     score_potential: bool,
     extras: Extras,
@@ -312,6 +335,9 @@ impl EnvConfig {
         if !self.map_reward_rounds.is_empty() && self.map_reward_rounds.len() != self.maps.len() {
             return Err("map_reward_rounds: one pace per map".into());
         }
+        if !self.map_max_rounds.is_empty() && self.map_max_rounds.len() != self.maps.len() {
+            return Err("map_max_rounds: one round limit per map".into());
+        }
         if !self.map_weights.is_empty()
             && (self.map_weights.len() != self.maps.len()
                 || self.map_weights.iter().any(|w| !w.is_finite() || *w < 0.0)
@@ -360,7 +386,6 @@ impl EnvConfig {
             maps_dir: self.maps_dir.clone(),
             obs_size: self.obs_size,
             obs_version: self.obs_version,
-            max_rounds: self.max_rounds,
             ages: self
                 .age
                 .split(',')
@@ -385,6 +410,18 @@ impl EnvConfig {
             options: MatchOptions::parse(&self.options)?,
             heroes: self.heroes,
             civ_specials: self.civ_specials,
+            random_options: self
+                .random_options
+                .split(',')
+                .map(str::trim)
+                .filter(|o| !o.is_empty())
+                .map(|o| match o {
+                    "heroes" | "specials" | "garrison" | "fire" | "walls" | "wrap" | "convert" => {
+                        Ok(o.to_string())
+                    }
+                    o => Err(format!("unknown random option {o:?}")),
+                })
+                .collect::<Result<_, _>>()?,
             civs,
             expert: self.expert.as_deref().map(ai_spec).transpose()?,
             max_commands_per_turn: self.max_commands_per_turn.max(1),
@@ -407,11 +444,18 @@ impl EnvConfig {
                     })
                     .collect()
             },
+            map_limits: (0..self.maps.len())
+                .map(|k| match self.map_max_rounds.get(k) {
+                    Some(r) if *r > 0 => *r,
+                    _ => self.max_rounds,
+                })
+                .collect(),
             score_reward: self.score_reward,
             score_potential: self.score_potential,
             extras: Extras {
                 score_globals: self.score_globals,
                 mode_globals: self.mode_globals,
+                option_globals: self.option_globals,
             },
             shuffle_seats: self.shuffle_seats,
             agent_position: self.agent_position,
@@ -503,6 +547,15 @@ pub struct Env {
     /// This episode's entry of `maps`, as written, and its reward pace.
     scenario: String,
     pace: u32,
+    /// This episode's seed (as passed to `reset`), its entry of `maps`, and every action given to
+    /// `step` since: enough to replay it (`replay`), as the game's own saves replay their log.
+    episode_seed: u64,
+    entry: usize,
+    actions: Vec<i64>,
+    /// `replay`: the entry to take whatever the map weights now say.
+    forced_entry: Option<usize>,
+    /// This episode's round limit (`map_max_rounds`).
+    limit: u32,
     positions: Vec<u8>,
     /// The agent turn under way: its round and seat, its commands, the commands refused in it.
     turn: (u32, u8),
@@ -535,6 +588,11 @@ impl Env {
             map_id: String::new(),
             scenario: String::new(),
             pace: 0,
+            episode_seed: 0,
+            entry: 0,
+            actions: Vec::new(),
+            forced_entry: None,
+            limit: 0,
             positions: Vec::new(),
             turn: (0, 0),
             turn_commands: 0,
@@ -573,6 +631,56 @@ impl Env {
         self.state.as_ref()
     }
 
+    /// The episode under way, to carry it over a restart: its seed, its entry of `maps` and the
+    /// actions so far (`replay` resumes it). None between episodes.
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        self.decision.as_ref()?;
+        Some(Snapshot {
+            seed: self.episode_seed,
+            entry: self.entry,
+            actions: self.actions.clone(),
+            check: self.fingerprint(),
+        })
+    }
+
+    /// Replays a `snapshot`'s episode: the same match from its seed and entry (whatever the map
+    /// weights are now), then its actions. The engine and the scripted AIs are deterministic, so
+    /// this lands where the snapshot was taken; `check` confirms it.
+    pub fn replay(&mut self, snap: &Snapshot) -> Result<Observation, String> {
+        self.forced_entry = Some(snap.entry);
+        let first = self.reset(snap.seed);
+        self.forced_entry = None;
+        let mut obs = first?;
+        for &a in &snap.actions {
+            if obs.done {
+                return Err("replay: the episode ended early".into());
+            }
+            obs = self.step(a)?;
+        }
+        if obs.done {
+            return Err("replay: the episode ended".into());
+        }
+        let check = self.fingerprint();
+        if check != snap.check {
+            return Err(format!("replay diverged: {check} (saved {})", snap.check));
+        }
+        Ok(obs)
+    }
+
+    /// A summary of the match state that a faithful replay reproduces.
+    fn fingerprint(&self) -> String {
+        match &self.state {
+            None => String::new(),
+            Some(s) => {
+                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                for b in serde_json::to_vec(s).unwrap_or_default() {
+                    h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+                }
+                format!("r{} p{} {:016x}", s.round_number, s.active_player.0, h)
+            }
+        }
+    }
+
     /// The command behind action `index` of the current decision.
     pub fn command(&self, index: usize) -> Option<&Command> {
         self.decision.as_ref()?.commands.get(index)
@@ -581,6 +689,8 @@ impl Env {
     /// Starts an episode from `seed` (map, civilizations, the match's dice) and runs to the
     /// first agent decision.
     pub fn reset(&mut self, seed: u64) -> Result<Observation, String> {
+        self.episode_seed = seed;
+        self.actions.clear();
         // With `agent_position`, redraw the match from derived seeds until an agent seat (the
         // only one, or in self-play either) starts there; the start positions are drawn inside
         // the engine's setup.
@@ -643,23 +753,45 @@ impl Env {
                 })
                 .unwrap_or(0)
         };
+        let entry = self.forced_entry.unwrap_or(entry);
+        if entry >= s.maps.len() {
+            return Err(format!("replay: map entry {entry} of {}", s.maps.len()));
+        }
         let (map, map_age, map_fog, scenario) = s.maps[entry].clone();
         let starting_age = match map_age {
             Some(age) => age,
             None => choose(&s.ages, &mut pick),
         };
-        let victory = choose(&s.victories, &mut pick);
+        let limit = s.map_limits[entry];
+        let victory = match choose(&s.victories, &mut pick) {
+            VictoryCondition::TimeLimit { .. } => VictoryCondition::TimeLimit { rounds: limit },
+            v => v,
+        };
         let fog_of_war = map_fog.unwrap_or_else(|| s.fog_of_war.resolve(&mut pick));
         let blackmap = map_fog.unwrap_or_else(|| s.blackmap.resolve(&mut pick));
+        // Drawn only when listed, so fixed settings replay as before.
+        let (mut options, mut heroes, mut civ_specials) = (s.options, s.heroes, s.civ_specials);
+        for name in &s.random_options {
+            let on = pick.pick_one(2) == 1;
+            match name.as_str() {
+                "heroes" => heroes = on,
+                "specials" => civ_specials = on,
+                "garrison" => options.garrison_bonus = on,
+                "fire" => options.building_attacks = on,
+                "walls" => options.tc_walls = on,
+                "wrap" => options.wrap_map = on,
+                _ => options.hero_conversion = on,
+            }
+        }
         let spec = MatchSpec {
             seed,
             map,
             seats,
-            max_rounds: s.max_rounds,
+            max_rounds: limit,
             starting_age,
             victory,
             trace: false,
-            options: s.options,
+            options,
         };
         let map = load_map(&spec, &s.maps_dir, &self.data)?;
         if s.obs_version < 2 && usize::from(map.width.max(map.height)) > s.obs_size {
@@ -671,14 +803,16 @@ impl Env {
         let mut config = match_config(&spec, &map);
         config.fog_of_war = fog_of_war;
         config.blackmap = blackmap;
-        config.heroes_enabled = s.heroes;
-        config.civ_specials = s.civ_specials;
+        config.heroes_enabled = heroes;
+        config.civ_specials = civ_specials;
         config.first_player = s.first_seat.map(PlayerId);
         let (state, _) = setup_match(config, &map, &self.data)
             .map_err(|e| format!("setup: {e}"))?;
         self.map_id = map.id.as_str().to_string();
         self.scenario = scenario;
         self.pace = s.map_paces[entry];
+        self.entry = entry;
+        self.limit = limit;
         self.positions = (0..n).map(|i| start_position(&state, &map, PlayerId(i as u8))).collect();
         self.scripted = (0..n)
             .map(|i| match self.controls[i] {
@@ -716,6 +850,7 @@ impl Env {
             .decision
             .take()
             .ok_or("no decision pending: reset first, or the episode is over")?;
+        self.actions.push(action);
         let cmd = if action < 0 {
             d.expert
                 .clone()
@@ -749,7 +884,7 @@ impl Env {
     fn advance(&mut self) -> Result<Observation, String> {
         loop {
             let state = self.state.as_mut().ok_or("reset first")?;
-            if state.outcome.is_some() || state.round_number > self.settings.max_rounds {
+            if state.outcome.is_some() || state.round_number > self.limit {
                 return Ok(self.finish());
             }
             let seat = state.active_player;
@@ -795,7 +930,7 @@ impl Env {
             &SeatSettings {
                 obs_version: version,
                 obs_size: self.settings.obs_size,
-                max_rounds: self.settings.max_rounds,
+                max_rounds: self.limit,
                 max_commands_per_turn: self.settings.max_commands_per_turn,
                 extras: self.settings.extras,
             },
@@ -906,7 +1041,7 @@ impl Env {
             outcome: Some(Outcome {
                 winner: winner.map(|w| w.0),
                 rewards,
-                rounds: state.round_number.min(self.settings.max_rounds),
+                rounds: state.round_number.min(self.limit),
                 scores,
                 stats: self.stats,
                 map: self.map_id.clone(),

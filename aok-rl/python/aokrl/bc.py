@@ -105,8 +105,10 @@ def main(argv=None):
         z = np.load(shards[0])
         version = 1 if "cat" in z and z["cat"].shape[1] == 6 else 2
         g = z["globals"].shape[1]
-        spec = VecEnv({"obs_version": version, "score_globals": version >= 2, "mode_globals": version >= 2},
-                      num_envs=1).spec
+        extras = {"score_globals": version >= 2, "mode_globals": version >= 2}
+        spec = VecEnv({"obs_version": version, **extras}, num_envs=1).spec
+        if spec["globals"] != g:  # shards with the match-option features (collect --option-globals)
+            spec = VecEnv({"obs_version": version, **extras, "option_globals": True}, num_envs=1).spec
         if spec["globals"] != g:
             raise SystemExit(f"the shards have {g} globals, the environment {spec['globals']}")
         blocks = args.blocks or (8 if version >= 2 else 4)

@@ -63,6 +63,22 @@ Lessons from every local run so far, for the next sessions on model 1 (original 
 - **Game length and draws grow with map size.** On the 36×36 holdout, scripted games drew 21–36% of the time (full games 84–89 rounds on average; 150-round limit). Hannibal's Crossing drew 32% at 100 rounds. Draws score half and blur ratings; give large maps enough rounds.
 - **Generated maps:** the environment takes `random:STYLE[:SIDE]` entries. Keep River Valleys seed 27102 (the holdout) out of training.
 
+## Model 1 (2026-10-30/31: `runs/model1`, `model1-fine`, `model1-league`)
+
+- **The three-phase recipe carried over to full games.** Clone 1139 → lr 1e-4 to 1405 by update 50, then the slide (u75 1308; entropy 1.70 → 2.01, attack rate 0.25 → 0.17) → lr 3e-5 from the 1405 checkpoint to 1600 by its update 50 → league from 1600: 1609, 1623, 1628, 1618, 1637 over 125 updates. Drop the learning rate at the first sign of the slide, not after `patience`: a reading 100 below the last is not noise.
+- **The league is slow on long games.** On Hastings it added ~120 in 175 updates; here ~60 in 125. Each update finishes only ~2 games of 50–150 rounds, so the opponent sampler's estimates rest on ~50 games per segment.
+- **Telling the network the match options costs nothing.** With 7 option globals and every option drawn per game, no victory, age, fog or option scored more than ±0.04 from the mean (0.69–0.77 against the scripted AIs).
+- **Long maps are the weakness:** Corner Kingdoms 0.48, Bridge 0.52 and Bridges Large 0.58 against the scripted AIs (others ≥ 0.67); on Corner Kingdoms and Archipelago Large a fifth to a quarter of games even against Easy AIs reach the 150-round limit undecided. A model above every scripted AI still lost 16–18% to the Easy ones, mostly there.
+- **Random rating samples:** a fresh 96-scenario draw re-rates a checkpoint 20–25 below its saved reading (scenario variance on top of the ±14 game noise); confirm on a second draw before saving, as the driver does.
+- **Rating cost grows with the references:** network-against-network games make the GPU the limit, so each saved checkpoint lengthens every later rating (18 → 80 minutes); cap the reference opponents if ratings start to dominate.
+
+## Model 1, 2026-11-02/03 (`runs/model1-league2` … `model1-league9`)
+
+- **Games longer than a driver segment never end in training.** The driver restarts PPO every `eval_every` updates and `ppo.py` begins with `env.reset()`, so games in progress are dropped. At 128 decisions per environment per update, 25 updates give a game ~3,200 decisions; a 250-round long-map game needs ~2,500–5,000. Symptom: rating draws (all conquest games at round 250) rose from 4% to 22–29% on the long maps within 50 updates, while training logged 0% draws and no long-map game past 122 rounds. Four pivots that did not touch this (entropy bonus, full batch, harder opponents, gamma 0.9997, draw reward −0.5) all failed the same way. Check the longest training game against the round limit whenever a map's limit goes up.
+- **lr 3e-5 was too high from a 1600 checkpoint; 1e-5 with a 25-update critic warm-up and 96 envs at `--train-fraction 0.5` climbed 1600 → 1718 confirmed in 125 updates** (`model1-league3`), then entropy slid (1.75 → 0.93) and it collapsed (u250 1531). `--ent-coef` 0.003 held entropy at ~1.6 (`model1-league4`).
+- **Quick readings** (48 scenarios, scripted AIs only, one seed) took 7–35 minutes against 1.5–2 h for a full one and tracked it within ~±35 (u100: quick 1676, full 1645; u125: quick 1683, full 1697, confirmed 1718). An unchanged policy re-read 1583 and 1714 against baselines of 1612 and 1713: the draw alone moves a reading ~30.
+- **Speed:** learning is ~80% of a game's cost (0.70 ms per decision per epoch; minibatch 512 needs 12 GB). Stepping `MultiEnv`'s parts at once halved the game step; `--train-fraction 0.5` with twice the envs doubles games per update for +30% time.
+
 ## For models 1 and 3
 
 - Start from the best checkpoint for the suite; measure the scripted AIs on the suite first (CPU, beside nothing else on the GPU), including game lengths, draws and side balance.

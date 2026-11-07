@@ -32,6 +32,7 @@ import torch.nn.functional as F
 
 from . import model as M
 from .env import MultiEnv
+from .lr_bandit import LrBandit
 
 
 def gae(transitions: list[dict], gamma: float, lam: float):
@@ -81,7 +82,8 @@ def split(n: int, weights: list[float]) -> list[int]:
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--init", default=None, help="checkpoint to start from (e.g. behaviour cloning)")
-    p.add_argument("--resume", action="store_true", help="continue OUT/last.pt")
+    p.add_argument("--resume", action="store_true", help="continue OUT/last.pt (and the games it left under way)")
+    p.add_argument("--fresh-games", action="store_true", help="--resume: start new games instead")
     p.add_argument("--out", default="runs/ppo")
     p.add_argument("--opponent", default="ai:ave:hard",
                    help="ai:PERSONALITY:DIFFICULTY or self; several, comma-separated, split the environments")
@@ -93,6 +95,9 @@ def main(argv=None):
     p.add_argument("--lam", type=float, default=0.95)
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--epochs", type=int, default=3)
+    p.add_argument("--train-fraction", type=float, default=1.0,
+                   help="learn from this random share of each update's decisions (more games per update "
+                        "for the same learning cost: e.g. twice the --envs at 0.5)")
     p.add_argument("--minibatch", type=int, default=256)
     p.add_argument("--ent-coef", type=float, default=0.01)
     p.add_argument("--vf-coef", type=float, default=0.5)
@@ -103,6 +108,12 @@ def main(argv=None):
     p.add_argument("--kl-adaptive-lr", type=float, default=None, metavar="KL",
                    help="adapt the learning rate to keep each update's mean KL near KL: divide it "
                         "by 1.5 above 2 KL, multiply by 1.5 below KL / 2 (as rsl_rl); --lr starts it")
+    p.add_argument("--lr-arms", type=lambda s: [float(x) for x in s.split(",")], default=None,
+                   help="candidate learning rates, chosen by a bandit (LRRL, aokrl.lr_bandit) in place of --lr")
+    p.add_argument("--lr-bandit-every", type=int, default=5, help="--lr-arms: updates per bandit round")
+    p.add_argument("--lr-bandit-step", type=float, default=0.2, help="--lr-arms: the bandit's step size")
+    p.add_argument("--lr-bandit-decay", type=float, default=0.9,
+                   help="--lr-arms: each round's discount of the bandit's weights")
     p.add_argument("--lr-min", type=float, default=1e-5, help="--kl-adaptive-lr: the lowest rate")
     p.add_argument("--lr-max", type=float, default=1e-3, help="--kl-adaptive-lr: the highest rate")
     p.add_argument("--expert-coef", type=float, default=0.0,
@@ -145,6 +156,11 @@ def main(argv=None):
                    help="show the network both players' scores (an --init checkpoint without them is widened)")
     p.add_argument("--mode-globals", action=argparse.BooleanOptionalAction, default=True,
                    help="show the network the match's settings: victory, fog, blackmap, map size")
+    p.add_argument("--option-globals", action=argparse.BooleanOptionalAction, default=False,
+                   help="show the network the match options: heroes, civilization specials, garrison, "
+                        "building attacks, TC walls, wrapping map, Joan's conversion")
+    p.add_argument("--random-options", default="",
+                   help="settings drawn on or off each episode: heroes,specials,garrison,fire,walls,wrap,convert")
     p.add_argument("--max-rounds", type=int, default=80)
     p.add_argument("--max-commands-per-turn", type=int, default=200)
     p.add_argument("--maps", default=None)
@@ -166,6 +182,8 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--map-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
                    help="one weight per --maps entry: each episode draws its entry in proportion")
+    p.add_argument("--map-max-rounds", type=lambda s: [int(x) for x in s.split(",")], default=None,
+                   help="the round limit per --maps entry (0: --max-rounds), for maps whose games run longer")
     p.add_argument("--map-reward-rounds", type=lambda s: [int(x) for x in s.split(",")], default=None,
                    help="one --reward-rounds per --maps entry, for maps whose matches differ in length")
     p.add_argument("--opponent-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
@@ -189,10 +207,12 @@ def main(argv=None):
     if args.resume or (net is not None and net.spec.get("version", 1) >= 2):
         score_globals = net.spec.get("score_globals", False)
         mode_globals = net.spec.get("mode_globals", False)
+        option_globals = net.spec.get("option_globals", False)
         obs_size = net.spec["size"]
         version = net.spec.get("version", 1)
     else:
         score_globals, mode_globals, obs_size = args.score_globals, args.mode_globals, args.obs_size
+        option_globals = args.option_globals
         version = net.spec.get("version", 1) if net is not None else args.obs_version
     config = {
         "max_rounds": args.max_rounds,
@@ -207,6 +227,7 @@ def main(argv=None):
         "score_potential": args.score_potential,
         "score_globals": score_globals,
         "mode_globals": mode_globals,
+        "option_globals": option_globals,
         "obs_size": obs_size,
         "obs_version": version,
         "victory": args.victory,
@@ -218,6 +239,7 @@ def main(argv=None):
         "shuffle_seats": args.shuffle_seats,
         "agent_position": args.agent_side - 1 if args.agent_side > 0 else None,
         "civ_specials": args.civ_specials,
+        "random_options": args.random_options,
     }
     if args.expert_coef > 0:
         config["expert"] = args.expert
@@ -227,7 +249,11 @@ def main(argv=None):
         config["map_weights"] = args.map_weights
     if args.map_reward_rounds:
         config["map_reward_rounds"] = args.map_reward_rounds
-    rng = random.Random(args.seed)
+    if args.map_max_rounds:
+        config["map_max_rounds"] = args.map_max_rounds
+    # New games after a resume get new seeds (they used to repeat the first segment's games).
+    resumed_at = ckpt["update"] if args.resume else 0
+    rng = random.Random(args.seed * 1_000_003 + resumed_at)
     torch.manual_seed(args.seed)
     # The environments split evenly between the opponents (the first ones get any remainder),
     # or in proportion to --opponent-weights, or each draws its opponent from them
@@ -244,7 +270,7 @@ def main(argv=None):
     else:
         counts = [args.envs // len(opponents) + (k < args.envs % len(opponents)) for k in range(len(opponents))]
     env = MultiEnv([({**config, "seats": ["agent", "agent"] if o == "self" else ["agent", o]}, c)
-                    for o, c in zip(opponents, counts)], seed=args.seed * 1_000_003 + 17)
+                    for o, c in zip(opponents, counts)], seed=args.seed * 1_000_003 + 17 + resumed_at * 104_729)
     # Each environment's opponent, and whether it is self-play.
     opp_of = [o for o, c in zip(opponents, counts) for _ in range(c)]
     is_self = [o == "self" for o in opp_of]
@@ -269,6 +295,14 @@ def main(argv=None):
     for g in opt.param_groups:
         g["lr"] = lr
     critic_opt = torch.optim.Adam(net.value.parameters(), lr=args.lr, eps=1e-5)
+    bandit = None
+    if args.lr_arms:
+        if args.kl_adaptive_lr:
+            raise SystemExit("--lr-arms and --kl-adaptive-lr both set the learning rate")
+        bandit = LrBandit(args.lr_arms, every=args.lr_bandit_every, step=args.lr_bandit_step,
+                          decay=args.lr_bandit_decay, seed=args.seed)
+        if args.resume and "lr_bandit" in ckpt:
+            bandit.load_state_dict(ckpt["lr_bandit"])
     amp = args.amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
     # The policy to stay near (--anchor-coef): the starting checkpoint, frozen.
@@ -325,12 +359,41 @@ def main(argv=None):
         if is_self[i]:
             opponent[i] = None if rng.random() < args.latest_prob else rng.randrange(len(pool))
 
-    obs = env.reset()
+    # A resumed run continues the games its last save left under way (`--resume`): each saved
+    # game goes to an environment with the same opponent (the split may have changed), replays
+    # there and keeps its learner seat and pool opponent; the others start new games.
+    saved = ckpt.get("games") if args.resume and ckpt is not None and not args.fresh_games else None
+    snaps = [None] * n
+    keep = {}
+    if saved:
+        queue = {}
+        for g in saved:
+            queue.setdefault(g["opponent"], []).append(g)
+        for i in range(n):
+            if queue.get(opp_of[i]):
+                g = queue[opp_of[i]].pop()
+                if g["pool"] is None or g["pool"] < len(pool):
+                    snaps[i], keep[i] = g["snapshot"], g
+    if any(s is not None for s in snaps):
+        obs, errors = env.restore(snaps)
+        failed = [e for i, e in enumerate(errors) if snaps[i] is not None and e]
+        print(f"resumed {sum(s is not None for s in snaps) - len(failed)} of {len(saved)} saved games"
+              + (f"; {len(failed)} replays failed, e.g. {failed[0]}" if failed else ""), flush=True)
+    else:
+        obs, errors = env.reset(), [None] * n
     for i, o in enumerate(obs):
-        new_episode(i, o)
+        if i in keep and not errors[i]:
+            learner_seat[i], opponent[i] = keep[i]["learner_seat"], keep[i]["pool"]
+        else:
+            new_episode(i, o)
+    ep_start = [start + 1] * n  # the update each environment's game began in (--lr-arms credit)
 
     for update in range(start + 1, args.updates + 1):
         t0 = time.time()
+        if bandit is not None and update > args.critic_warmup:
+            lr = bandit.lr(update)
+            for g in opt.param_groups:
+                g["lr"] = lr
         collected = 0
         net.eval()
         while collected < args.steps * n:
@@ -348,6 +411,9 @@ def main(argv=None):
                 result = 0 if w is None else (1 if w == me else -1)
                 results.append(result)
                 by_opponent[opp_of[i]].append(result)
+                if bandit is not None:
+                    bandit.game(opp_of[i], (result + 1) / 2, ep_start[i], update)
+                ep_start[i] = update
                 episodes.write(json.dumps({"update": update, "opponent": opp_of[i], "scenario": end["scenario"],
                                            "result": result, "rounds": end["rounds"]}) + "\n")
                 order = "first" if end.get("first", 0) == me else "second"
@@ -402,6 +468,11 @@ def main(argv=None):
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         for tr, a_ in zip(batch, adv):
             tr["adv_n"] = float(a_)
+        collected_decisions = len(batch)
+        if args.train_fraction < 1:
+            # More games per update than the network learns from: a random share of the decisions,
+            # their advantages computed (and normalised) over every complete game segment.
+            batch = rng.sample(batch, max(1, round(len(batch) * args.train_fraction)))
 
         net.train()
         sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "expert": 0.0, "anchor": 0.0, "kl": 0.0,
@@ -476,10 +547,13 @@ def main(argv=None):
             for g in opt.param_groups:
                 g["lr"] = lr
 
+        if bandit is not None:
+            bandit.forget_before(min(ep_start))
         r = list(results)
         row = {
             "update": update,
-            "decisions": len(batch),
+            "decisions": collected_decisions,
+            "trained_decisions": len(batch),
             "episodes": len(r),
             "win_rate": (sum(x == 1 for x in r) / len(r)) if r else None,
             "draw_rate": (sum(x == 0 for x in r) / len(r)) if r else None,
@@ -495,6 +569,7 @@ def main(argv=None):
             "expert_coef": args.expert_coef,
             "anchor_coef": args.anchor_coef,
             "lr": lr,
+            **({"lr_probs": [round(x, 3) for x in bandit.probs()]} if bandit is not None else {}),
             "nonfinite_minibatches": nonfinite,
             "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
             **stats_sum,
@@ -528,6 +603,11 @@ def main(argv=None):
                      "expert_coef": args.expert_coef, "anchor_coef": args.anchor_coef, "config": config}
             if anchor is not None:
                 extra["anchor"] = anchor.state_dict()
+            if bandit is not None:
+                extra["lr_bandit"] = bandit.state_dict()
+            # The games under way, so a resume continues them instead of starting over.
+            extra["games"] = [{"opponent": opp_of[i], "learner_seat": learner_seat[i], "pool": opponent[i],
+                               "snapshot": s} for i, s in enumerate(env.snapshot()) if s is not None]
             if selfplay:
                 extra["pool"] = pool_states
             M.save(last, net, extra)

@@ -249,6 +249,8 @@ func _ready() -> void:
 	if Session.open_tutorial:
 		Session.open_tutorial = false
 		_open_tutorial()
+	else:
+		(func(): if start.is_inside_tree(): start.grab_focus()).call_deferred()
 
 
 func _open_tutorial() -> void:

@@ -16,6 +16,9 @@ var unit_nodes := {}
 var highlights := {}
 var selected_tile := Vector2i(-1, -1)
 var hover_tile := Vector2i(-1, -1)
+## The keyboard / controller cursor; drawn while `cursor_active` (the mouse hides it).
+var cursor_tile := Vector2i(-1, -1)
+var cursor_active := false
 ## [x, y] tiles shown for a moment, fading out: how far a unit that is done would reach.
 var flash_tiles: Array = []
 var flash_color := Color.WHITE
@@ -126,6 +129,10 @@ func _draw_overlay() -> void:
 		overlay.draw_rect(Rect2(hover_tile * T, Vector2(T, T)), Color(1, 1, 1, 0.5), false, 2.0)
 	if selected_tile.x >= 0:
 		overlay.draw_rect(Rect2(selected_tile * T, Vector2(T, T)).grow(-1), Color("ffd84a"), false, 3.0)
+	if cursor_active and cursor_tile.x >= 0:
+		var r := Rect2(cursor_tile * T, Vector2(T, T)).grow(3)
+		overlay.draw_rect(r, Color(0, 0, 0, 0.7), false, 7.0)
+		overlay.draw_rect(r, Color.WHITE, false, 3.0)
 
 
 func _feature(tex: Texture2D, x, y, scale: float) -> void:

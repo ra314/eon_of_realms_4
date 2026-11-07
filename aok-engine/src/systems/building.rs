@@ -84,6 +84,30 @@ pub fn placement_valid(
     site_valid(state, data, player, kind, pos, Some(builder))
 }
 
+/// How many of `kind` `player` may own, unfinished ones included; `None` for no cap
+/// (REQUIREMENTS.md §5.7): 4 Town Centers (3 in a 4-player game), one Castle per completed Town
+/// Center, one Wonder.
+pub fn building_cap(state: &GameState, player: PlayerId, kind: BuildingKind) -> Option<usize> {
+    match kind {
+        BuildingKind::TownCenter => Some(if state.config.player_configs.len() == 4 {
+            3
+        } else {
+            4
+        }),
+        BuildingKind::Castle => Some(
+            state
+                .buildings
+                .values()
+                .filter(|b| {
+                    b.owner == player && b.kind == BuildingKind::TownCenter && b.is_complete
+                })
+                .count(),
+        ),
+        BuildingKind::Wonder => Some(1),
+        _ => None,
+    }
+}
+
 /// Whether `player` may have `kind` anchored at `pos`, whoever builds it: age, caps, terrain,
 /// occupancy, exploration, town and Mill adjacency, resources and Town Center spacing
 /// (REQUIREMENTS.md §5.4–§5.7). `builder` is the unit that would stand on the site; `None`
@@ -127,17 +151,7 @@ pub fn site_valid(
             .filter(|b| b.kind == k)
             .count()
     };
-    let cap = match kind {
-        BuildingKind::TownCenter => Some(if state.config.player_configs.len() == 4 {
-            3
-        } else {
-            4
-        }),
-        BuildingKind::Castle => Some(completed_tcs.len()),
-        BuildingKind::Wonder => Some(1),
-        _ => None,
-    };
-    if cap.is_some_and(|c| count(kind) >= c) {
+    if building_cap(state, player, kind).is_some_and(|c| count(kind) >= c) {
         return Err(PlacementError::CapReached);
     }
 

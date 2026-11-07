@@ -29,6 +29,9 @@ extends Node
 ##       [--fire[=shoot]]  select the viewer's first building that can fire (and fire)
 ##       [--overview]      zoom out to the whole map before the screenshot
 ##       [--focus=X,Y]     centre the camera on tile (X, Y) before the screenshot
+##       [--keys=A,B,…]    press input actions in turn, as from a keyboard or controller (e.g.
+##                         next_unit,map_select,map_right,research_menu,ui_down,ui_accept);
+##                         ACTION*N presses it N times; prints what has focus after each
 ##       [--shot=out.png]  screenshot at the end
 ##
 ## Exits with code 1 if any engine call failed.
@@ -175,6 +178,8 @@ func _run() -> void:
 		game.hud.show_library(args.library)
 	if args.has("scores"):
 		game.hud.show_scores()
+	if args.has("keys"):
+		await _keys(game, args["keys"].split(","))
 	if args.has("focus"):
 		var xy: PackedStringArray = args.focus.split(",")
 		game.camera.bounds = Rect2()
@@ -189,6 +194,25 @@ func _run() -> void:
 		game.hud.clear_side()
 	await _frames(10)
 	_finish()
+
+
+## Presses each action for a few frames, through Godot's input pipeline (GUI first).
+func _keys(game, keys: PackedStringArray) -> void:
+	await _frames(5)
+	for k in keys:
+		var parts := k.split("*")
+		for i in (int(parts[1]) if parts.size() > 1 else 1):
+			for pressed in [true, false]:
+				var e := InputEventAction.new()
+				e.action = parts[0]
+				e.pressed = pressed
+				Input.parse_input_event(e)
+				await _frames(3)
+			await _settle(game)
+		var f = get_viewport().gui_get_focus_owner()
+		print("key %s → focus %s, overlay %s, selection %s, cursor %s" % [k,
+			(f.text if "text" in f else f.name) if f else "none", game.hud.overlay != null,
+			game.selection, game.board.cursor_tile if game.board.cursor_active else "off"])
 
 
 ## Selects the viewer's first building that can fire (building attacks option); with

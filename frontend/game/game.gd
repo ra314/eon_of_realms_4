@@ -251,7 +251,8 @@ func _start_claude() -> void:
 
 ## One AI command per frame, so the screen follows its turn. Claude Code is served every frame:
 ## it may ask about the match at any time, and on its turn its orders play out here.
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_cursor_held(delta)
 	if not Session.claude_seats.is_empty() and not busy:
 		_poll_claude()
 	if not ai_running or busy:
@@ -294,6 +295,16 @@ func _claude_status(connected: Array) -> String:
 	return "%s is waiting for Claude Code: in this project's folder run claude, then type /play" % player_name(p)
 
 
+## Whether the person at the screen may act now.
+func my_turn() -> bool:
+	return int(view.active_player) == viewer and view.outcome == null and not ai_running and not claude_running
+
+
+## Own units that have neither moved nor acted this turn (and can: not newly trained).
+func ready_units() -> Array:
+	return view.units.filter(func(u): return int(u.owner) == viewer and not u.has_moved and not u.has_acted and not u.newly_trained)
+
+
 ## Seats a person plays, in seat order.
 func _humans() -> Array:
 	var out := []
@@ -334,19 +345,165 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion:
 		var t := _tile_at(event.position)
-		if t != board.hover_tile:
+		if board.cursor_active or t != board.hover_tile:
 			board.hover_tile = t
+			board.cursor_active = false
+			if t.x >= 0:
+				board.cursor_tile = t
 			board.queue_redraw()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		get_viewport().gui_release_focus()
+		hud.side_focus_wanted = false
 		_click(_tile_at(event.position))
+		return
+	# Checked before map_select: Shift+Enter ends the turn, plain Enter selects.
+	var handled := true
+	if event.is_action_pressed("end_turn"):
+		_unfocus()
+		if hud.end_turn_button.disabled:
+			handled = false
+		else:
+			hud.show_end_turn_confirm()
 	elif event.is_action_pressed("ui_cancel"):
-		if not selection.is_empty() or build_choice != null:
+		if get_viewport().gui_get_focus_owner() != null:
+			_unfocus()
+		elif not selection.is_empty() or build_choice != null:
 			_leave_unit()
 			_clear_selection()
 		else:
 			hud.show_game_menu()
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_TAB:
+	elif event.is_action_pressed("map_select"):
+		# A focused button that did not take it (a disabled one) keeps the focus.
+		if get_viewport().gui_get_focus_owner() == null:
+			_cursor_select()
+	elif event.is_action_pressed("next_unit"):
+		_unfocus()
 		select_next_ready_unit()
+		if not selection.is_empty():
+			_set_cursor(board.selected_tile, false)
+	elif event.is_action_pressed("cycle_layer"):
+		_unfocus()
+		cycle_layer()
+	elif event.is_action_pressed("research_menu"):
+		hud.show_research()
+	elif event.is_action_pressed("empire_review"):
+		hud.show_empire_review()
+	elif event.is_action_pressed("game_menu"):
+		hud.show_game_menu()
+	else:
+		handled = false
+	if handled:
+		get_viewport().set_input_as_handled()
+
+
+## For Session's menu-focus fallback: the map takes the arrow keys and Enter while no overlay
+## is open.
+func map_has_input() -> bool:
+	return hud.overlay == null
+
+
+## Back from the side panel's buttons to the map.
+func _unfocus() -> void:
+	hud.side_focus_wanted = false
+	get_viewport().gui_release_focus()
+
+
+# --- Keyboard / controller cursor --------------------------------------------------------------
+
+const CURSOR_DELAY := 0.28
+const CURSOR_REPEAT := 0.07
+var _cursor_dir := Vector2i.ZERO
+var _cursor_wait := 0.0
+
+
+## The arrow keys / d-pad / left stick, held: one step, then repeats after a pause.
+func _cursor_held(delta: float) -> void:
+	if hud.overlay != null or get_viewport().gui_get_focus_owner() != null:
+		_cursor_dir = Vector2i.ZERO
+		return
+	var d := Vector2i(
+		int(Input.is_action_pressed("map_right")) - int(Input.is_action_pressed("map_left")),
+		int(Input.is_action_pressed("map_down")) - int(Input.is_action_pressed("map_up")))
+	if d == Vector2i.ZERO:
+		_cursor_dir = d
+		return
+	if d != _cursor_dir:
+		_cursor_dir = d
+		_cursor_wait = CURSOR_DELAY
+		_step_cursor(d)
+		return
+	_cursor_wait -= delta
+	if _cursor_wait <= 0.0:
+		_cursor_wait = CURSOR_REPEAT
+		_step_cursor(d)
+
+
+func _step_cursor(d: Vector2i) -> void:
+	var t: Vector2i = board.cursor_tile
+	if t.x < 0:
+		# First use: start from the selection, or the middle of the screen.
+		t = board.selected_tile if board.selected_tile.x >= 0 else _tile_at(get_viewport().get_visible_rect().size / 2)
+		if t.x < 0:
+			t = Vector2i(int(terrain.width) / 2, int(terrain.height) / 2)
+	elif board.cursor_active:
+		t += d
+	if terrain.get("wrap_x", false):
+		t.x = posmod(t.x, int(terrain.width))
+	t = t.clamp(Vector2i.ZERO, Vector2i(int(terrain.width) - 1, int(terrain.height) - 1))
+	_set_cursor(t, true)
+
+
+func _set_cursor(t: Vector2i, follow: bool) -> void:
+	if t.x < 0:
+		return
+	board.cursor_tile = t
+	board.cursor_active = true
+	board.hover_tile = Vector2i(-1, -1)
+	board.queue_redraw()
+	if follow:
+		camera.keep_in_view((Vector2(t) + Vector2(0.5, 0.5)) * T)
+
+
+## Enter / A: acts on the cursor tile as a click would. On the selection itself it opens the
+## selection's action buttons in the side panel instead.
+func _cursor_select() -> void:
+	var t: Vector2i = board.cursor_tile
+	if not board.cursor_active or t.x < 0:
+		_step_cursor(Vector2i.ZERO)
+		return
+	if t == board.selected_tile and not selection.is_empty() and build_choice == null \
+			and not targets.has(Board.key(t.x, t.y)) and hud.focus_side():
+		return
+	_click(t)
+
+
+## Q / LB: the next of the cursor tile's layers — its unit, its building, its terrain.
+func cycle_layer() -> void:
+	var t: Vector2i = board.cursor_tile if board.cursor_active else board.selected_tile
+	if busy or t.x < 0:
+		return
+	var k := Board.key(t.x, t.y)
+	var layers := []
+	var u = board.unit_at.get(k)
+	var b = board.building_at.get(k)
+	if u != null:
+		layers.append({"unit": int(u.id)})
+	if b != null:
+		layers.append({"building": int(b.id)})
+	if view.visibility[t.y * int(terrain.width) + t.x] != "B":
+		layers.append({})
+	if layers.is_empty():
+		return
+	var current := -1
+	if board.selected_tile == t:
+		current = layers.find(selection)
+	var next: Dictionary = layers[(current + 1) % layers.size()]
+	_set_cursor(t, false)
+	if next.is_empty():
+		_show_terrain(t)
+	else:
+		_select(next, t)
 
 
 func _tile_at(screen: Vector2) -> Vector2i:
@@ -391,14 +548,19 @@ func _click(t: Vector2i) -> void:
 	elif b != null:
 		_select({"building": int(b.id)}, t)
 	else:
-		_leave_unit()
-		_clear_selection()
-		board.selected_tile = t
-		var name: String = terrain_layer.terrain_at(t)
-		var visible: bool = view.visibility[t.y * int(terrain.width) + t.x] != "B"
-		if visible:
-			hud.show_tile(name, terrain_records.get(name, {}))
-		board.queue_redraw()
+		_show_terrain(t)
+
+
+## Selects the tile itself: its terrain in the side panel, if it has been seen.
+func _show_terrain(t: Vector2i) -> void:
+	_leave_unit()
+	_clear_selection()
+	board.selected_tile = t
+	var name: String = terrain_layer.terrain_at(t)
+	var visible: bool = view.visibility[t.y * int(terrain.width) + t.x] != "B"
+	if visible:
+		hud.show_tile(name, terrain_records.get(name, {}))
+	board.queue_redraw()
 
 
 func _select(sel: Dictionary, t: Vector2i) -> void:
@@ -519,6 +681,9 @@ func choose_build(b: Dictionary) -> void:
 		build_choice = b
 		_show_targets()
 		hud.show_toast("Choose where to place the " + b.name)
+		if get_viewport().gui_get_focus_owner() != null:
+			_unfocus()
+			_set_cursor(Vector2i(int(b.options[0].x), int(b.options[0].y)), true)
 
 
 func _do_move(m: Dictionary) -> void:
@@ -627,11 +792,11 @@ func _spark(at: Vector2) -> void:
 	tw.tween_callback(s.queue_free)
 
 
-## The Next Unit button (and Tab): selects the next own unit that has neither moved nor acted.
+## The Next Unit button (and Tab / RB): selects the next own unit that has neither moved nor acted.
 func select_next_ready_unit() -> void:
 	if busy or ai_running or claude_running or hud.overlay != null:
 		return
-	var own: Array = view.units.filter(func(u): return int(u.owner) == viewer and not u.has_moved and not u.has_acted and not u.newly_trained)
+	var own: Array = ready_units()
 	if own.is_empty():
 		return
 	var start := -1

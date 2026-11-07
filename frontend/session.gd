@@ -44,6 +44,7 @@ var morning := {}
 
 
 func _ready() -> void:
+	Controls.install()
 	_load_profile()
 	catalog = JSON.parse_string(engine.catalog())
 	for u in catalog.units:
@@ -56,6 +57,25 @@ func _ready() -> void:
 			rl_models = m.get("models", [])
 	if "--autoplay" in OS.get_cmdline_user_args():
 		add_child(preload("res://frontend/dev/autoplay.gd").new())
+
+
+## A menu key with nothing focused (a screen just opened, or the mouse was used): focus the top
+## screen's first control, so menus work from the keyboard or a controller. The match screen
+## keeps those keys for its map cursor while no overlay is open.
+func _unhandled_input(event: InputEvent) -> void:
+	if get_viewport().gui_get_focus_owner() != null:
+		return
+	var nav := false
+	for a in ["ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_focus_next"]:
+		if event.is_action_pressed(a):
+			nav = true
+	var scene := get_tree().current_scene
+	if not nav or scene == null:
+		return
+	if scene.has_method("map_has_input") and scene.map_has_input():
+		return
+	if Controls.focus_top(scene):
+		get_viewport().set_input_as_handled()
 
 
 ## Map ids (file names without extension) in `Maps/`.

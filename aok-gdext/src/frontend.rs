@@ -26,7 +26,8 @@ use aok_engine::state::{
     VisibilityState,
 };
 use aok_engine::systems::building::{
-    TRADE_RECEIVE, WALL_COST, WALL_DEF_PCT, WALL_MAX_LEVEL, demolition, trade_price, wall_age,
+    TRADE_RECEIVE, WALL_COST, WALL_DEF_PCT, WALL_MAX_LEVEL, building_cap, demolition, trade_price,
+    wall_age,
 };
 use aok_engine::systems::combat::{preview_battle, resolve_building_strike};
 use aok_engine::systems::income::calculate_turn_income;
@@ -355,6 +356,7 @@ impl Frontend {
                     "gold": own.then_some(p.gold),
                     "income": income,
                     "unit_cap": p.unit_cap,
+                    "town_center_cap": building_cap(s, p.id, BuildingKind::TownCenter),
                     "unit_count": s.units.values().filter(|u| u.owner == p.id).count(),
                     "techs_this_age": techs_of_current_age(s, d, p.id),
                     "pending": if own { pending } else { None },

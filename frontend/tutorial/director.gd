@@ -314,6 +314,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
 			next_line()
 			get_viewport().set_input_as_handled()
+	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
+		next_line()
+		get_viewport().set_input_as_handled()
 
 
 func _plain(s: String) -> String:

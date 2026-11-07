@@ -31,6 +31,12 @@ var status: Label
 var speech: Label
 var speech_tween: Tween
 var overlay: Control
+## Whether Circle / Esc closes the open overlay (not the hand-off or results screens).
+var overlay_closable := false
+## The side panel's buttons have the keyboard / controller focus: kept on the same button when
+## the panel is rebuilt after an action.
+var side_focus_wanted := false
+var _side_focus_index := 0
 ## HUD controls by id, for the tutorial's coach marks: "end_turn", "age_up", "trade", "food",
 ## "gold", "units", "research", "log", "side", "objectives", …
 var controls := {}
@@ -138,6 +144,16 @@ func _build_top_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
+	var research := Ui.button("Research")
+	research.tooltip_text = "Every technology your buildings offer (R / X)"
+	research.pressed.connect(show_research)
+	h.add_child(research)
+	controls.research_menu = research
+	var review := Ui.button("Empire")
+	review.tooltip_text = "Empire Review: income, units, villagers and Town Centers (E / Y)"
+	review.pressed.connect(show_empire_review)
+	h.add_child(review)
+	controls.empire_review = review
 
 	trade_button = MenuButton.new()
 	trade_button.text = "Trade"
@@ -159,14 +175,20 @@ func _build_top_bar() -> void:
 	menu.pressed.connect(show_game_menu)
 	h.add_child(menu)
 	next_unit_button = Ui.button("Next Unit")
-	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab)"
+	next_unit_button.tooltip_text = "Select the next unit that has not moved or acted (Tab / RB)"
 	next_unit_button.pressed.connect(func(): game.select_next_ready_unit())
 	h.add_child(next_unit_button)
 	controls.next_unit = next_unit_button
 	end_turn_button = Ui.button("  End Turn  ")
+	end_turn_button.tooltip_text = "End your turn (End or Shift+Enter / Start asks first)"
 	end_turn_button.pressed.connect(func(): game.end_turn())
 	h.add_child(end_turn_button)
 	controls.end_turn = end_turn_button
+	# Clicked with the mouse, these must not keep the focus: the arrow keys would then move along
+	# the bar instead of the map cursor. Every one has a key, or a place in Research / Empire.
+	for c in h.get_children():
+		if c is BaseButton:
+			c.focus_mode = Control.FOCUS_NONE
 
 
 ## The hold-out rule in words, e.g. "Player 2 wins if still standing at the end of day 100."
@@ -234,6 +256,7 @@ func _build_side_panel() -> void:
 	add_child(side)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	side.add_child(scroll)
 	side_box = VBoxContainer.new()
 	side_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -247,9 +270,42 @@ func clear_side() -> void:
 	for c in side_box.get_children():
 		c.queue_free()
 	side.visible = false
+	side_focus_wanted = false
+
+
+## Enter / A on the selection: the keyboard / controller moves to the side panel's buttons.
+## False when it has none to press.
+func focus_side() -> bool:
+	var bs := Controls.buttons(side_box)
+	if not side.visible or bs.is_empty():
+		return false
+	# Start on the first action (Confirm, Train, Build, …), not a Library link.
+	var first := bs.find_custom(func(b): return not b.has_meta("library"))
+	side_focus_wanted = true
+	_side_focus_index = maxi(first, 0)
+	bs[_side_focus_index].grab_focus()
+	return true
+
+
+## After the panel is rebuilt (an action redraws it) or an overlay over it closes: focus the
+## button where the focus was, if the panel still has the focus.
+func _refocus_side() -> void:
+	if not side_focus_wanted or overlay != null:
+		return
+	var bs := Controls.buttons(side_box)
+	if not side.visible or bs.is_empty():
+		side_focus_wanted = false
+		return
+	bs[clampi(_side_focus_index, 0, bs.size() - 1)].grab_focus()
 
 
 func _side_header(tex: Texture2D, title: String, owner: int, subtitle: String) -> void:
+	var f := get_viewport().gui_get_focus_owner()
+	if f != null and side_box.is_ancestor_of(f):
+		_side_focus_index = maxi(0, Controls.buttons(side_box).find(f))
+	if side_focus_wanted:
+		_refocus_side.call_deferred()
+	(func(): Controls.link_rows(side_box)).call_deferred()
 	for c in side_box.get_children():
 		c.queue_free()
 	side.visible = true
@@ -319,6 +375,7 @@ func _library_button(text: String, page: String) -> Button:
 	var b := Ui.button(text)
 	b.custom_minimum_size.x = 36
 	b.tooltip_text = "Read about it in the Great Library"
+	b.set_meta("library", true)
 	b.pressed.connect(show_library.bind(page))
 	return b
 
@@ -407,7 +464,7 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	if not acts.merges.is_empty():
 		hints.append("cyan: merge")
 	if not hints.is_empty():
-		_hint("Click a highlighted tile — " + ", ".join(hints) + ".")
+		_hint("Click a highlighted tile (or move the cursor there and press Enter / A) — " + ", ".join(hints) + ".")
 	if not acts.powers.is_empty():
 		_section("Hero Powers")
 		for p in acts.powers:
@@ -549,6 +606,7 @@ func _build_objectives() -> void:
 	var fold := Button.new()
 	fold.text = "−"
 	fold.flat = true
+	fold.focus_mode = Control.FOCUS_NONE
 	fold.tooltip_text = "Show or hide the objectives"
 	fold.pressed.connect(func():
 		objectives_open = not objectives_open
@@ -620,10 +678,20 @@ func close_overlay() -> void:
 	if overlay:
 		overlay.queue_free()
 		overlay = null
+		overlay_closable = false
+		_refocus_side.call_deferred()
 
 
-func _overlay(dim: float) -> VBoxContainer:
+## Circle / Esc closes an overlay that has a Close or Cancel button.
+func _unhandled_input(event: InputEvent) -> void:
+	if overlay != null and overlay_closable and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		close_overlay()
+
+
+func _overlay(dim: float, closable := true) -> VBoxContainer:
 	close_overlay()
+	overlay_closable = closable
 	overlay = ColorRect.new()
 	(overlay as ColorRect).color = Color(0.05, 0.03, 0.01, dim)
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -638,6 +706,8 @@ func _overlay(dim: float) -> VBoxContainer:
 	v.add_theme_constant_override("separation", 10)
 	v.custom_minimum_size = Vector2(380, 0)
 	p.add_child(v)
+	# Once the caller has filled it in.
+	(func(): Controls.link_rows(c)).call_deferred()
 	return v
 
 
@@ -664,7 +734,7 @@ func show_confirm(question: String, action: Dictionary) -> void:
 
 ## Between hotseat turns: hides the map until the next player is ready.
 func show_handoff(player: int, day: int) -> void:
-	var v := _overlay(1.0)
+	var v := _overlay(1.0, false)
 	var t := Ui.heading("Day %d" % day)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
@@ -764,7 +834,7 @@ func show_results(outcome: Dictionary) -> void:
 	if not Session.lesson.is_empty() and game.view.get("mission") != null and game.view.mission.goals:
 		_lesson_results(int(outcome.winner) == int(game.view.viewer))
 		return
-	var v := _overlay(0.8)
+	var v := _overlay(0.8, false)
 	var t := Ui.heading("Victory!")
 	t.add_theme_font_size_override("font_size", 40)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -780,11 +850,12 @@ func show_results(outcome: Dictionary) -> void:
 	var b := Ui.button("Main Menu")
 	b.pressed.connect(Session.goto_menu)
 	v.add_child(b)
+	b.grab_focus.call_deferred()
 
 
 ## The end of a lesson: its objectives, then the next lesson, a retry or the tutorial menu.
 func _lesson_results(won: bool) -> void:
-	var v := _overlay(0.8)
+	var v := _overlay(0.8, false)
 	var t := Ui.heading("Lesson complete!" if won else "Lesson failed")
 	t.add_theme_font_size_override("font_size", 36)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -829,6 +900,8 @@ func _lesson_results(won: bool) -> void:
 	menu.pressed.connect(Session.goto_tutorial)
 	h.add_child(menu)
 	v.add_child(h)
+	if not (won and next_id != ""):
+		retry.grab_focus.call_deferred()
 
 
 ## Every player's latest score by category, and the score graph over the days.
@@ -917,6 +990,9 @@ func show_game_menu() -> void:
 	var library := Ui.button("Great Library")
 	library.pressed.connect(show_library.bind(""))
 	v.add_child(library)
+	var keys := Ui.button("Controls")
+	keys.pressed.connect(show_controls)
+	v.add_child(keys)
 	if game.director != null:
 		game.director.add_menu_items(v)
 	var quit := Ui.button("Quit to Main Menu")
@@ -929,6 +1005,200 @@ func show_game_menu() -> void:
 func show_library(page: String) -> void:
 	close_overlay()
 	var lib := LibraryView.make(page)
-	lib.closed.connect(func(): overlay = null)
+	lib.closed.connect(func():
+		overlay = null
+		_refocus_side.call_deferred())
 	overlay = lib
 	add_child(lib)
+
+
+# --- Research, Empire Review, End Turn, Controls ---------------------------------------------
+
+## A scrolling list for an overlay that may outgrow the screen; scrolls to the focused button.
+func _scroll_list(v: VBoxContainer, height: float) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.custom_minimum_size = Vector2(520, height)
+	v.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 6)
+	scroll.add_child(list)
+	return list
+
+
+## An overlay button that submits `action` and closes the overlay.
+func _overlay_action(parent: Control, text: String, action: Dictionary, tooltip := "") -> Button:
+	var b := Ui.button(text)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var err = action.get("error")
+	b.disabled = err != null or not game.my_turn()
+	b.tooltip_text = tooltip if err == null else (tooltip + ("\n\n" if tooltip != "" else "") + str(err))
+	b.pressed.connect(func():
+		close_overlay()
+		game.submit_action(action))
+	parent.add_child(b)
+	return b
+
+
+## The research menu (MANUAL.md, Research and Technologies): every technology the player's
+## buildings offer, each with the building that unlocked it, plus Age Up and cancelling the
+## day's research. One research a day, as at the buildings themselves.
+func show_research() -> void:
+	var v := _overlay(0.6)
+	var t := Ui.heading("Research")
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var me: Dictionary = game.view.players[int(game.view.viewer)]
+	var acts: Dictionary = game.player_actions
+	if me.pending:
+		var l := Ui.label("Researching: %s (ready at the start of your next turn)" % me.pending.name, 15)
+		l.add_theme_color_override("font_color", Color("ffe7a0"))
+		v.add_child(l)
+		if acts.cancel.error == null:
+			_overlay_action(v, "Cancel %s (full refund)" % me.pending.name, acts.cancel)
+	var list := _scroll_list(v, 520)
+	var age_up: Dictionary = acts.age_up
+	if age_up.cost or acts.age_up_techs_required != null:
+		# Without its cost, the reason it is not offered yet (e.g. the techs it needs).
+		var what: String = Ui.cost_text(age_up.cost) if age_up.cost else str(age_up.error)
+		_overlay_action(list, "Age Up — %s" % what, age_up,
+			"Advance to the next age (%d techs this age)" % int(me.techs_this_age))
+	var seen := {}
+	var done := PackedStringArray()
+	for b in game.view.buildings:
+		if int(b.owner) != int(game.view.viewer) or not b.complete:
+			continue
+		var ba: Dictionary = Session.building_actions(int(b.id))
+		for r in ba.get("research", []):
+			if seen.has(r.tech):
+				continue
+			seen[r.tech] = true
+			if r.researched:
+				done.append(r.name)
+				continue
+			var label := "%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), ba.info.name]
+			if r.pending:
+				label = "%s (in progress)   (%s)" % [r.name, ba.info.name]
+			_overlay_action(list, label, r, "%s Age\n%s" % [r.age, LibraryView.tech_tooltip(r.tech)])
+	if list.get_child_count() == 0:
+		list.add_child(Ui.label("Nothing to research: build new kinds of buildings to unlock more.", 15))
+	# As tall as the list, up to the given height; then it scrolls.
+	list.get_parent().custom_minimum_size.y = minf(520, list.get_combined_minimum_size().y)
+	if not done.is_empty():
+		var l := Ui.label("Researched: " + ", ".join(done), 13)
+		l.add_theme_color_override("font_color", Ui.TEXT_DIM)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(520, 0)
+		v.add_child(l)
+	var close := Ui.button("Close")
+	close.pressed.connect(close_overlay)
+	v.add_child(close)
+	var first := Controls.first_focusable(v)
+	(first if first != null else close).grab_focus.call_deferred()
+
+
+## The Empire Review (MANUAL.md): income per day, units and villagers, Town Centers and the
+## caps, with trading and the scores to hand.
+func show_empire_review() -> void:
+	var v := _overlay(0.6)
+	var t := Ui.heading("Empire Review — Day %d" % int(game.view.round))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var viewer := int(game.view.viewer)
+	var me: Dictionary = game.view.players[viewer]
+	var inc: Dictionary = me.income if me.income else {"food": 0, "gold": 0}
+	var own_units: Array = game.view.units.filter(func(u): return int(u.owner) == viewer)
+	var villagers := own_units.filter(func(u): return u.kind == "VILLAGER").size()
+	var tcs: Array = game.view.buildings.filter(func(b): return int(b.owner) == viewer and b.kind == "TOWN_CENTER")
+	var tcs_done := tcs.filter(func(b): return b.complete).size()
+	var tc_text := "%d" % tcs_done
+	if me.get("town_center_cap") != null:
+		tc_text += " / %d" % int(me.town_center_cap)
+	if tcs.size() > tcs_done:
+		tc_text += "  (+%d being built)" % (tcs.size() - tcs_done)
+	var rows := [
+		["Food", "%d   (+%d a day)" % [int(me.food), int(inc.food)]],
+		["Gold", "%d   (+%d a day)" % [int(me.gold), int(inc.gold)]],
+		["Units", "%d / %d" % [int(me.unit_count), int(me.unit_cap)]],
+		["Villagers", str(villagers)],
+		["Ready to move", str(game.ready_units().size())],
+		["Town Centers", tc_text],
+		["Age", "%s (%d techs this age)" % [me.age, int(me.techs_this_age)]],
+		["Researching", me.pending.name if me.pending else "—"],
+	]
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 28)
+	g.add_theme_constant_override("v_separation", 6)
+	for r in rows:
+		var k := Ui.label(r[0], 16)
+		k.add_theme_color_override("font_color", Ui.PANEL_BORDER)
+		g.add_child(k)
+		g.add_child(Ui.label(r[1], 16))
+	v.add_child(g)
+	var acts: Dictionary = game.player_actions
+	v.add_child(HSeparator.new())
+	var give := int(acts.trade_give)
+	var get := int(acts.trade_receive)
+	_overlay_action(v, "Trade: buy %d food for %d gold" % [get, give], acts.buy_food)
+	_overlay_action(v, "Trade: buy %d gold for %d food" % [get, give], acts.buy_gold)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 16)
+	var research := Ui.button("Research")
+	research.pressed.connect(show_research)
+	h.add_child(research)
+	var scores := Ui.button("Scores")
+	scores.pressed.connect(show_scores)
+	h.add_child(scores)
+	var close := Ui.button("Close")
+	close.pressed.connect(close_overlay)
+	h.add_child(close)
+	v.add_child(h)
+	close.grab_focus.call_deferred()
+
+
+## End Turn from the keyboard or controller asks first, saying how many units have not moved.
+func show_end_turn_confirm() -> void:
+	var v := _overlay(0.35)
+	var n: int = game.ready_units().size()
+	var q := Ui.label("End your turn?" + ("" if n == 0 else "\n%d unit%s ha%s not moved." % [n, "" if n == 1 else "s", "s" if n == 1 else "ve"]), 18)
+	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(q)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 16)
+	var go := Ui.button("  End Turn  ")
+	go.pressed.connect(func():
+		close_overlay()
+		game.end_turn())
+	h.add_child(go)
+	var no := Ui.button("  Cancel  ")
+	no.pressed.connect(close_overlay)
+	h.add_child(no)
+	v.add_child(h)
+	go.grab_focus.call_deferred()
+
+
+## Every key and controller button (Controls.HELP).
+func show_controls() -> void:
+	var v := _overlay(0.6)
+	v.add_child(Ui.heading("Controls"))
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 28)
+	g.add_theme_constant_override("v_separation", 4)
+	for c in ["", "Keyboard", "Controller"]:
+		var l := Ui.label(c, 15)
+		l.add_theme_color_override("font_color", Ui.PANEL_BORDER)
+		g.add_child(l)
+	for row in Controls.HELP:
+		for c in row:
+			g.add_child(Ui.label(c, 15))
+	v.add_child(g)
+	var close := Ui.button("Close")
+	close.pressed.connect(close_overlay)
+	v.add_child(close)
+	close.grab_focus.call_deferred()

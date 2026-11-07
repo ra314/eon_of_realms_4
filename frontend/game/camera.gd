@@ -1,5 +1,7 @@
 extends Camera2D
-## Pan with WASD / arrow keys or by dragging with the right or middle button; zoom with the wheel.
+## Pan with WASD, the right stick or by dragging with the right or middle button; zoom with the
+## wheel, - / = or the triggers. The arrow keys and d-pad move the map cursor, which the camera
+## follows (`keep_in_view`).
 
 ## The player panned (`zoomed` false) or zoomed the view.
 signal moved(zoomed: bool)
@@ -7,6 +9,8 @@ signal moved(zoomed: bool)
 const PAN_SPEED := 900.0
 const MIN_ZOOM := 0.3
 const MAX_ZOOM := 2.0
+## Doublings per second while a zoom key or trigger is held.
+const ZOOM_SPEED := 1.5
 
 var bounds := Rect2()
 ## Width of a map that wraps east–west, in pixels; 0 = no wrap. The camera then pans freely
@@ -16,14 +20,15 @@ var _dragging := false
 
 
 func _process(delta: float) -> void:
-	var dir := Vector2(
-		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)),
-	)
+	var dir := Input.get_vector("pan_left", "pan_right", "pan_up", "pan_down")
 	if dir != Vector2.ZERO:
-		position += dir.limit_length(1.0) * PAN_SPEED * delta / zoom.x
+		position += dir * PAN_SPEED * delta / zoom.x
 		_clamp()
 		moved.emit(false)
+	# Full speed once pressed: some pads' triggers never report their whole range.
+	var z := float(Input.is_action_pressed("zoom_in")) - float(Input.is_action_pressed("zoom_out"))
+	if z != 0.0:
+		_zoom_at(pow(2.0, z * ZOOM_SPEED * delta), get_viewport_rect().size / 2)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -49,6 +54,19 @@ func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	position += before - after
 	_clamp()
 	moved.emit(true)
+
+
+## Pans just enough that `world_pos` lies in the middle `fraction` of the screen.
+func keep_in_view(world_pos: Vector2, fraction := 0.6) -> void:
+	var half := get_viewport_rect().size / zoom / 2.0 * fraction
+	var d := world_pos - position
+	if wrap_width > 0.0:
+		d.x = wrapf(d.x, -wrap_width / 2, wrap_width / 2)
+	var shift := Vector2(signf(d.x) * maxf(absf(d.x) - half.x, 0.0), signf(d.y) * maxf(absf(d.y) - half.y, 0.0))
+	if shift != Vector2.ZERO:
+		position += shift
+		_clamp()
+		moved.emit(false)
 
 
 func focus(world_pos: Vector2) -> void:

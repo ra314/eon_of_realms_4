@@ -186,6 +186,19 @@ class PolicyV2(nn.Module):
 
     def forward(self, batch: dict[str, torch.Tensor]):
         """Returns (logits [B, A] float32 with -inf past each observation's actions, value [B])."""
+        h, s, kinds, B, H, W = self.trunk(batch)
+        value = self.value(s).squeeze(-1).float()
+
+        # The action scorer runs in float32: softmax ignores a shift shared by all scores, so
+        # nothing stops them drifting, and in behaviour cloning they passed fp16's 65,504.
+        return self._score(batch, h.float(), s.float(), kinds.float(), B, H, W), value
+
+    def state_value(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        """The value alone (no actions needed in `batch`): critic experiments, aokrl.value_lab."""
+        return self.value(self.trunk(batch)[1]).squeeze(-1).float()
+
+    def trunk(self, batch: dict[str, torch.Tensor]):
+        """The board and globals -> (tile features h [B, C, H, W], state s [B, hidden], kinds, B, H, W)."""
         cat, num = batch["cat"].long(), batch["num"].float() / 255.0
         B, _, H, W = num.shape
         mask = num[:, :1]  # on_map
@@ -205,11 +218,7 @@ class PolicyV2(nn.Module):
             x = blk(x, mask, area)
         h = F.relu(self.final_norm(x, mask))  # [B, C, H, W], zero off the map
         s = self.state(torch.cat([masked_pool(h, mask, area).to(g.dtype), g], dim=1))
-        value = self.value(s).squeeze(-1).float()
-
-        # The action scorer runs in float32: softmax ignores a shift shared by all scores, so
-        # nothing stops them drifting, and in behaviour cloning they passed fp16's 65,504.
-        return self._score(batch, h.float(), s.float(), kinds.float(), B, H, W), value
+        return h, s, kinds, B, H, W
 
     @torch.autocast("cuda", enabled=False)
     def _score(self, batch, h, s, kinds, B, H, W):

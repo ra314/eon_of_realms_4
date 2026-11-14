@@ -85,6 +85,16 @@ def main(argv=None):
     p.add_argument("--resume", action="store_true", help="continue OUT/last.pt (and the games it left under way)")
     p.add_argument("--fresh-games", action="store_true", help="--resume: start new games instead")
     p.add_argument("--out", default="runs/ppo")
+    p.add_argument("--dump-values", default=None,
+                   help="a JSONL file: each finished game's learner values and rewards per decision (critic diagnostics)")
+    p.add_argument("--dump-obs", default=None,
+                   help="with --dump-values: a directory; each finished game's every --dump-obs-every-th learner "
+                        "observation (boards and globals) goes to one .npz there (critic datasets, aokrl.value_lab)")
+    p.add_argument("--dump-obs-every", type=int, default=8)
+    p.add_argument("--critic", default=None,
+                   help="a separate value network (e.g. from aokrl.value_lab --save) for the advantages, with "
+                        "its own optimizer; the policy's own value head is then unused. Saved as OUT/critic-last.pt")
+    p.add_argument("--critic-lr", type=float, default=1e-4)
     p.add_argument("--opponent", default="ai:ave:hard",
                    help="ai:PERSONALITY:DIFFICULTY or self; several, comma-separated, split the environments")
     p.add_argument("--envs", type=int, default=16)
@@ -295,6 +305,19 @@ def main(argv=None):
     for g in opt.param_groups:
         g["lr"] = lr
     critic_opt = torch.optim.Adam(net.value.parameters(), lr=args.lr, eps=1e-5)
+    # --critic: a separate value network; a resume continues the one it saved.
+    critic = None
+    if args.critic:
+        cpath = os.path.join(args.out, "critic-last.pt")
+        cpath = cpath if args.resume and os.path.exists(cpath) else args.critic
+        critic, cck = M.load(cpath, device)
+        sep_opt = torch.optim.Adam(critic.parameters(), lr=args.critic_lr, eps=1e-5)
+        if cck.get("critic_opt") is not None and cpath != args.critic:
+            sep_opt.load_state_dict(cck["critic_opt"])
+        for g in sep_opt.param_groups:
+            g["lr"] = args.critic_lr
+        sep_scaler = torch.amp.GradScaler("cuda", enabled=args.amp and device.type == "cuda")
+        print(f"separate critic from {cpath}", flush=True)
     bandit = None
     if args.lr_arms:
         if args.kl_adaptive_lr:
@@ -348,6 +371,18 @@ def main(argv=None):
     attack_legal = deque(maxlen=20000)
     log = open(os.path.join(args.out, "log.jsonl"), "a")
     episodes = open(os.path.join(args.out, "episodes.jsonl"), "a")  # one line per finished episode
+    dump = open(args.dump_values, "a") if args.dump_values else None
+    trace: dict = {}  # (env, seat) -> [[value, reward], ...] of the game under way (--dump-values)
+    shots: dict = {}  # (env, seat) -> [(decision index, cat, num, globals), ...] (--dump-obs)
+    if args.dump_obs:
+        os.makedirs(args.dump_obs, exist_ok=True)
+
+    def remember(i: int, seat: int, tr: dict):
+        t_ = trace.setdefault((i, seat), [])
+        if args.dump_obs and len(t_) % args.dump_obs_every == 0:
+            o_ = tr["obs"]
+            shots.setdefault((i, seat), []).append((len(t_), o_["cat"], o_["num"], o_["globals"]))
+        t_.append([tr["value"], tr["reward"]])
 
     def new_episode(i: int, o: dict):
         # In self-play the learner takes a random seat, or with --agent-side that side's seat (a map
@@ -406,11 +441,31 @@ def main(argv=None):
                     tr["reward"] += end["rewards"][seat]
                     tr["next_value"], tr["done"] = 0.0, True
                     complete[i].setdefault(seat, []).append(tr)
+                    if dump:
+                        remember(i, seat, tr)
                 open_tr[i] = {}
                 w = end["winner"]
                 result = 0 if w is None else (1 if w == me else -1)
                 results.append(result)
                 by_opponent[opp_of[i]].append(result)
+                if dump:
+                    for seat in [s_ for (j_, s_) in trace if j_ == i]:
+                        w_ = end["winner"]
+                        partial_ = ep_start[i] == start + 1 and start > 0
+                        sh = shots.pop((i, seat), [])
+                        if args.dump_obs and sh and not partial_:
+                            vr_ = np.array(trace[(i, seat)], np.float32)
+                            np.savez_compressed(
+                                os.path.join(args.dump_obs, f"u{update:05d}-e{i:03d}-s{seat}.npz"),
+                                t=np.array([x[0] for x in sh]), cat=np.stack([x[1] for x in sh]),
+                                num=np.stack([x[2] for x in sh]), globals=np.stack([x[3] for x in sh]),
+                                vr=vr_, result=0 if w_ is None else (1 if w_ == seat else -1),
+                                map=end["map"], opponent=opp_of[i], scenario=end["scenario"], rounds=end["rounds"])
+                        dump.write(json.dumps({
+                            "update": update, "opponent": opp_of[i], "map": end["map"], "scenario": end["scenario"],
+                            "rounds": end["rounds"], "result": 0 if w_ is None else (1 if w_ == seat else -1),
+                            "partial": partial_,
+                            "vr": [[round(v_, 4), round(r_, 4)] for v_, r_ in trace.pop((i, seat))]}) + "\n")
                 if bandit is not None:
                     bandit.game(opp_of[i], (result + 1) / 2, ep_start[i], update)
                 ep_start[i] = update
@@ -430,6 +485,10 @@ def main(argv=None):
             mine = [i for i in range(n) if learning(i, obs[i]["seat"])]
             if mine:
                 a, logp, v = M.act(net, [obs[i] for i in mine], device)
+                if critic is not None:
+                    critic.eval()
+                    with torch.no_grad(), M.autocast(device):
+                        v = critic.state_value(M.collate([obs[i] for i in mine], device)).float().cpu().numpy()
                 for j, i in enumerate(mine):
                     o = obs[i]
                     seat = o["seat"]
@@ -438,6 +497,8 @@ def main(argv=None):
                         tr["reward"] += o["reward"]
                         tr["next_value"], tr["done"] = float(v[j]), False
                         complete[i].setdefault(seat, []).append(tr)
+                        if dump:
+                            remember(i, seat, tr)
                     open_tr[i][seat] = {"obs": o, "action": int(a[j]), "logp": float(logp[j]),
                                         "value": float(v[j]), "reward": 0.0, "expert": int(o["expert"])}
                     types = o["action_ints"][:, 0]
@@ -465,6 +526,9 @@ def main(argv=None):
         if not batch:
             continue
         adv = np.array([tr["adv"] for tr in batch], np.float32)
+        # How much of the GAE return the critic explains (1 perfect, 0 a constant, below 0 worse).
+        ret_ = np.array([tr["ret"] for tr in batch], np.float32)
+        ev = float(1 - np.var(ret_ - np.array([tr["value"] for tr in batch], np.float32)) / (np.var(ret_) + 1e-12))
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         for tr, a_ in zip(batch, adv):
             tr["adv_n"] = float(a_)
@@ -497,7 +561,21 @@ def main(argv=None):
                 pl = -torch.min(ratio * adv_t, ratio.clamp(1 - args.clip, 1 + args.clip) * adv_t).mean()
                 vl = F.mse_loss(value, ret)
                 ent = dist.entropy().mean()
-                loss = pl + args.vf_coef * vl - args.ent_coef * ent
+                if critic is not None:
+                    # The separate critic learns the same returns; the policy's own value head is out of the loss.
+                    critic.train()
+                    with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
+                        cv = critic.state_value(b)
+                    cvl = F.mse_loss(cv.float(), ret)
+                    if torch.isfinite(cvl):
+                        sep_opt.zero_grad()
+                        sep_scaler.scale(cvl).backward()
+                        sep_scaler.unscale_(sep_opt)
+                        torch.nn.utils.clip_grad_norm_(critic.parameters(), 0.5)
+                        sep_scaler.step(sep_opt)
+                        sep_scaler.update()
+                    vl = cvl.detach()
+                loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent
                 exp_t = torch.tensor([tr["expert"] for tr in mb], device=device)
                 has = exp_t >= 0
                 el = torch.zeros((), device=device)
@@ -513,7 +591,9 @@ def main(argv=None):
                 if not torch.isfinite(loss):
                     nonfinite += 1
                     continue
-                if warmup:
+                if warmup and critic is not None:
+                    pass  # only the separate critic learned (above)
+                elif warmup:
                     # Only the value head learns, so the policy keeps its starting behaviour.
                     critic_opt.zero_grad()
                     scaler.scale(vl).backward()
@@ -526,7 +606,8 @@ def main(argv=None):
                     scaler.unscale_(opt)
                     torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
                     scaler.step(opt)
-                scaler.update()
+                if not (warmup and critic is not None):
+                    scaler.update()
                 with torch.no_grad():
                     sums["kl"] += (old - logp).mean().item()
                     sums["clipfrac"] += ((ratio - 1).abs() > args.clip).float().mean().item()
@@ -571,6 +652,8 @@ def main(argv=None):
             "lr": lr,
             **({"lr_probs": [round(x, 3) for x in bandit.probs()]} if bandit is not None else {}),
             "nonfinite_minibatches": nonfinite,
+            "explained_variance": ev,
+            "return_std": float(ret_.std()),
             "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
             **stats_sum,
             "collect_s": round(collect_s, 1),
@@ -585,7 +668,7 @@ def main(argv=None):
               f"score margin {mg}, "
               + ("" if len(opponents) == 1 else "by opponent " + ", ".join(
                   f"{o} {'-' if v is None else f'{v:.2f}'}" for o, v in row["win_rate_by_opponent"].items()) + ", ")
-              + f"entropy {row['entropy']:.2f}, value loss {row['value']:.3f}, kl {row['kl']:.4f}, "
+              + f"entropy {row['entropy']:.2f}, value loss {row['value']:.3f}, explained variance {ev:.2f}, kl {row['kl']:.4f}, "
               + ("" if row["attack_rate"] is None else f"attack rate {row['attack_rate']:.3f}, ")
               + ("" if anchor is None else f"anchor kl {row['anchor']:.3f}, ")
               + f"{row['collect_s']} + {row['update_s']} s", flush=True)
@@ -611,6 +694,9 @@ def main(argv=None):
             if selfplay:
                 extra["pool"] = pool_states
             M.save(last, net, extra)
+            if critic is not None:
+                M.save(os.path.join(args.out, "critic-last.pt"), critic,
+                       {"kind": "critic", "update": update, "critic_opt": sep_opt.state_dict()})
             M.save(os.path.join(args.out, f"policy-{update:05d}.pt"), net, {"kind": "ppo", "update": update})
     print(f"written: {last}")
 

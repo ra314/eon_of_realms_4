@@ -91,17 +91,26 @@ def legacy_scenario(name: str) -> dict:
             "options": ",".join(o for o in OPTIONS[2:] if o in on)}
 
 
-def legacy_random(n: int, seed: int, maps: list[str] | None = None) -> list[str]:
+def legacy_random(n: int, seed: int, maps: list[str] | None = None, fog: str | None = None,
+                  strat: bool = False) -> list[str]:
     """`n` model 1 scenarios drawn uniformly at random from every legacy map (or only `maps`),
-    age, fog setting, victory and match option (`--scenarios legacy:N:SEED[:MAP+MAP...]`); each
-    rating draws its own, so the model is never tuned to a fixed set."""
+    age, fog setting (or only `fog`: "fog" or "nofog"), victory and match option
+    (`--scenarios legacy:N:SEED[:MAP+MAP...][:fog|:nofog]`); each rating draws its own, so the
+    model is never tuned to a fixed set. `strat` (`:strat`): the maps in turn from a shuffled order,
+    so each map gets n/len(maps) scenarios (±1) and map luck stays out of comparisons."""
     rng = random.Random(seed)
     pool = tuple(maps) if maps else legacy_maps()
+    fogs = (fog,) if fog else ("fog", "nofog")
     out = []
     while len(out) < n:
         opts = "+".join(o for o in OPTIONS if rng.random() < 0.5) or "none"
         m = rng.choice(pool)
-        name = (f"legacy:{m}@{rng.choice(AGES)}/{rng.choice(('fog', 'nofog'))}"
+        if strat:
+            if len(out) % len(pool) == 0:
+                order = rng.sample(pool, len(pool))
+            m = order[len(out) % len(pool)]
+        f = rng.choice(fogs)
+        name = (f"legacy:{m}@{rng.choice(AGES)}/{f}"
                 f"/{rng.choice(VICTORIES)}/{opts}")
         if legacy_rounds(m) != LEGACY_ROUNDS:
             name += f"/r{legacy_rounds(m)}"
@@ -110,10 +119,14 @@ def legacy_random(n: int, seed: int, maps: list[str] | None = None) -> list[str]
     return out
 
 
-def parse_draw(spec: str) -> tuple[int, int, list[str] | None]:
-    """`legacy:N:SEED[:MAP+MAP...]` -> legacy_random's arguments."""
-    _, n, seed, *maps = spec.split(":")
-    return int(n), int(seed), maps[0].split("+") if maps else None
+def parse_draw(spec: str) -> tuple[int, int, list[str] | None, str | None, bool]:
+    """`legacy:N:SEED[:MAP+MAP...][:fog|:nofog][:strat]` -> legacy_random's arguments."""
+    _, n, seed, *rest = spec.split(":")
+    strat = bool(rest) and rest[-1] == "strat"
+    if strat:
+        rest.pop()
+    fog = rest.pop() if rest and rest[-1] in ("fog", "nofog") else None
+    return int(n), int(seed), rest[0].split("+") if rest else None, fog, strat
 
 
 def current(g: dict) -> bool:
@@ -123,7 +136,7 @@ def current(g: dict) -> bool:
 
 
 def scenario(name: str) -> dict:
-    return legacy_scenario(name) if name.startswith("legacy:") else scenario(name)
+    return legacy_scenario(name) if name.startswith("legacy:") else scenarios()[name]
 
 
 @functools.cache
@@ -236,7 +249,7 @@ def play_item(item) -> list[dict]:
 def play_policy_item(item) -> list[dict]:
     """All games of one scenario for a checkpoint against every opponent, batched: one network
     call per step for each network. `refs` maps reference checkpoints' names to their paths."""
-    name, path, opponents, seeds, base, device, refs, side = item
+    name, path, opponents, seeds, base, device, refs, policy_side = item
     import torch
     from . import model as M
     device = M.pick_device(device)
@@ -253,7 +266,9 @@ def play_policy_item(item) -> list[dict]:
     a = policy_name(path)
     parts = []  # (env, opponent, side, first, results)
     for b in opponents:
-        for side, first in mirrors(s["map"], side):
+        # `policy_side` apart from the loop's `side`: reusing the name left `side` at the last
+        # mirror's, so every second opponent played one side only (2026-10-29 to 2026-11-14).
+        for side, first in mirrors(s["map"], policy_side):
             offset = 0 if starts(s["map"]) == 2 else 100_000 * side
             env = VecEnv(config(s, a, b, side, first, net.spec), num_envs=len(seeds),
                          seed=base + offset, threads=2)
@@ -464,7 +479,8 @@ def main(argv=None):
     q.add_argument("--seed", type=int, default=1000, help="the first seed")
     q.add_argument("--scenarios", default="",
                    help="categories to play (default all), e.g. combat,full; or one map's, e.g. setpiece:agincourt; "
-                        "or legacy:N:SEED[:MAP+MAP], N of model 1's scenarios drawn at random")
+                        "or legacy:N:SEED[:MAP+MAP][:fog|:nofog][:strat], N of model 1's scenarios drawn at random "
+                        "(:strat: the same number per map)")
     q.add_argument("--workers", type=int, default=os.cpu_count() or 4)
     q.add_argument("--policies", type=lambda s: s.split(","), default=[], help="checkpoint paths")
     q.add_argument("--policy-workers", type=int, default=4, help="threads playing checkpoints (one GPU context)")

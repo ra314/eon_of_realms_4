@@ -1,0 +1,26 @@
+[
+ {
+  "path": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-u00050-elo1369.pt",
+  "rating": 1369.0
+ },
+ {
+  "path": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-league3-u00125-elo1665.pt",
+  "rating": 1665.0
+ },
+ {
+  "path": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-critic-u00125-elo1737.pt",
+  "rating": 1737.0
+ },
+ {
+  "path": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-critic2-u00175-elo1789.pt",
+  "rating": 1789.0
+ },
+ {
+  "path": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-reward-u00225-elo1828.pt",
+  "rating": 1828.0
+ },
+ {
+  "path": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-reward-u00325-elo1853.pt",
+  "rating": 1853.0
+ }
+]

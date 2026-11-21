@@ -44,7 +44,7 @@
 "68,110,140,98,67,121,121,130,141,70,62,150,68,122,61,103,96,51,68,97,122,92,72,95",
 "--score-potential",
 "--pool-add",
-"/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-u00050-elo1405.pt,/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-fine-u00025-elo1486.pt,/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-fine-u00050-elo1600.pt",
+"/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-u00050-elo1369.pt,/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-fine-u00025-elo1486.pt,/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-fine-u00050-elo1600.pt",
 "--map-max-rounds",
 "0,0,250,0,0,0,0,0,250,0,0,250,0,250,0,0,0,0,0,0,0,0,0,0",
 "--train-fraction",

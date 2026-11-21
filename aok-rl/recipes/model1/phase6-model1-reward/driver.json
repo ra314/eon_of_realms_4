@@ -1,0 +1,23 @@
+{
+ "start": "/home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4/runs/saved/model1-critic2-u00175-elo1789.pt",
+ "name": "model1-reward",
+ "suite": "legacy",
+ "scripted": "runs/benchmark/legacy_games.jsonl",
+ "seeds": 1,
+ "sample": 96,
+ "eval_every": 25,
+ "save_step": 50,
+ "target": 2000,
+ "adaptive": true,
+ "floor": 0.05,
+ "window": 25,
+ "table_end": null,
+ "patience": 6,
+ "sampling": true,
+ "power": 1.0,
+ "quick": {
+  "sample": 48,
+  "refs": 3
+ },
+ "strat": true
+}

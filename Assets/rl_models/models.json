@@ -10,45 +10,45 @@
   },
   {
    "map": "agincourt",
-   "elo": 1549,
-   "file": "agincourt-1549.pt",
+   "elo": 1581,
+   "file": "agincourt-1581.pt",
    "max_rounds": 100,
-   "source": "saved/model2-agincourt-u00050-elo1549.pt"
+   "source": "saved/model2-agincourt-u00050-elo1581.pt"
   },
   {
    "map": "agincourt",
-   "elo": 1659,
-   "file": "agincourt-1659.pt",
+   "elo": 1701,
+   "file": "agincourt-1701.pt",
    "max_rounds": 100,
-   "source": "saved/model2-agincourt-u00100-elo1659.pt"
+   "source": "saved/model2-agincourt-u00100-elo1701.pt"
   },
   {
    "map": "agincourt",
-   "elo": 1717,
-   "file": "agincourt-1717.pt",
+   "elo": 1755,
+   "file": "agincourt-1755.pt",
    "max_rounds": 100,
-   "source": "saved/model2-agincourt-u00125-elo1717.pt"
+   "source": "saved/model2-agincourt-u00125-elo1755.pt"
   },
   {
    "map": "agincourt",
-   "elo": 1831,
-   "file": "agincourt-1831.pt",
+   "elo": 1841,
+   "file": "agincourt-1841.pt",
    "max_rounds": 100,
-   "source": "saved/model2-agincourt-X2_fine-u00025-elo1831.pt"
+   "source": "saved/model2-agincourt-X2_fine-u00025-elo1841.pt"
   },
   {
    "map": "agincourt",
-   "elo": 1892,
-   "file": "agincourt-1892.pt",
+   "elo": 1898,
+   "file": "agincourt-1898.pt",
    "max_rounds": 100,
-   "source": "saved/model2-agincourt-X2_fine-u00150-elo1892.pt"
+   "source": "saved/model2-agincourt-X2_fine-u00150-elo1898.pt"
   },
   {
    "map": "agincourt",
-   "elo": 2015,
-   "file": "agincourt-2015.pt",
+   "elo": 2026,
+   "file": "agincourt-2026.pt",
    "max_rounds": 100,
-   "source": "saved/model2-agincourt-X2_fine-u00375-elo2015.pt"
+   "source": "saved/model2-agincourt-X2_fine-u00375-elo2026.pt"
   },
   {
    "map": "hastings",
@@ -59,45 +59,59 @@
   },
   {
    "map": "hastings",
-   "elo": 1515,
-   "file": "hastings-1515.pt",
+   "elo": 1553,
+   "file": "hastings-1553.pt",
    "max_rounds": 100,
-   "source": "saved/model2-hastings-u00100-elo1515.pt"
+   "source": "saved/model2-hastings-u00100-elo1553.pt"
   },
   {
    "map": "hastings",
-   "elo": 1571,
-   "file": "hastings-1571.pt",
+   "elo": 1611,
+   "file": "hastings-1611.pt",
    "max_rounds": 100,
-   "source": "saved/model2-hastings-u00150-elo1571.pt"
+   "source": "saved/model2-hastings-u00150-elo1611.pt"
   },
   {
    "map": "hastings",
-   "elo": 1701,
-   "file": "hastings-1701.pt",
+   "elo": 1695,
+   "file": "hastings-1695.pt",
    "max_rounds": 100,
-   "source": "saved/model2-hastings-u00325-elo1701.pt"
+   "source": "saved/model2-hastings-u00325-elo1695.pt"
   },
   {
    "map": "hastings",
-   "elo": 1808,
-   "file": "hastings-1808.pt",
+   "elo": 1797,
+   "file": "hastings-1797.pt",
    "max_rounds": 100,
-   "source": "saved/model2-hastings-HS_fixed-u00225-elo1808.pt"
+   "source": "saved/model2-hastings-HS_fixed-u00225-elo1797.pt"
   },
   {
    "map": "hastings",
-   "elo": 1934,
-   "file": "hastings-1934.pt",
+   "elo": 1923,
+   "file": "hastings-1923.pt",
    "max_rounds": 100,
-   "source": "saved/model2-hastings-league-u00050-elo1934.pt"
+   "source": "saved/model2-hastings-league-u00050-elo1923.pt"
   },
   {
    "map": "hastings",
-   "elo": 2027,
-   "file": "hastings-2027.pt",
+   "elo": 2009,
+   "file": "hastings-2009.pt",
    "max_rounds": 100,
-   "source": "saved/model2-hastings-league-u00175-elo2027.pt"
+   "source": "saved/model2-hastings-league-u00175-elo2009.pt"
+  },
+  {
+   "map": "hastings",
+   "elo": 2128,
+   "file": "hastings-2128.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hastings-league-u00525-elo2128.pt"
+  },
+  {
+   "map": "hastings",
+   "elo": 2265,
+   "file": "hastings-2265.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hastings-league-u00875-elo2265.pt"
   },
   {
    "map": "hannibals_crossing",
@@ -173,6 +187,15 @@
   },
   {
    "map": "hannibals_crossing",
+   "elo": 2125,
+   "file": "hannibals_crossing-camp-2125.pt",
+   "max_rounds": 100,
+   "source": "saved/model2-hannibal-camp-fine-u00250-elo2125.pt",
+   "side": 2,
+   "side_name": "Camp"
+  },
+  {
+   "map": "hannibals_crossing",
    "elo": 1380,
    "file": "hannibals_crossing-elephants-1380.pt",
    "max_rounds": 100,
@@ -183,12 +206,12 @@
   {
    "maps": "legacy",
    "name": "Full game",
-   "elo": 1405,
-   "file": "model1-1405.pt",
+   "elo": 1369,
+   "file": "model1-1369.pt",
    "max_rounds": 150,
    "players": 2,
    "option_globals": true,
-   "source": "saved/model1-u00050-elo1405.pt"
+   "source": "saved/model1-u00050-elo1369.pt"
   },
   {
    "maps": "legacy",
@@ -213,12 +236,92 @@
   {
    "maps": "legacy",
    "name": "Full game",
-   "elo": 1718,
-   "file": "model1-1718.pt",
+   "elo": 1665,
+   "file": "model1-1665.pt",
    "max_rounds": 150,
    "players": 2,
    "option_globals": true,
-   "source": "saved/model1-league3-u00125-elo1718.pt",
+   "source": "saved/model1-league3-u00125-elo1665.pt",
+   "map_max_rounds": {
+    "archipelago_large": 250,
+    "bridges_large": 250,
+    "corner_kingdoms": 250,
+    "desertstrife": 250
+   }
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1789,
+   "file": "model1-1789.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-critic2-u00175-elo1789.pt",
+   "map_max_rounds": {
+    "archipelago_large": 250,
+    "bridges_large": 250,
+    "corner_kingdoms": 250,
+    "desertstrife": 250
+   }
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1892,
+   "file": "model1-1892.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-replay-u00050-elo1892.pt",
+   "map_max_rounds": {
+    "archipelago_large": 250,
+    "bridges_large": 250,
+    "corner_kingdoms": 250,
+    "desertstrife": 250
+   }
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1935,
+   "file": "model1-1935.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-gamma-u00250-elo1935.pt",
+   "map_max_rounds": {
+    "archipelago_large": 250,
+    "bridges_large": 250,
+    "corner_kingdoms": 250,
+    "desertstrife": 250
+   }
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 1959,
+   "file": "model1-1959.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-gamma-u00300-elo1959.pt",
+   "map_max_rounds": {
+    "archipelago_large": 250,
+    "bridges_large": 250,
+    "corner_kingdoms": 250,
+    "desertstrife": 250
+   }
+  },
+  {
+   "maps": "legacy",
+   "name": "Full game",
+   "elo": 2002,
+   "file": "model1-2002.pt",
+   "max_rounds": 150,
+   "players": 2,
+   "option_globals": true,
+   "source": "saved/model1-lowlr2-u00075-elo2002.pt",
    "map_max_rounds": {
     "archipelago_large": 250,
     "bridges_large": 250,

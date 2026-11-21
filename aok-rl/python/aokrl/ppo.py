@@ -95,6 +95,10 @@ def main(argv=None):
                    help="a separate value network (e.g. from aokrl.value_lab --save) for the advantages, with "
                         "its own optimizer; the policy's own value head is then unused. Saved as OUT/critic-last.pt")
     p.add_argument("--critic-lr", type=float, default=1e-4)
+    p.add_argument("--critic-replay", type=int, default=0, metavar="K",
+                   help="with --critic: the critic learns, after each update's policy epochs, in one pass over every "
+                        "decision of the last K updates (all of them, not the --train-fraction share) instead of "
+                        "alongside the policy: more games per critic step (aokrl.value_lab: it is short of games)")
     p.add_argument("--opponent", default="ai:ave:hard",
                    help="ai:PERSONALITY:DIFFICULTY or self; several, comma-separated, split the environments")
     p.add_argument("--envs", type=int, default=16)
@@ -318,6 +322,9 @@ def main(argv=None):
             g["lr"] = args.critic_lr
         sep_scaler = torch.amp.GradScaler("cuda", enabled=args.amp and device.type == "cuda")
         print(f"separate critic from {cpath}", flush=True)
+    if args.critic_replay and critic is None:
+        raise SystemExit("--critic-replay needs --critic")
+    replay = deque(maxlen=args.critic_replay) if args.critic_replay else None
     bandit = None
     if args.lr_arms:
         if args.kl_adaptive_lr:
@@ -533,6 +540,8 @@ def main(argv=None):
         for tr, a_ in zip(batch, adv):
             tr["adv_n"] = float(a_)
         collected_decisions = len(batch)
+        if replay is not None:
+            replay.append([{"obs": tr["obs"], "ret": tr["ret"]} for tr in batch])
         if args.train_fraction < 1:
             # More games per update than the network learns from: a random share of the decisions,
             # their advantages computed (and normalised) over every complete game segment.
@@ -561,7 +570,7 @@ def main(argv=None):
                 pl = -torch.min(ratio * adv_t, ratio.clamp(1 - args.clip, 1 + args.clip) * adv_t).mean()
                 vl = F.mse_loss(value, ret)
                 ent = dist.entropy().mean()
-                if critic is not None:
+                if critic is not None and replay is None:
                     # The separate critic learns the same returns; the policy's own value head is out of the loss.
                     critic.train()
                     with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
@@ -617,6 +626,27 @@ def main(argv=None):
                 sums["expert"] += el.item()
                 sums["anchor"] += al.item()
                 count += 1
+        if replay is not None:
+            # --critic-replay: one pass over the last K updates' decisions; the logged value loss is this pass's.
+            critic.train()
+            closs = cn = 0
+            for mb in size_buckets([x for part in replay for x in part], args.minibatch, rng):
+                b = M.collate([x["obs"] for x in mb], device)
+                ret = torch.tensor([x["ret"] for x in mb], device=device)
+                with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
+                    cv = critic.state_value(b)
+                cvl = F.mse_loss(cv.float(), ret)
+                if not torch.isfinite(cvl):
+                    continue
+                sep_opt.zero_grad()
+                sep_scaler.scale(cvl).backward()
+                sep_scaler.unscale_(sep_opt)
+                torch.nn.utils.clip_grad_norm_(critic.parameters(), 0.5)
+                sep_scaler.step(sep_opt)
+                sep_scaler.update()
+                closs += cvl.item() * len(mb)
+                cn += len(mb)
+            sums["value"] = closs / max(cn, 1) * max(count, 1)
         args.expert_coef *= args.expert_decay
         args.anchor_coef *= args.anchor_decay
         if args.kl_adaptive_lr and count and not warmup:

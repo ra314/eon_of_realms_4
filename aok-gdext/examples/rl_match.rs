@@ -4,7 +4,7 @@
 //!
 //!     cargo run --release -p aok-gdext --example rl_match -- [MODEL_FILE] [MAP] [AI] [SEED] [AGE]
 //!
-//! MODEL_FILE is in Assets/rl_models (default agincourt-2015.pt); its round limit and observation
+//! MODEL_FILE is in Assets/rl_models (default agincourt-2026.pt); its round limit and observation
 //! switches come from its models.json entry, as in the game. AI is PERSONALITY:DIFFICULTY
 //! (default attila:hard); AGE dark|feudal|castle|imperial (default castle). The RL seat is
 //! player 0, the AI player 1.
@@ -24,7 +24,7 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize, default: &str| args.get(i).cloned().unwrap_or_else(|| default.into());
     let (file, map, ai, seed) = (
-        arg(0, "agincourt-2015.pt"),
+        arg(0, "agincourt-2026.pt"),
         arg(1, "agincourt"),
         arg(2, "attila:hard"),
         arg(3, "1").parse::<u64>().map_err(|e| e.to_string())?,

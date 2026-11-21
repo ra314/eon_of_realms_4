@@ -36,7 +36,10 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
-		if mouse_blocked.call() and event.pressed:
+		# Every wheel event (a notch sends a press and a release), and the start of a drag; a
+		# release still ends a drag that began on the map.
+		var wheel: bool = event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
+		if mouse_blocked.call() and (wheel or event.pressed):
 			return
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP:

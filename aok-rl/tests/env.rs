@@ -3,8 +3,8 @@
 use aok_engine::ai::AiData;
 use aok_engine::command::Command;
 use aok_engine::data::{Age, GameData};
-use aok_engine::state::{PlayerId, VictoryCondition, VisibilityState};
 use aok_engine::prng::PrngState;
+use aok_engine::state::{PlayerId, VictoryCondition, VisibilityState};
 use aok_rl::action::{ACTION_FLOATS, ACTION_FLOATS_V2, ACTION_INTS};
 use aok_rl::encode::{
     CAT_PLANES, CAT_PLANES_V2, GLOBALS, MODE_GLOBALS, NUM_PLANES, NUM_PLANES_V2, SCORE_GLOBALS,
@@ -194,12 +194,18 @@ fn score_rewards_add_up_to_the_final_margin() {
     let out = o.outcome.unwrap();
     let winner = out.winner.expect("a Time Limit match has a winner");
     let s = &out.scores;
-    assert!(s[usize::from(winner)] >= s[1 - usize::from(winner)], "{s:?}");
+    assert!(
+        s[usize::from(winner)] >= s[1 - usize::from(winner)],
+        "{s:?}"
+    );
     for i in 0..2 {
         let margin = (f32::from(s[i]) - f32::from(s[1 - i])) / 1000.0;
         let end = if usize::from(winner) == i { 1.0 } else { -1.0 };
         let total = earned[i] + out.rewards[i];
-        assert!((total - (margin + end)).abs() < 1e-4, "seat {i}: {total} vs {margin} + {end}");
+        assert!(
+            (total - (margin + end)).abs() < 1e-4,
+            "seat {i}: {total} vs {margin} + {end}"
+        );
     }
 }
 
@@ -247,7 +253,11 @@ fn survival_reward_softens_a_late_loss() {
     let winner = usize::from(out.winner.expect("a Time Limit match has a winner"));
     for i in 0..2 {
         let end = if winner == i { 1.0 } else { -0.5 };
-        assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+        assert!(
+            (out.rewards[i] - end).abs() < 1e-4,
+            "seat {i}: {} vs {end}",
+            out.rewards[i]
+        );
     }
 }
 
@@ -263,9 +273,16 @@ fn draw_reward_pays_a_draw() {
         o = e.step(-1).unwrap();
     }
     let out = o.outcome.unwrap();
-    assert!(out.winner.is_none(), "ending every turn at once draws at the round limit");
+    assert!(
+        out.winner.is_none(),
+        "ending every turn at once draws at the round limit"
+    );
     for i in 0..2 {
-        assert!((out.rewards[i] + 0.5).abs() < 1e-4, "seat {i}: {}", out.rewards[i]);
+        assert!(
+            (out.rewards[i] + 0.5).abs() < 1e-4,
+            "seat {i}: {}",
+            out.rewards[i]
+        );
     }
 }
 
@@ -288,8 +305,16 @@ fn speed_reward_pays_a_fast_win_more() {
     assert!(out.rounds < 200, "a conquest before the limit");
     let took = out.rounds as f32 / 200.0;
     for i in 0..2 {
-        let end = if winner == i { 1.0 + 0.5 * (1.0 - took) } else { -1.0 + 0.5 * took };
-        assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+        let end = if winner == i {
+            1.0 + 0.5 * (1.0 - took)
+        } else {
+            -1.0 + 0.5 * took
+        };
+        assert!(
+            (out.rewards[i] - end).abs() < 1e-4,
+            "seat {i}: {} vs {end}",
+            out.rewards[i]
+        );
     }
     assert!(out.rewards[winner] > 1.0);
 }
@@ -317,8 +342,16 @@ fn reward_rounds_sets_the_bonus_pace() {
     let winner = usize::from(out.winner.expect("the battle is won"));
     let took = out.rounds.min(60) as f32 / 60.0;
     for i in 0..2 {
-        let end = if winner == i { 1.0 + 0.5 * (1.0 - took) } else { -1.0 + 0.5 * took };
-        assert!((out.rewards[i] - end).abs() < 1e-4, "seat {i}: {} vs {end}", out.rewards[i]);
+        let end = if winner == i {
+            1.0 + 0.5 * (1.0 - took)
+        } else {
+            -1.0 + 0.5 * took
+        };
+        assert!(
+            (out.rewards[i] - end).abs() < 1e-4,
+            "seat {i}: {} vs {end}",
+            out.rewards[i]
+        );
     }
 }
 
@@ -356,7 +389,13 @@ fn heroes_and_civ_specials_can_be_switched_off() {
     e.reset(2).unwrap();
     let state = e.state().unwrap();
     assert!(!state.config.heroes_enabled && !state.config.civ_specials);
-    assert!(state.units.values().all(|u| !e.data().units[&u.kind].is_hero), "no hero starts");
+    assert!(
+        state
+            .units
+            .values()
+            .all(|u| !e.data().units[&u.kind].is_hero),
+        "no hero starts"
+    );
     let mut o = e.reset(5).unwrap();
     while !o.done {
         o = e.step(-1).unwrap();
@@ -390,11 +429,23 @@ fn mixed_settings_vary_and_are_observed() {
         assert!(mode[5] > 0.0 && mode[6] > 0.0);
         if !cfg.blackmap {
             let vis = &e.state().unwrap().visibility;
-            assert!(vis.values().all(|v| v.tiles.iter().all(|t| *t != VisibilityState::Blackmap)));
+            assert!(
+                vis.values()
+                    .all(|v| v.tiles.iter().all(|t| *t != VisibilityState::Blackmap))
+            );
         }
-        seen.insert((time_limit, cfg.fog_of_war, cfg.blackmap, cfg.starting_age == Age::Imperial));
+        seen.insert((
+            time_limit,
+            cfg.fog_of_war,
+            cfg.blackmap,
+            cfg.starting_age == Age::Imperial,
+        ));
     }
-    assert!(seen.len() >= 12, "only {} of 16 combinations in 40 episodes", seen.len());
+    assert!(
+        seen.len() >= 12,
+        "only {} of 16 combinations in 40 episodes",
+        seen.len()
+    );
 }
 
 /// `/fog` and `/nofog` fix fog of war and blackmap for an entry; `map_weights` draws the
@@ -540,9 +591,16 @@ fn version_2_observations_are_well_formed() {
             assert_eq!(p.cat.len(), CAT_PLANES_V2.len() * w * h);
             assert_eq!(p.num.len(), NUM_PLANES_V2.len() * w * h);
             for (k, &(_, vocab)) in CAT_PLANES_V2.iter().enumerate() {
-                assert!(p.cat[k * w * h..(k + 1) * w * h].iter().all(|&v| usize::from(v) < vocab));
+                assert!(
+                    p.cat[k * w * h..(k + 1) * w * h]
+                        .iter()
+                        .all(|&v| usize::from(v) < vocab)
+                );
             }
-            let remembered = NUM_PLANES_V2.iter().position(|n| *n == "unit_remembered").unwrap();
+            let remembered = NUM_PLANES_V2
+                .iter()
+                .position(|n| *n == "unit_remembered")
+                .unwrap();
             ghosts += p.num[remembered * w * h..(remembered + 1) * w * h]
                 .iter()
                 .filter(|&&v| v > 0)
@@ -550,8 +608,8 @@ fn version_2_observations_are_well_formed() {
             assert_eq!(o.action_floats.len(), o.num_actions * ACTION_FLOATS_V2);
             assert!(o.action_floats.iter().all(|f| f.is_finite()));
             // Prefer attacks, to check their predicted outcome against the real one.
-            let attack = (0..o.num_actions)
-                .find(|&a| matches!(e.command(a), Some(Command::Attack { .. })));
+            let attack =
+                (0..o.num_actions).find(|&a| matches!(e.command(a), Some(Command::Attack { .. })));
             let a = match attack {
                 Some(a) if pick.roll_percent(80) => a,
                 _ if pick.roll_percent(30) => o.num_actions - 1,
@@ -565,7 +623,9 @@ fn version_2_observations_are_well_formed() {
                 if killed && !o.done {
                     kills_predicted += 1;
                     let gone = match target {
-                        aok_engine::state::AttackTarget::Unit(u) => !e.state().unwrap().units.contains_key(&u),
+                        aok_engine::state::AttackTarget::Unit(u) => {
+                            !e.state().unwrap().units.contains_key(&u)
+                        }
                         aok_engine::state::AttackTarget::Building(b) => {
                             !e.state().unwrap().buildings.contains_key(&b)
                         }
@@ -594,7 +654,11 @@ fn shuffled_seats_vary_the_side_and_the_turn_order() {
     for seed in 0..80u64 {
         let mut e = env(&c);
         let mut o = e.reset(seed).unwrap();
-        let agent = e.controls().iter().position(|x| *x == Control::Agent).unwrap();
+        let agent = e
+            .controls()
+            .iter()
+            .position(|x| *x == Control::Agent)
+            .unwrap();
         let first = e.state().unwrap().first_player.index() == agent;
         while !o.done {
             o = e.step(-1).unwrap();
@@ -602,7 +666,11 @@ fn shuffled_seats_vary_the_side_and_the_turn_order() {
         let side = o.outcome.unwrap().positions[agent];
         *counts.entry((first, side)).or_insert(0) += 1;
     }
-    assert_eq!(counts.len(), 4, "every turn order and side combination: {counts:?}");
+    assert_eq!(
+        counts.len(),
+        4,
+        "every turn order and side combination: {counts:?}"
+    );
     assert!(counts.values().all(|&n| n >= 10), "{counts:?}");
 }
 
@@ -624,7 +692,9 @@ fn a_policy_seat_sees_what_the_agent_seat_sees() {
     let mut decisions = 0;
     while !o.done && decisions < 400 {
         let state = e.state().unwrap();
-        let d = seat.decide(state, e.data()).expect("within the turn's commands");
+        let d = seat
+            .decide(state, e.data())
+            .expect("within the turn's commands");
         let (mine, theirs) = (&d.planes, o.planes.as_ref().unwrap());
         assert_eq!(mine.cat, theirs.cat, "decision {decisions}");
         assert_eq!(mine.num, theirs.num, "decision {decisions}");
@@ -659,7 +729,11 @@ fn an_episode_replays_from_its_snapshot() {
         c.expert = None;
         let play = |e: &mut Env, o: &Observation, pick: &mut PrngState| {
             let n = o.num_actions as u32;
-            let x = if pick.roll_percent(30) { n - 1 } else { pick.pick_one(n) };
+            let x = if pick.roll_percent(30) {
+                n - 1
+            } else {
+                pick.pick_one(n)
+            };
             e.step(i64::from(x)).unwrap()
         };
         let mut a = env(&c);
@@ -676,7 +750,6 @@ fn an_episode_replays_from_its_snapshot() {
                 if !o.done {
                     break 'found o;
                 }
-
             }
             panic!("every match ended within 40 random decisions");
         };
@@ -689,7 +762,10 @@ fn an_episode_replays_from_its_snapshot() {
         let mut pa = pick.clone();
         let mut pb = pick;
         for _ in 0..300 {
-            assert_eq!((o.seat, &o.action_ints, o.done), (ob.seat, &ob.action_ints, ob.done));
+            assert_eq!(
+                (o.seat, &o.action_ints, o.done),
+                (ob.seat, &ob.action_ints, ob.done)
+            );
             if o.done {
                 break;
             }
@@ -699,6 +775,9 @@ fn an_episode_replays_from_its_snapshot() {
         assert_eq!(a.state(), b.state());
         let mut bad = snap.clone();
         bad.seed += 1;
-        assert!(env(&c).replay(&bad).is_err(), "another match does not pass the check");
+        assert!(
+            env(&c).replay(&bad).is_err(),
+            "another match does not pass the check"
+        );
     }
 }

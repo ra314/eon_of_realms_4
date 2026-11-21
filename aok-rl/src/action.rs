@@ -126,7 +126,8 @@ fn outcome_floats(state: &GameState, data: &GameData, cmd: &Command) -> [f32; 8]
             f[3] = flag(r.attacker_killed);
             let lost = |hp: u32| hp.min(100) as f32 / 100.0;
             f[4] = worth(state, data, *target) * lost(r.damage_to_defender) / 300.0;
-            f[5] = worth(state, data, AttackTarget::Unit(*attacker_id)) * lost(r.damage_to_attacker)
+            f[5] = worth(state, data, AttackTarget::Unit(*attacker_id))
+                * lost(r.damage_to_attacker)
                 / 300.0;
         }
         Command::Convert { monk_id, target_id } => {

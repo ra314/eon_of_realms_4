@@ -55,14 +55,8 @@ fn step_dict(py: Python<'_>, step: Step, version: u8) -> PyResult<PyObject> {
         (CAT_PLANES.len(), NUM_PLANES.len(), ACTION_FLOATS)
     };
     let (h, w) = (planes.height, planes.width);
-    d.set_item(
-        "cat",
-        planes.cat.into_pyarray(py).reshape([cats, h, w])?,
-    )?;
-    d.set_item(
-        "num",
-        planes.num.into_pyarray(py).reshape([nums, h, w])?,
-    )?;
+    d.set_item("cat", planes.cat.into_pyarray(py).reshape([cats, h, w])?)?;
+    d.set_item("num", planes.num.into_pyarray(py).reshape([nums, h, w])?)?;
     d.set_item("globals", planes.globals.into_pyarray(py))?;
     d.set_item(
         "action_ints",
@@ -148,10 +142,16 @@ impl VecEnv {
     /// Like `reset`, but environments given a snapshot (`snapshot`'s JSON) continue that episode.
     /// Returns the observations and, per environment, None or why its replay failed (it then
     /// started a new episode).
-    fn restore(&mut self, py: Python<'_>, snapshots: &str) -> PyResult<(Vec<PyObject>, Vec<Option<String>>)> {
+    fn restore(
+        &mut self,
+        py: Python<'_>,
+        snapshots: &str,
+    ) -> PyResult<(Vec<PyObject>, Vec<Option<String>>)> {
         let snaps: Vec<Option<crate::env::Snapshot>> =
             serde_json::from_str(snapshots).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let (steps, errors) = py.allow_threads(|| self.inner.restore(&snaps)).map_err(err)?;
+        let (steps, errors) = py
+            .allow_threads(|| self.inner.restore(&snaps))
+            .map_err(err)?;
         let obs = steps
             .into_iter()
             .map(|s| step_dict(py, s, self.version))

@@ -20,8 +20,7 @@ use aok_engine::data::unit::Ability;
 use aok_engine::data::{Age, CivId, Flag, GameData, TechId, TerrainType, UnitKind};
 use aok_engine::modifier::{effective_atk, effective_def, effective_range, ribbons};
 use aok_engine::state::{
-    AttackTarget, GameState, PendingKind, PlayerId, UnitInstance, VictoryCondition,
-    VisibilityState,
+    AttackTarget, GameState, PendingKind, PlayerId, UnitInstance, VictoryCondition, VisibilityState,
 };
 use aok_engine::systems::movement::effective_speed;
 use serde::Serialize;
@@ -95,9 +94,17 @@ pub const OPTION_GLOBALS: usize = 7;
 /// The number of global features.
 pub fn globals_len(extras: Extras) -> usize {
     GLOBALS
-        + if extras.score_globals { SCORE_GLOBALS } else { 0 }
+        + if extras.score_globals {
+            SCORE_GLOBALS
+        } else {
+            0
+        }
         + if extras.mode_globals { MODE_GLOBALS } else { 0 }
-        + if extras.option_globals { OPTION_GLOBALS } else { 0 }
+        + if extras.option_globals {
+            OPTION_GLOBALS
+        } else {
+            0
+        }
 }
 
 /// Which optional features an observation has.
@@ -359,8 +366,14 @@ fn all_globals(
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         globals.extend([
             flag(c.victory_condition == VictoryCondition::Conquest),
-            flag(matches!(c.victory_condition, VictoryCondition::Wonder { .. })),
-            flag(matches!(c.victory_condition, VictoryCondition::TimeLimit { .. })),
+            flag(matches!(
+                c.victory_condition,
+                VictoryCondition::Wonder { .. }
+            )),
+            flag(matches!(
+                c.victory_condition,
+                VictoryCondition::TimeLimit { .. }
+            )),
             flag(c.fog_of_war),
             flag(c.blackmap),
             f32::from(map.width) / 64.0,
@@ -553,7 +566,11 @@ pub fn unit_table(data: &GameData) -> Vec<Vec<f32>> {
         let mut one_hot = |k: usize, n: usize| r.extend((0..n).map(|i| flag(i == k)));
         one_hot(u.unit_type as usize, 4);
         one_hot(u.category as usize, 7);
-        r.extend(<Ability as Flag>::ALL.iter().map(|a| flag(u.abilities.contains(*a))));
+        r.extend(
+            <Ability as Flag>::ALL
+                .iter()
+                .map(|a| flag(u.abilities.contains(*a))),
+        );
         r.extend([
             flag(u.is_hero),
             flag(u.is_mercenary),

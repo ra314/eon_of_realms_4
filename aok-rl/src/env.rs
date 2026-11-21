@@ -706,7 +706,10 @@ impl Env {
             }
             s = splitmix64(s ^ 0xA6E7);
         }
-        Err(format!("no match in 64 draws starts the agent in position {:?}", self.settings.agent_position))
+        Err(format!(
+            "no match in 64 draws starts the agent in position {:?}",
+            self.settings.agent_position
+        ))
     }
 
     /// Sets up the match of `seed`: seats, map, settings, the engine state and the AIs.
@@ -806,14 +809,16 @@ impl Env {
         config.heroes_enabled = heroes;
         config.civ_specials = civ_specials;
         config.first_player = s.first_seat.map(PlayerId);
-        let (state, _) = setup_match(config, &map, &self.data)
-            .map_err(|e| format!("setup: {e}"))?;
+        let (state, _) =
+            setup_match(config, &map, &self.data).map_err(|e| format!("setup: {e}"))?;
         self.map_id = map.id.as_str().to_string();
         self.scenario = scenario;
         self.pace = s.map_paces[entry];
         self.entry = entry;
         self.limit = limit;
-        self.positions = (0..n).map(|i| start_position(&state, &map, PlayerId(i as u8))).collect();
+        self.positions = (0..n)
+            .map(|i| start_position(&state, &map, PlayerId(i as u8)))
+            .collect();
         self.scripted = (0..n)
             .map(|i| match self.controls[i] {
                 Control::Ai(..) => AiPlayer::for_seat(&state, PlayerId(i as u8), &self.ai),
@@ -1065,8 +1070,14 @@ fn splitmix64(x: u64) -> u64 {
 /// first object tile has one of its units or buildings on it. 255 if none matches.
 fn start_position(state: &GameState, map: &MapFile, player: PlayerId) -> u8 {
     let holds = |pos| {
-        state.units.values().any(|u| u.owner == player && u.pos == Some(pos))
-            || state.buildings.values().any(|b| b.owner == player && b.pos == pos)
+        state
+            .units
+            .values()
+            .any(|u| u.owner == player && u.pos == Some(pos))
+            || state
+                .buildings
+                .values()
+                .any(|b| b.owner == player && b.pos == pos)
     };
     map.starting_positions
         .iter()

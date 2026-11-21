@@ -84,7 +84,11 @@ impl VecEnv {
         snaps: &[Option<Snapshot>],
     ) -> Result<(Vec<Step>, Vec<Option<String>>), String> {
         if snaps.len() != self.envs.len() {
-            return Err(format!("{} snapshots for {} environments", snaps.len(), self.envs.len()));
+            return Err(format!(
+                "{} snapshots for {} environments",
+                snaps.len(),
+                self.envs.len()
+            ));
         }
         let n = self.envs.len() as u64;
         let seed = self.seed;

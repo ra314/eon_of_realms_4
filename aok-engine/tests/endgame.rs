@@ -35,7 +35,11 @@ fn the_requirements_score_example() {
     let mut f = Fixture::new(MAP);
     // 10 units, 4 of them Villagers; 1 Market (no military score).
     for i in 0..10 {
-        let kind = if i < 4 { UnitKind::Villager } else { UnitKind::Militia };
+        let kind = if i < 4 {
+            UnitKind::Villager
+        } else {
+            UnitKind::Militia
+        };
         f.unit(kind, P0, i, 3);
     }
     for (kind, x) in [
@@ -111,7 +115,10 @@ fn economy_counts_live_villagers_and_markets() {
     let one_villager = compute_score(&f.state, data(), P0).economy;
     assert_eq!(before - one_villager, 183);
     f.state.buildings.remove(&m);
-    assert_eq!(one_villager - compute_score(&f.state, data(), P0).economy, 320);
+    assert_eq!(
+        one_villager - compute_score(&f.state, data(), P0).economy,
+        320
+    );
 }
 
 /// Moves a Militia onto a Ruin with the given seed; returns the session and the outcome.

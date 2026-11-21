@@ -65,7 +65,13 @@ fn every_map_loads() {
     // 2026-11-07: no current model trains on them.
     assert_eq!(
         new,
-        ["bastion", "germania_battle", "holdout_battle", "holdout_full", "proving_grounds"]
+        [
+            "bastion",
+            "germania_battle",
+            "holdout_battle",
+            "holdout_full",
+            "proving_grounds"
+        ]
     );
 }
 

@@ -24,19 +24,6 @@ static func panel_style() -> StyleBoxFlat:
 	return s
 
 
-## An opaque, bordered tooltip for every control, so the text reads clearly over the map and
-## over the overlays (Godot's default tooltip panel is see-through).
-static func install_tooltip_theme(root: Window) -> void:
-	var t := root.theme if root.theme != null else Theme.new()
-	var s := panel_style()
-	s.bg_color = Color(PANEL_BG, 1.0)
-	s.set_content_margin_all(10)
-	t.set_stylebox("panel", "TooltipPanel", s)
-	t.set_color("font_color", "TooltipLabel", Color(0.96, 0.93, 0.86))
-	t.set_font_size("font_size", "TooltipLabel", 15)
-	root.theme = t
-
-
 static func heading(text: String) -> Label:
 	var l := Label.new()
 	l.text = text

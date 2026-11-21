@@ -211,7 +211,7 @@ func update_top(view: Dictionary, actions: Dictionary) -> void:
 		# Hannibal's Crossing (REQUIREMENTS.md §13.6): the camp wins by holding out.
 		top_day.text = "Day %d of %d" % [int(view.round), int(hold.rounds)]
 		top_day.tooltip_text = hold_out_text(view)
-	top_age.text = "%s Age (%d techs)" % [me.age, int(me.techs_this_age)]
+	top_age.text = "%s  (%d techs)" % [Ui.age_name(me.age), int(me.techs_this_age)]
 	top_age.tooltip_text = LibraryView.wrap_text(LibraryView.age_quote(me.age))
 	var inc: Dictionary = me.income if me.income else {"food": 0, "gold": 0}
 	top_food.text = "%d  (+%d)" % [int(me.food), int(inc.food)]
@@ -227,11 +227,11 @@ func update_top(view: Dictionary, actions: Dictionary) -> void:
 	age_button.disabled = age_up.error != null or not my_turn
 	var req = actions.age_up_techs_required
 	if age_up.cost:
-		age_button.tooltip_text = "Advance to the next age: %s" % Ui.cost_text(age_up.cost)
+		age_button.tooltip_text = "Advance to %s: %s" % [_next_age(me.age), Ui.cost_text(age_up.cost)]
 	elif req != null:
 		age_button.tooltip_text = str(age_up.error)
 	else:
-		age_button.tooltip_text = "Already in the Imperial Age"
+		age_button.tooltip_text = "Already in %s, the last age" % Ui.age_name("Imperial")
 	if age_up.error != null and age_up.cost:
 		age_button.tooltip_text += "\n" + str(age_up.error)
 	var p := trade_button.get_popup()
@@ -544,12 +544,16 @@ func show_building(acts: Dictionary, terrain: String) -> void:
 	var open: Array = acts.research.filter(func(r): return not r.researched)
 	if not open.is_empty():
 		_section("Research")
-		for r in open:
+		var my_age: String = game.view.players[int(game.view.viewer)].age
+		var last_age := ""
+		for r in _by_age(open):
+			if r.age != last_age:
+				last_age = r.age
+				_hint(_age_heading(r.age, my_age))
 			var label := "%s — %s" % [r.name, Ui.cost_text(r.cost)]
 			if r.pending:
 				label = r.name + " (in progress)"
-			var tip := "%s Age\n%s" % [r.age, LibraryView.tech_tooltip(r.tech)]
-			_action_button(label, r, tip, LibraryView.tech_page(r.tech))
+			_action_button(label, r, _tech_tip(r, my_age), LibraryView.tech_page(r.tech))
 	var done: Array = acts.research.filter(func(r): return r.researched)
 	if not done.is_empty():
 		_hint("Researched: " + ", ".join(PackedStringArray(done.map(func(r): return r.name))))
@@ -788,11 +792,11 @@ func show_battle_preview(attacker: Dictionary, attack: Dictionary) -> void:
 	g.add_child(Ui.label("%d → %d" % [int(bd.attacker.current_hp), int(attack.attacker_hp)], 15))
 	g.add_child(Ui.label("%d → %d" % [int(bd.defender.current_hp), int(attack.defender_hp)], 15))
 	g.add_child(Ui.label("ATK", 15))
-	g.add_child(Ui.label(str(int(bd.attacker.effective_atk)), 15))
-	g.add_child(Ui.label(str(int(bd.defender.effective_atk)) if attack.countered else "—", 15))
+	g.add_child(_stat_label(bd.attacker, "atk"))
+	g.add_child(_stat_label(bd.defender, "atk") if attack.countered else Ui.label("—", 15))
 	g.add_child(Ui.label("DEF", 15))
-	g.add_child(Ui.label(str(int(bd.attacker.effective_def)), 15))
-	g.add_child(Ui.label(str(int(bd.defender.effective_def)), 15))
+	g.add_child(_stat_label(bd.attacker, "def"))
+	g.add_child(_stat_label(bd.defender, "def"))
 	v.add_child(g)
 	var mods := PackedStringArray()
 	for side_name in ["attacker", "defender"]:
@@ -831,6 +835,18 @@ func show_battle_preview(attacker: Dictionary, attack: Dictionary) -> void:
 	h.add_child(no)
 	v.add_child(h)
 	go.grab_focus.call_deferred()
+
+
+## A battle-preview stat: "40 → 52 (+12)" when the modifiers change it, green for a gain and
+## red for a loss; just the value otherwise.
+func _stat_label(side: Dictionary, stat: String) -> Label:
+	var eff := int(side["effective_" + stat])
+	var base := int(side.get("base_" + stat, eff))
+	if base == eff:
+		return Ui.label(str(eff), 15)
+	var l := Ui.label("%d → %d (%+d)" % [base, eff, eff - base], 15)
+	l.add_theme_color_override("font_color", Color("8fe07a") if eff > base else Color("ff7b6b"))
+	return l
 
 
 func _modifier_text(m) -> String:
@@ -1080,10 +1096,10 @@ func show_research() -> void:
 	if age_up.cost or acts.age_up_techs_required != null:
 		# Without its cost, the reason it is not offered yet (e.g. the techs it needs).
 		var what: String = Ui.cost_text(age_up.cost) if age_up.cost else str(age_up.error)
-		_overlay_action(list, "Age Up — %s" % what, age_up,
-			"Advance to the next age (%d techs this age)" % int(me.techs_this_age))
+		_overlay_action(list, "Age Up to %s — %s" % [_next_age(me.age), what], age_up,
+			"Advance to %s (%d techs this age)" % [_next_age(me.age), int(me.techs_this_age)])
 	var seen := {}
-	var done := PackedStringArray()
+	var techs := []
 	for b in game.view.buildings:
 		if int(b.owner) != int(game.view.viewer) or not b.complete:
 			continue
@@ -1092,28 +1108,75 @@ func show_research() -> void:
 			if seen.has(r.tech):
 				continue
 			seen[r.tech] = true
-			if r.researched:
-				done.append(r.name)
-				continue
-			var label := "%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), ba.info.name]
-			if r.pending:
-				label = "%s (in progress)   (%s)" % [r.name, ba.info.name]
-			_overlay_action(list, label, r, "%s Age\n%s" % [r.age, LibraryView.tech_tooltip(r.tech)])
+			var entry: Dictionary = r.duplicate()
+			entry.building = ba.info.name
+			techs.append(entry)
+	# Grouped by age, oldest first, researched ones included; a later age's techs are marked
+	# as not yet available.
+	var last_age := ""
+	for r in _by_age(techs):
+		if r.age != last_age:
+			last_age = r.age
+			var head := Ui.label(_age_heading(r.age, me.age), 15)
+			var future := Ui.age_number(r.age) > Ui.age_number(me.age)
+			head.add_theme_color_override("font_color", Ui.TEXT_DIM if future else Ui.PANEL_BORDER)
+			if list.get_child_count() > 0:
+				list.add_child(HSeparator.new())
+			list.add_child(head)
+		if r.researched:
+			# Researched: listed for reference, with its tooltip, but not a button to press.
+			var l := Ui.label("✓ %s   (%s) — researched" % [r.name, r.building], 15)
+			l.add_theme_color_override("font_color", Color("8fe07a"))
+			l.tooltip_text = _tech_tip(r, me.age)
+			l.mouse_filter = Control.MOUSE_FILTER_STOP
+			list.add_child(l)
+			continue
+		var label := "%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), r.building]
+		if r.pending:
+			label = "%s (in progress)   (%s)" % [r.name, r.building]
+		_overlay_action(list, label, r, _tech_tip(r, me.age))
 	if list.get_child_count() == 0:
 		list.add_child(Ui.label("Nothing to research: build new kinds of buildings to unlock more.", 15))
 	# As tall as the list, up to the given height; then it scrolls.
 	list.get_parent().custom_minimum_size.y = minf(520, list.get_combined_minimum_size().y)
-	if not done.is_empty():
-		var l := Ui.label("Researched: " + ", ".join(done), 13)
-		l.add_theme_color_override("font_color", Ui.TEXT_DIM)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size = Vector2(520, 0)
-		v.add_child(l)
 	var close := Ui.button("Close")
 	close.pressed.connect(close_overlay)
 	v.add_child(close)
 	var first := Controls.first_focusable(v)
 	(first if first != null else close).grab_focus.call_deferred()
+
+
+## Research entries sorted by the age that unlocks them (stable within an age).
+func _by_age(entries: Array) -> Array:
+	var out := entries.duplicate()
+	var order := {}
+	for i in out.size():
+		order[out[i].tech] = i
+	out.sort_custom(func(a, b):
+		var na := Ui.age_number(a.age)
+		var nb := Ui.age_number(b.age)
+		return na < nb if na != nb else order[a.tech] < order[b.tech])
+	return out
+
+
+## "Age 3 · Castle", marked when it is a later age than the player's.
+func _age_heading(age: String, my_age: String) -> String:
+	if Ui.age_number(age) > Ui.age_number(my_age):
+		return "%s — future age, not yet available" % Ui.age_name(age)
+	return Ui.age_name(age)
+
+
+func _tech_tip(r: Dictionary, my_age: String) -> String:
+	var head := Ui.age_name(r.age)
+	if Ui.age_number(r.age) > Ui.age_number(my_age):
+		head += " (you are in %s)" % Ui.age_name(my_age)
+	return "%s\n%s" % [head, LibraryView.tech_tooltip(r.tech)]
+
+
+## The age after `age`, as "Age 3 · Castle".
+func _next_age(age: String) -> String:
+	var n := Ui.age_number(age)
+	return Ui.age_name(Ui.AGES[n]) if n > 0 and n < Ui.AGES.size() else "the next age"
 
 
 ## The Empire Review (MANUAL.md): income per day, units and villagers, Town Centers and the
@@ -1142,7 +1205,7 @@ func show_empire_review() -> void:
 		["Villagers", str(villagers)],
 		["Ready to move", str(game.ready_units().size())],
 		["Town Centers", tc_text],
-		["Age", "%s (%d techs this age)" % [me.age, int(me.techs_this_age)]],
+		["Age", "%s (%d techs this age)" % [Ui.age_name(me.age), int(me.techs_this_age)]],
 		["Researching", me.pending.name if me.pending else "—"],
 	]
 	var g := GridContainer.new()

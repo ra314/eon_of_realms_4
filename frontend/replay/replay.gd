@@ -258,7 +258,7 @@ func _show_top() -> void:
 		row.name.text = ("▶ " if i == active and view.outcome == null else "   ") + _seat_name(i)
 		row.name.add_theme_color_override("font_color", Art.player_color(i).lightened(0.35))
 		var inc: Dictionary = p.income if p.income else {"food": 0, "gold": 0}
-		row.age.text = "%s Age" % p.age
+		row.age.text = Ui.age_name(p.age)
 		row.food.text = "%d (+%d)" % [int(p.food), int(inc.food)]
 		row.gold.text = "%d (+%d)" % [int(p.gold), int(inc.gold)]
 		var units := 0

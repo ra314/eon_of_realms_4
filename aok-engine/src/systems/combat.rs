@@ -8,8 +8,8 @@ use crate::data::GameData;
 use crate::data::unit::{Ability, MAX_HP, UnitType};
 use crate::events::AudioEvent;
 use crate::modifier::{
-    ModifierSource, atk_modifiers, def_modifiers, effective_atk, effective_def, effective_range,
-    ribbons,
+    ModifierSource, atk_modifiers, base_stats, def_modifiers, effective_atk, effective_def,
+    effective_range, ribbons,
 };
 use crate::state::{AttackTarget, BuildingId, GameState, UnitId};
 use serde::{Deserialize, Serialize};
@@ -203,6 +203,11 @@ pub struct SideBreakdown {
     /// For the side's first strike; 0 for a building or a side that does not strike.
     pub effective_atk: u32,
     pub effective_def: u32,
+    /// ATK and DEF before the modifiers (0 ATK for a building), so the gain can be shown.
+    #[serde(default)]
+    pub base_atk: u32,
+    #[serde(default)]
+    pub base_def: u32,
     pub atk_modifiers: Vec<ModifierSource>,
     pub def_modifiers: Vec<ModifierSource>,
     pub strikes_first: bool,
@@ -410,8 +415,20 @@ pub fn resolve_battle(
         } else {
             effective_def(state, data, defender, Some(attacker))
         };
+        let (base_atk, base_def) = if is_attacker {
+            base_stats(state, data, a)
+        } else {
+            match defender {
+                AttackTarget::Unit(id) => base_stats(state, data, &state.units[&id]),
+                AttackTarget::Building(id) => {
+                    (0, data.buildings[&state.buildings[&id].kind].defense_stat)
+                }
+            }
+        };
         SideBreakdown {
             current_hp: cur,
+            base_atk,
+            base_def,
             predicted_hp: new,
             effective_atk: strike.map_or(0, |s| s.atk),
             effective_def: def_value,

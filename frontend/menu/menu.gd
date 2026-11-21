@@ -183,7 +183,7 @@ func _ready() -> void:
 	grid.add_child(Ui.label("Starting age"))
 	age_option = OptionButton.new()
 	for a in AGES:
-		age_option.add_item(a + " Age")
+		age_option.add_item(Ui.age_name(a))
 	_describe_choices(age_option, AGES.map(func(a): return "age_" + a))
 	grid.add_child(age_option)
 	grid.add_child(Ui.label("Victory"))

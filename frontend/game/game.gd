@@ -193,7 +193,7 @@ func _after(events: Array) -> void:
 				hud.show_toast("Research complete: " + pretty(e.ResearchCompleted.tech_id))
 			elif e.has("AgeAdvanced"):
 				var age: String = e.AgeAdvanced.new_age
-				var msg := "%s reached the %s Age" % [player_name(int(e.AgeAdvanced.player_id)), age]
+				var msg := "%s reached %s" % [player_name(int(e.AgeAdvanced.player_id)), Ui.age_name(age)]
 				var quote := LibraryView.age_quote(age)
 				hud.show_toast(msg + ("\n" + quote if quote != "" else ""))
 			elif e.has("UnitConverted"):

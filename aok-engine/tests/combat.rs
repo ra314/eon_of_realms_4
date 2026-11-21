@@ -237,6 +237,11 @@ fn the_breakdown_lists_what_applies() {
             .any(|m| matches!(m, ModifierSource::Ability { pct: 33, .. }))
     );
     assert_eq!(r.breakdown.attacker.effective_atk, 332);
+    // The base before the modifiers, so the preview can show the gain.
+    let knights = &data().units[&UnitKind::Knights];
+    assert_eq!(r.breakdown.attacker.base_atk, knights.attack_stat);
+    assert_eq!(r.breakdown.attacker.base_def, knights.defense_stat);
+    assert!(r.breakdown.attacker.base_atk < r.breakdown.attacker.effective_atk);
     assert_eq!(r.breakdown.defender.current_hp, 100);
 }
 

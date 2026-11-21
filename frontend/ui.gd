@@ -24,6 +24,19 @@ static func panel_style() -> StyleBoxFlat:
 	return s
 
 
+## An opaque, bordered tooltip for every control, so the text reads clearly over the map and
+## over the overlays (Godot's default tooltip panel is see-through).
+static func install_tooltip_theme(root: Window) -> void:
+	var t := root.theme if root.theme != null else Theme.new()
+	var s := panel_style()
+	s.bg_color = Color(PANEL_BG, 1.0)
+	s.set_content_margin_all(10)
+	t.set_stylebox("panel", "TooltipPanel", s)
+	t.set_color("font_color", "TooltipLabel", Color(0.96, 0.93, 0.86))
+	t.set_font_size("font_size", "TooltipLabel", 15)
+	root.theme = t
+
+
 static func heading(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
@@ -67,6 +80,20 @@ static func icon_label(icon: Texture2D, text: String, size := 16) -> HBoxContain
 	h.add_child(t)
 	h.add_child(label(text, size))
 	return h
+
+
+const AGES := ["Dark", "Feudal", "Castle", "Imperial"]
+
+
+## The age's number, 1 (Dark) to 4 (Imperial); 0 for an unknown name.
+static func age_number(age: String) -> int:
+	return AGES.find(age) + 1
+
+
+## "Feudal" -> "Age 2 · Feudal": the number and the name together.
+static func age_name(age: String) -> String:
+	var n := age_number(age)
+	return ("Age %d · %s" % [n, age]) if n > 0 else age
 
 
 ## "TOWN_CENTER" -> "Town Center".

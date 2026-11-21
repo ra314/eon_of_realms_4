@@ -54,6 +54,7 @@ var replay := {}
 
 func _ready() -> void:
 	Controls.install()
+	Ui.install_tooltip_theme(get_tree().root)
 	_load_profile()
 	catalog = JSON.parse_string(engine.catalog())
 	for u in catalog.units:

@@ -544,7 +544,12 @@ impl Frontend {
             .pos
             .filter(|_| u.owner == s.active_player && s.outcome.is_none())
         else {
-            return json!({"info": info});
+            // Another player's unit (or the match is over): how far it reaches at full speed,
+            // shown for a moment when selected.
+            let range = u
+                .pos
+                .map_or(Vec::new(), |_| tiles_json(&move_range(s, d, id)));
+            return json!({"info": info, "range": range});
         };
         let ok = |cmd: &Command| validate_command(s, d, cmd).is_ok();
 
@@ -661,8 +666,23 @@ impl Frontend {
                         .err()
                         .map_or("no valid position".to_owned(), |e| e.to_string())
                 });
+                // Placeable but for the cost: validation checks the cost last, so an anchor
+                // refused only for it is a valid site.
+                let placeable = !positions.is_empty()
+                    || query::build_anchors(s, d, id, *kind).into_iter().any(|p| {
+                        let cmd = Command::BuildBuilding {
+                            builder_id: id,
+                            kind: *kind,
+                            pos: p,
+                        };
+                        matches!(
+                            validate_command(s, d, &cmd),
+                            Err(CommandError::CannotAfford { .. })
+                        )
+                    });
                 builds.push(json!({
                     "kind": kind_str(*kind),
+                    "placeable": placeable,
                     "name": pretty(&kind_str(*kind)),
                     "footprint": brec.footprint,
                     "cost": effective_cost(s, d, u.owner, &CostKind::Build(*kind)),
@@ -1684,6 +1704,55 @@ while line := f.readline():
     fn config_round_trips_through_json() {
         let text = serde_json::to_string(&config()).unwrap();
         assert_eq!(parse_config(&text).unwrap(), config());
+    }
+
+    /// A villager's build list marks what could be placed where it stands: a Town Center on the
+    /// open start tile stays placeable when unaffordable, the rest (no Town Center yet) does not.
+    /// Another player's unit reports its move range.
+    #[test]
+    fn builds_mark_placeable_and_enemy_units_report_range() {
+        let mut f = match_on("arabia");
+        let villager = f
+            .session
+            .state
+            .units
+            .values()
+            .find(|u| u.owner == PlayerId(0) && u.kind.as_str() == "VILLAGER")
+            .unwrap()
+            .id;
+        let tc = |f: &Frontend| {
+            let acts = f.unit_actions(villager);
+            let builds = acts["builds"].as_array().unwrap().clone();
+            builds
+                .into_iter()
+                .find(|b| b["kind"] == "TOWN_CENTER")
+                .unwrap()
+        };
+        let b = tc(&f);
+        assert_eq!(b["placeable"], true, "{b}");
+        assert!(b["error"].is_null(), "{b}");
+        let acts = f.unit_actions(villager);
+        for b in acts["builds"].as_array().unwrap() {
+            if b["kind"] != "TOWN_CENTER" {
+                assert_eq!(b["placeable"], false, "{b}");
+            }
+        }
+        f.session.state.players[0].food = 0;
+        let b = tc(&f);
+        assert_eq!(b["placeable"], true, "{b}");
+        assert!(b["error"].as_str().unwrap().contains("not enough"), "{b}");
+
+        let enemy = f
+            .session
+            .state
+            .units
+            .values()
+            .find(|u| u.owner != PlayerId(0) && u.pos.is_some())
+            .unwrap()
+            .id;
+        let acts = f.unit_actions(enemy);
+        assert!(!acts["range"].as_array().unwrap().is_empty(), "{acts}");
+        assert!(acts.get("moves").is_none());
     }
 
     /// Every offered action is accepted, and the view only shows what the viewer may see.

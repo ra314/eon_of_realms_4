@@ -480,9 +480,11 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 				for c in btn.pressed.get_connections():
 					btn.pressed.disconnect(c.callable)
 				btn.pressed.connect(show_confirm.bind(o.confirm, o))
-	if not acts.builds.is_empty():
+	# Only what could be placed here now; what is unaffordable stays, greyed out.
+	var builds: Array = acts.builds.filter(func(b): return b.get("placeable", true))
+	if not builds.is_empty():
 		_section("Build")
-		for b in acts.builds:
+		for b in builds:
 			var a := {"error": b.error, "command": null}
 			var btn := _action_button("%s — %s" % [b.name, Ui.cost_text(b.cost)], a)
 			for c in btn.pressed.get_connections():

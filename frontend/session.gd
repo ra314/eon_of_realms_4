@@ -9,6 +9,9 @@ const MENU_SCENE := "res://frontend/menu/menu.tscn"
 const GAME_SCENE := "res://frontend/game/game.tscn"
 const MAPS_DIR := "res://Maps"
 const SAVES_DIR := "user://saves"
+## Every match outside the tutorial, kept whether or not it was saved: rewritten with the whole
+## log each time a turn passes (`autosave`), one file per match.
+const AUTOSAVES_DIR := "user://autosaves"
 const PROFILE_PATH := "user://profile.json"
 const LESSONS_DIR := "res://frontend/tutorial/lessons"
 ## The port Claude seats are served on (ARCHITECTURE.md §14.13); AOK_CLAUDE_PORT overrides it.
@@ -41,6 +44,8 @@ var lesson := {}
 var profile := {}
 ## This morning in a lesson: the save and the advisor's progress, for "Retry from this morning".
 var morning := {}
+## This match's file in AUTOSAVES_DIR (without .aok), or "" for none (a lesson).
+var autosave_slot := ""
 
 
 func _ready() -> void:
@@ -106,6 +111,7 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	rl_seats = rl.duplicate(true)
 	lesson = {}
 	morning = {}
+	autosave_slot = _new_autosave_slot()
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
@@ -198,6 +204,7 @@ func start_lesson(id: String, advisor := true) -> String:
 	map_id = found.map
 	claude_seats = []
 	rl_seats = []
+	autosave_slot = ""
 	lesson = found.duplicate()
 	lesson.advisor = advisor
 	morning = {}
@@ -328,13 +335,35 @@ func player_actions() -> Dictionary:
 
 
 func save_game(slot: String) -> String:
-	DirAccess.make_dir_recursive_absolute(SAVES_DIR)
-	var f := FileAccess.open("%s/%s.aok" % [SAVES_DIR, slot], FileAccess.WRITE)
+	return _write_save(SAVES_DIR, slot)
+
+
+## Rewrites this match's autosave with the whole log so far. Called each time a turn passes.
+## Dev runs (--autoplay) keep none unless --autosave is given.
+func autosave() -> void:
+	var args := OS.get_cmdline_user_args()
+	if autosave_slot == "" or ("--autoplay" in args and not "--autosave" in args):
+		return
+	var err := _write_save(AUTOSAVES_DIR, autosave_slot)
+	if err != "":
+		push_warning("autosave failed: " + err)
+
+
+func _new_autosave_slot() -> String:
+	return "%s_%s" % [map_id if map_id != "" else "game",
+		Time.get_datetime_string_from_system().replace(":", "-")]
+
+
+## The match's log as `dir/slot.aok`, with the Claude and RL seats beside it.
+func _write_save(dir: String, slot: String) -> String:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var f := FileAccess.open("%s/%s.aok" % [dir, slot], FileAccess.WRITE)
 	if f == null:
 		return error_string(FileAccess.get_open_error())
 	f.store_buffer(engine.save_match())
+	f.close()
 	# Which seats Claude plays is the frontend's to know: kept beside the save.
-	var seats_path := "%s/%s.claude.json" % [SAVES_DIR, slot]
+	var seats_path := "%s/%s.claude.json" % [dir, slot]
 	if claude_seats.is_empty():
 		if FileAccess.file_exists(seats_path):
 			DirAccess.remove_absolute(seats_path)
@@ -342,7 +371,7 @@ func save_game(slot: String) -> String:
 		var c := FileAccess.open(seats_path, FileAccess.WRITE)
 		if c != null:
 			c.store_string(JSON.stringify(claude_seats))
-	var rl_path := "%s/%s.rl.json" % [SAVES_DIR, slot]
+	var rl_path := "%s/%s.rl.json" % [dir, slot]
 	if rl_seats.is_empty():
 		if FileAccess.file_exists(rl_path):
 			DirAccess.remove_absolute(rl_path)
@@ -375,6 +404,10 @@ func load_game(slot: String) -> String:
 	claude_seats = []
 	lesson = {}
 	morning = {}
+	# Saves are named <map>_day<N>_<time>: the map, for naming later saves of this match.
+	map_id = slot.get_slice("_day", 0)
+	# A new autosave: the loaded log, carried on from here.
+	autosave_slot = _new_autosave_slot()
 	var seats_path := "%s/%s.claude.json" % [SAVES_DIR, slot]
 	if FileAccess.file_exists(seats_path):
 		var seats = JSON.parse_string(FileAccess.get_file_as_string(seats_path))
@@ -409,6 +442,7 @@ func goto_menu() -> void:
 	rl_seats = []
 	lesson = {}
 	morning = {}
+	autosave_slot = ""
 	get_tree().change_scene_to_file(MENU_SCENE)
 
 

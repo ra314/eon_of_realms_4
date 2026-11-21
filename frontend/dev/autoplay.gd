@@ -26,6 +26,7 @@ extends Node
 ##                         turns play through the game screen as in a match
 ##       [--options=fire,walls,wrap,garrison,convert]  switch on optional rules
 ##       [--load=FILE]     start from a save file instead of a new match
+##       [--autosave]      keep the match's autosave in user://autosaves, as a real game does
 ##       [--fire[=shoot]]  select the viewer's first building that can fire (and fire)
 ##       [--overview]      zoom out to the whole map before the screenshot
 ##       [--focus=X,Y]     centre the camera on tile (X, Y) before the screenshot

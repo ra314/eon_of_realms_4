@@ -215,6 +215,7 @@ func end_turn() -> void:
 ## Someone ended their turn: an AI plays next, or a human (after a hand-off screen when the
 ## seat changes between humans).
 func _turn_passed() -> void:
+	Session.autosave()
 	view = Session.view(viewer)
 	if view.outcome != null:
 		refresh()
@@ -568,9 +569,12 @@ func _select(sel: Dictionary, t: Vector2i) -> void:
 	build_choice = null
 	board.selected_tile = t
 	_reselect()
-	# A unit that is done for the turn shows, for a moment, how far it would reach.
-	if not actions.get("range", []).is_empty():
-		board.flash(actions.range, MOVE_COLOR)
+	# A unit that is done for the turn, or another player's, shows for a moment how far it
+	# would reach: over the tiles this player has seen, so the flash reveals no Blackmap.
+	var reach: Array = actions.get("range", []).filter(func(t):
+		return view.visibility[int(t[1]) * int(terrain.width) + int(t[0])] != "B")
+	if not reach.is_empty():
+		board.flash(reach, MOVE_COLOR)
 
 
 ## Deselecting a unit that has moved ends its turn: moving and acting are one order

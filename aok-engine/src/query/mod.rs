@@ -65,7 +65,9 @@ pub fn building_attack_targets(
 }
 
 /// Anchors whose footprint holds the builder's tile: its tile, and for a 2×2 the three others.
-fn anchors(
+/// The anchors a builder could use for `kind`: its own tile, or for a 2×2 each anchor whose
+/// footprint covers that tile. Nothing else is checked.
+pub fn build_anchors(
     state: &GameState,
     data: &GameData,
     builder: UnitId,
@@ -93,7 +95,7 @@ pub fn build_positions(
     builder: UnitId,
     kind: BuildingKind,
 ) -> Vec<TilePos> {
-    anchors(state, data, builder, kind)
+    build_anchors(state, data, builder, kind)
         .into_iter()
         .filter(|p| {
             ok(
@@ -228,7 +230,7 @@ pub fn legal_commands(state: &GameState, data: &GameData) -> Vec<Command> {
         }
         let builder = data.units[&u.kind].abilities.contains(Ability::Build);
         for &kind in data.buildings.keys().filter(|_| builder && !u.has_acted) {
-            for p in anchors(state, data, id, kind) {
+            for p in build_anchors(state, data, id, kind) {
                 push(Command::BuildBuilding {
                     builder_id: id,
                     kind,

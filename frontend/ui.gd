@@ -47,6 +47,16 @@ static func button(text: String) -> Button:
 	return b
 
 
+## Keep an option list's popup below its button: a long list is cut to the room left under the
+## button and scrolls, instead of sliding up over the button and whatever sits above it.
+static func drop_below(option: OptionButton) -> void:
+	var popup := option.get_popup()
+	popup.about_to_popup.connect(func():
+		var below: float = option.get_viewport_rect().end.y - option.get_global_rect().end.y
+		var scale: float = option.get_global_transform_with_canvas().get_scale().y
+		popup.max_size = Vector2i(16384, maxi(int(below * scale) - 8, 120)))
+
+
 static func icon_label(icon: Texture2D, text: String, size := 16) -> HBoxContainer:
 	var h := HBoxContainer.new()
 	var t := TextureRect.new()

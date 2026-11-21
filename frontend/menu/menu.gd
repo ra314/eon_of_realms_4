@@ -102,6 +102,7 @@ func _ready() -> void:
 	for m in maps:
 		map_option.add_item(m.capitalize())
 	map_option.item_selected.connect(_on_map_selected)
+	Ui.drop_below(map_option)
 	left.add_child(map_option)
 	random_row = VBoxContainer.new()
 	var shape_row := HBoxContainer.new()

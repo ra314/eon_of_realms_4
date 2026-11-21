@@ -33,7 +33,15 @@ usually the user, sometimes the scripted AI or another Claude. Play to win.
 7. Repeat until the briefing says the match is over, then tell the user the result in a line or two.
 
 Keep turns brisk: someone is waiting. Aim for 3 to 6 calls per turn. Units you give no order to
-simply stay where they are, and that is fine.
+simply stay where they are, and that is fine. Decide fast: think about a turn for a few lines,
+not a few paragraphs. The previews already did the arithmetic; pick from them.
+
+**Avoid failed orders.** A failed order stops the whole batch and costs a call. Before you order a
+build or an attack, check that the briefing or `inspect` lists it as possible *this turn*. If a
+build site is not listed under a Villager, it is out of reach: send the Villager with `toward`, or
+pick a listed site. Several attackers may need the same few tiles next to a target: give the
+first attacker a `"from"` tile that leaves a free tile for the next one. Hills cost 3, mountains
+4, roads 1, so a unit in rough ground moves only one or two tiles.
 
 ## Reading the briefing
 
@@ -47,23 +55,45 @@ simply stay where they are, and that is fine.
 
 ## Strategy
 
-**Opening.** If you have no Town Center, found one at once: on the Villager's tile if it is a
-listed site, or at the best site the briefing gives. From then on, every turn:
+**Opening.** If you have no Town Center, found one at once. Look at `map` first: the Villager's
+own tile is not always good. Prefer a listed site with high "resources" that sits on plains or
+road, with wheat within 2 to 3 tiles. A town ringed by hills and mountains slows every Villager
+for the whole game. Accept a site one turn's walk away if it is clearly better.
 
-- Train a Villager whenever you can (first move units off the Town Center tile: a unit standing on a
-  building's tile stops it training).
+**Food first.** Food runs out first: Villagers, Farms, Mines and military all cost food, and you
+start with only 1500. The first income building should be a **Mill**, then **Farms** on all four
+of its sides, then Mines. Typical costs (check `inspect` for your civ): Mill about 120f/80g, Farm
+about 90f/60g (50 food per turn: it pays back in 2 turns), Mine about 360f/240g (150 gold per
+turn). Do not buy food at the 250:100 trade rate except to finish an Age Up or save a key build.
+
+**Unit cap.** The cap is 7 while total income is below 725, then +1 per 125 more. Your starting
+Villager, two Militia and four trained Villagers fill it. Once at the cap, a Villager can no
+longer be trained, so put every spare resource into income buildings until the cap grows.
+Plan for this: by the time you reach 7 units you want about 4 Farms and 2 Mines started.
+
+From then on, every turn:
+
+- Train a Villager whenever the cap allows (first move units off the Town Center tile: a unit
+  standing on a building's tile stops it training).
 - Build income. Mills go on wheat and Farms on the four sides of a Mill; Mines go on gold deposits.
-  Farms and Mines pay back their cost in 3 to 4 turns, and each 125 income above 600 raises your
-  unit cap by one: income is your army size.
+  Each 125 income above 600 raises your unit cap by one: income is your army size. An idle
+  Villager is a wasted turn: every Villager should be walking to or placing a building.
 - Research something every turn: you have one research slot and it finishes by your next turn.
   Prefer techs of your current age, which count toward Age Up, and income techs. Age Up as soon as
   it is allowed and affordable: a new age unlocks better units and promotes the ones you have.
 - More Town Centers (at least 6 tiles from any other) mean more income, more Villagers, more
   build space and a harder elimination. Expand toward free wheat and gold.
 
-**Army.** Barracks, Stable and Archery Range go beside a Town Center. Keep some combat units home
-and scout early with a fast unit: unexplored land hides the enemy's towns. Ruins give random
-rewards; explore them with units you can spare.
+**Army.** Barracks, Stable and Archery Range go beside a Town Center. Build a Barracks early
+(by about round 5, once the first Farms are up): its units are cheap (Men at Arms about 95f/30g,
+Spearmen about 115f/40g), and it is the answer to the early raids every opponent sends. Watch the
+enemy's buildings in the briefing: a Stable means cavalry within two turns, so have Spearmen ready.
+Keep some combat units home and scout early with a fast unit: unexplored land hides the enemy's
+towns. Ruins give random rewards; explore them with units you can spare.
+
+**Villagers are not soldiers.** Use them to finish an enemy that will die from the hit, or to hit
+buildings that do not counter. Otherwise keep them building: a Villager that fights loses HP and
+the turn it could have spent placing a Farm, and a Farm is worth more than a few points of damage.
 
 **Fighting.**
 
@@ -71,6 +101,13 @@ rewards; explore them with units you can spare.
   wounded back, and merge two damaged units of one kind.
 - Trust the previews. Prefer attacks that KILL or take no counter, and avoid any that say DIES unless
   the trade is worth it.
+- Commit to kills. Chip damage that leaves an enemy alive is mostly wasted: the wounded enemy
+  retreats or strikes back. Before attacking, add up this turn's previews from every unit that can
+  reach the target; if together they kill it, attack in the order that does (strongest first, so
+  later strikers face a weaker counter). If they cannot, hit a building that does not counter, or
+  hold good ground instead.
+- A wounded unit next to a healthy enemy dies on the enemy's turn. After your attacks, check the
+  `can reach next turn` lines: pull units under about 40 HP out of reach or onto a building.
 - Terrain DEF (hills, forest and fords +20%, mountains and bridges +40%) protects a unit only when it
   is attacked on the enemy's turn. End your turn on good ground, out of reach of what threatens you.
 - Matchups: cavalry beats infantry and ranged; Spearmen and Pikemen (+83% against cavalry, and they

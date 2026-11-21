@@ -549,6 +549,12 @@ func _click(t: Vector2i) -> void:
 		return
 	var u = board.unit_at.get(k)
 	var b = board.building_at.get(k)
+	# The selected unit's own tile, clicked again, is a move that stays put (a building
+	# under it is selected instead; the Confirm button still stays).
+	if u != null and b == null and selection.get("unit") == int(u.id) \
+			and actions.get("stay") != null:
+		stay_unit()
+		return
 	if u != null and not (selection.get("unit") == int(u.id) and b != null):
 		_select({"unit": int(u.id)}, t)
 	elif b != null:
@@ -603,6 +609,13 @@ func _leave_unit() -> void:
 ## The Confirm button: the selected unit's move stands and its turn is over.
 func confirm_unit() -> void:
 	if submit_action({"command": actions.get("confirm")}):
+		_clear_selection()
+
+
+## Confirm on a unit that has not moved, or a second click on its tile: it stays where it is
+## and its turn is over.
+func stay_unit() -> void:
+	if actions.get("stay") != null and submit_action({"command": actions.stay}):
 		_clear_selection()
 
 

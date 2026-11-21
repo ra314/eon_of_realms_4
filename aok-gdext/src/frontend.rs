@@ -582,6 +582,9 @@ impl Frontend {
         // Confirm ends a unit's turn once it has moved; until then the move can be undone.
         let wait = Command::Wait { unit_id: id };
         let confirm = (u.has_moved && ok(&wait)).then(|| cmd_json(&wait));
+        // A unit that has not moved may stay where it is: the same `Wait`, kept apart from
+        // `confirm` because deselecting a unit sends `confirm` and must not end this one's turn.
+        let stay = (!u.has_moved && can_move(s, id).is_ok() && ok(&wait)).then(|| cmd_json(&wait));
         let can_undo = self.session.undoable_move() == Some(id);
         // How far a unit that can no longer move would reach with its full speed.
         let range = if can_move(s, id).is_err() {
@@ -824,6 +827,7 @@ impl Frontend {
             "others": others,
             "powers": powers,
             "confirm": confirm,
+            "stay": stay,
             "can_undo": can_undo,
             "range": range,
         })

@@ -439,13 +439,20 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	_library_link(LibraryView.unit_page(u.kind))
 	if not acts.has("moves"):
 		return
-	if acts.confirm != null or acts.can_undo:
+	var stay = acts.get("stay")
+	if acts.confirm != null or stay != null or acts.can_undo:
 		var row := HBoxContainer.new()
 		if acts.confirm != null:
 			var ok := Ui.button("Confirm")
 			ok.tooltip_text = "Keep this move and end the unit's turn (also happens when you select something else)"
 			ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ok.pressed.connect(func(): game.confirm_unit())
+			row.add_child(ok)
+		elif stay != null:
+			var ok := Ui.button("Confirm")
+			ok.tooltip_text = "Stay on this tile and end the unit's turn (or click the unit's tile again)"
+			ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ok.pressed.connect(func(): game.stay_unit())
 			row.add_child(ok)
 		if acts.can_undo:
 			var undo := Ui.button("Undo Move")

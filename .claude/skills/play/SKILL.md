@@ -60,6 +60,21 @@ own tile is not always good. Prefer a listed site with high "resources" that sit
 road, with wheat within 2 to 3 tiles. A town ringed by hills and mountains slows every Villager
 for the whole game. Accept a site one turn's walk away if it is clearly better.
 
+**Check the four sides before you found a Town Center.** Every town building (Barracks, Stable,
+Archery Range, Blacksmith, Market, Church, Siege Workshop, University) must touch a Town Center
+on a side, so a Town Center has at most four building slots for the whole game. Read the four
+side tiles on the `map`: each should be plains, desert or road. A side on mountain, water or a
+chasm is lost, and so is a side on wheat or gold: it can hold only a Mill or Mine, which takes
+the slot. Wheat and gold belong 2 to 3 tiles away, not touching. A Town Center with only two
+usable sides cannot hold a Barracks, a Stable *and* a Blacksmith or Market, and without those
+you run out of techs for Age Up (Feudal needs 7). Reject such a site even if its "resources"
+score is higher.
+
+**Plan the town's four slots** as soon as it stands: Barracks first, then Stable or Archery
+Range, then Blacksmith and Market (their techs count toward Age Up). If the slots run out,
+a second Town Center is the fix: found it early (about round 8 to 10), not when you are
+already stuck.
+
 **Food first.** Food runs out first: Villagers, Farms, Mines and military all cost food, and you
 start with only 1500. The first income building should be a **Mill**, then **Farms** on all four
 of its sides, then Mines. Typical costs (check `inspect` for your civ): Mill about 120f/80g, Farm
@@ -70,6 +85,10 @@ turn). Do not buy food at the 250:100 trade rate except to finish an Age Up or s
 Villager, two Militia and four trained Villagers fill it. Once at the cap, a Villager can no
 longer be trained, so put every spare resource into income buildings until the cap grows.
 Plan for this: by the time you reach 7 units you want about 4 Farms and 2 Mines started.
+Balance food and gold: if gold piles up while food runs short, the next build is a Mill or
+Farm, not another Mine. Every trade at 250:100 means income was built in the wrong order.
+Pick up goats (+100) and ruins with spare units early: in the first ten rounds they are worth
+as much as a Farm.
 
 From then on, every turn:
 
@@ -91,6 +110,18 @@ enemy's buildings in the briefing: a Stable means cavalry within two turns, so h
 Keep some combat units home and scout early with a fast unit: unexplored land hides the enemy's
 towns. Ruins give random rewards; explore them with units you can spare.
 
+**Match the enemy's army, not just one threat.** Count the enemy's units by type each turn
+and keep your army comparable in size: an opponent who out-trains you two to one wins every
+exchange regardless of matchups. Spearmen alone lose to Archers and Skirmishers; Archers are
+hunted by cavalry (Light Cavalry, Scouts) or Skirmishers, so build a Stable or Archery Range
+by the time the enemy has an Archery Range. A mixed enemy needs a mixed answer.
+
+**Archers out-range you.** An Archer (range 3, 4 on hills) can hit any unit within its
+`can reach next turn` list without taking a counter. Do not end a turn standing in range of
+several Archers with melee units that cannot reach them: two healthy Spearmen can die in one
+enemy turn that way. Either kill the Archers this turn, or step back out of their reach and
+let them come to you.
+
 **Villagers are not soldiers.** Use them to finish an enemy that will die from the hit, or to hit
 buildings that do not counter. Otherwise keep them building: a Villager that fights loses HP and
 the turn it could have spent placing a Farm, and a Farm is worth more than a few points of damage.
@@ -108,6 +139,9 @@ the turn it could have spent placing a Farm, and a Farm is worth more than a few
   hold good ground instead.
 - A wounded unit next to a healthy enemy dies on the enemy's turn. After your attacks, check the
   `can reach next turn` lines: pull units under about 40 HP out of reach or onto a building.
+  Do this a turn early: a unit deep in rough ground or enemy land may need two turns to get home.
+  Veterans (ribbons) are worth more than a few points of damage to a building; do not leave one
+  alone in enemy territory.
 - Terrain DEF (hills, forest and fords +20%, mountains and bridges +40%) protects a unit only when it
   is attacked on the enemy's turn. End your turn on good ground, out of reach of what threatens you.
 - Matchups: cavalry beats infantry and ranged; Spearmen and Pikemen (+83% against cavalry, and they

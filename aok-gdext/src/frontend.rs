@@ -1194,6 +1194,7 @@ mod tests {
                     difficulty: None,
                     ai_cheats: Default::default(),
                     team: 0,
+                    start_position: None,
                 })
                 .collect(),
             starting_age: Age::Dark,
@@ -1221,15 +1222,20 @@ mod tests {
         let mut v = serde_json::to_value(config()).unwrap();
         v["player_configs"] = serde_json::json!([
             {"ai_cheats": {"income_bonus": 0, "unit_cap_bonus": 0}, "civ": "BRITONS",
-             "difficulty": null, "is_ai": false, "personality": null, "team": 0},
+             "difficulty": null, "is_ai": false, "personality": null, "team": 0,
+             "start_position": 2.0},
             {"ai_cheats": {"income_bonus": 150, "unit_cap_bonus": 5}, "civ": "FRANKS",
-             "difficulty": "Hard", "is_ai": true, "personality": "Turtle", "team": 0},
+             "difficulty": "Hard", "is_ai": true, "personality": "Turtle", "team": 0,
+             "start_position": null},
         ]);
         let cfg = parse_config(&v.to_string()).unwrap();
         let ai = &cfg.player_configs[1];
         assert!(ai.is_ai);
         assert_eq!(ai.difficulty, Some(aok_engine::state::Difficulty::Hard));
         assert_eq!(ai.ai_cheats.income_bonus, 150);
+        // The seats' start choices: Godot writes 2 as 2.0.
+        assert_eq!(cfg.player_configs[0].start_position, Some(2));
+        assert_eq!(ai.start_position, None);
     }
 
     /// A stand-in for `python -m aokrl.serve` (no torch): checks each decision's sizes against

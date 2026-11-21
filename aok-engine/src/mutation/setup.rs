@@ -109,6 +109,15 @@ fn assign_positions(state: &mut GameState, map: &MapFile) -> Vec<usize> {
     if state.config.mode.is_campaign() || state.config.mission.is_some() || map.fixed_positions {
         return (0..players).collect();
     }
+    let chosen: Vec<Option<usize>> = state
+        .config
+        .player_configs
+        .iter()
+        .map(|pc| pc.start_position.map(usize::from))
+        .collect();
+    if chosen.iter().any(Option::is_some) {
+        return chosen_positions(state, map, &chosen);
+    }
     if players == 2 && count == 4 {
         let pairs: Vec<(usize, usize)> = map.opposite_pairings().into_iter().flatten().collect();
         let (a, b) = pairs[state.prng.pick_one(pairs.len() as u32) as usize];
@@ -126,6 +135,34 @@ fn assign_positions(state: &mut GameState, map: &MapFile) -> Vec<usize> {
     }
     order.truncate(players);
     order
+}
+
+/// Positions when some players chose theirs (`PlayerConfig::start_position`, validated by
+/// `GameState::new`). In a 1v1 on four positions the other player takes one opposite the chosen
+/// one; otherwise each player without a choice draws from the positions left, in seat order.
+fn chosen_positions(state: &mut GameState, map: &MapFile, chosen: &[Option<usize>]) -> Vec<usize> {
+    let count = map.starting_positions.len();
+    if let [Some(a), None] | [None, Some(a)] = *chosen
+        && count == 4
+    {
+        let partners: Vec<usize> = map
+            .opposite_pairings()
+            .into_iter()
+            .flatten()
+            .filter_map(|(x, y)| (x == a).then_some(y).or((y == a).then_some(x)))
+            .collect();
+        let b = partners[state.prng.pick_one(partners.len() as u32) as usize];
+        return if chosen[0].is_some() {
+            vec![a, b]
+        } else {
+            vec![b, a]
+        };
+    }
+    let mut free: Vec<usize> = (0..count).filter(|p| !chosen.contains(&Some(*p))).collect();
+    chosen
+        .iter()
+        .map(|c| c.unwrap_or_else(|| free.remove(state.prng.pick_one(free.len() as u32) as usize)))
+        .collect()
 }
 
 /// A starting unit: full HP, able to act on its owner's first turn, promoted to the starting age

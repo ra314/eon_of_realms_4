@@ -55,6 +55,7 @@ fn main() -> Result<(), String> {
         difficulty: ai.then_some(difficulty),
         ai_cheats: Default::default(),
         team: 0,
+        start_position: None,
     };
     let config = MatchConfig {
         match_id: seed,

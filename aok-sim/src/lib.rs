@@ -215,6 +215,7 @@ pub fn match_config(spec: &MatchSpec, map: &MapFile) -> MatchConfig {
                     unit_cap_bonus: s.cheats.1,
                 },
                 team: 0,
+                start_position: None,
             })
             .collect(),
         starting_age: spec.starting_age,

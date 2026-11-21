@@ -314,6 +314,7 @@ impl MissionFile {
                     difficulty,
                     ai_cheats: Default::default(),
                     team: p.team,
+                    start_position: None,
                 }
             })
             .collect();

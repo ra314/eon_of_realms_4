@@ -4,6 +4,7 @@ extends Node
 ##   godot --path . -- --autoplay [--map=arabia] [--seed=1] [--age=Dark] [--reveal]
 ##       [--menu]          screenshot the setup menu instead of starting a match (on --map)
 ##       [--map_list]      with --menu: open the map list
+##       [--starts=A,B,…]  with --menu: seat i chooses start position A, B, … (1-based; 0 random)
 ##       [--tutorial]      with --menu: open the Tutorial screen ([--glance]: Rules at a glance)
 ##       [--lesson=ID]     play tutorial lesson ID (e.g. 01_road) instead; [--silent] without
 ##                         the advisor; [--next=N] read N advisor lines first; [--pan] pan the
@@ -68,6 +69,14 @@ func _run() -> void:
 			var k: int = menu.maps.find(args.map) + 1
 			menu.map_option.select(k)
 			menu._on_map_selected(k)
+		if args.has("starts"):
+			await _frames(1)
+			var menu = get_tree().current_scene
+			var starts: PackedStringArray = args.starts.split(",")
+			for i in min(starts.size(), menu.player_rows.get_child_count()):
+				var o: OptionButton = menu.player_rows.get_child(i).get_child(6)
+				o.select(int(starts[i]))
+				o.item_selected.emit(int(starts[i]))
 		if args.has("map_list"):
 			get_tree().current_scene.map_option.show_popup()
 		if args.has("tutorial"):

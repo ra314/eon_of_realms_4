@@ -161,6 +161,10 @@ pub struct PlayerConfig {
     pub ai_cheats: AiCheats,
     /// 0 = free-for-all; a shared non-zero value = allied.
     pub team: u8,
+    /// The map's start position (index into `MapFile::starting_positions`) this player takes;
+    /// `None` draws one. Ignored in campaigns, missions and on maps with fixed positions.
+    #[serde(default)]
+    pub start_position: Option<u8>,
 }
 
 /// The original's optional AI bonuses (`SetAICheatsCommand`; REQUIREMENTS.md §13.3,
@@ -237,6 +241,10 @@ pub enum SetupError {
     CheatsOnHuman(u8),
     #[error("the map has {positions} starting positions for {players} players")]
     TooFewPositions { positions: usize, players: usize },
+    #[error("player {0}: the map has no starting position {1}")]
+    UnknownStartPosition(u8, u8),
+    #[error("players {0} and {1} chose the same starting position")]
+    SharedStartPosition(u8, u8),
 }
 
 impl GameState {
@@ -252,6 +260,17 @@ impl GameState {
                 positions: map.starting_positions.len(),
                 players: n,
             });
+        }
+        let mut chosen: Vec<Option<u8>> = vec![None; map.starting_positions.len()];
+        for (i, pc) in config.player_configs.iter().enumerate() {
+            let Some(p) = pc.start_position else {
+                continue;
+            };
+            match chosen.get_mut(p as usize) {
+                None => return Err(SetupError::UnknownStartPosition(i as u8, p)),
+                Some(Some(other)) => return Err(SetupError::SharedStartPosition(*other, i as u8)),
+                Some(slot) => *slot = Some(i as u8),
+            }
         }
         let mut players = Vec::with_capacity(n);
         for (i, pc) in config.player_configs.iter().enumerate() {

@@ -81,6 +81,7 @@ pub fn config(civs: &[CivId]) -> MatchConfig {
                 difficulty: None,
                 ai_cheats: Default::default(),
                 team: 0,
+                start_position: None,
             })
             .collect(),
         starting_age: Age::Dark,

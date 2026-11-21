@@ -35,6 +35,11 @@ var checks := {}
 var error_label: Label
 var load_menu: PopupMenu
 var spawn_count := 4
+## Each start position's centre on the map, in tiles, for the markers on the preview.
+var spawn_anchors: Array[Vector2] = []
+## Player i always takes position i on this map (`fixed_positions`): the starts cannot be chosen.
+var fixed_positions := false
+var spawn_markers: Control
 var random_row: VBoxContainer
 var random_size: OptionButton
 var random_style: OptionButton
@@ -137,6 +142,12 @@ func _ready() -> void:
 	map_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	map_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	left.add_child(map_preview)
+	spawn_markers = Control.new()
+	spawn_markers.set_anchors_preset(Control.PRESET_FULL_RECT)
+	spawn_markers.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spawn_markers.draw.connect(_draw_spawn_markers)
+	spawn_markers.resized.connect(spawn_markers.queue_redraw)
+	map_preview.add_child(spawn_markers)
 	map_info = Label.new()
 	map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	map_info.custom_minimum_size = Vector2(320, 0)
@@ -313,9 +324,22 @@ func _show_map(text: String) -> void:
 			img.set_pixel(x, y, PREVIEW_COLORS.get(rows[y][x], Color.BLACK))
 	map_preview.texture = ImageTexture.create_from_image(img)
 	spawn_count = data.spawn_positions.size()
+	fixed_positions = data.get("fixed_positions", false)
+	spawn_anchors.clear()
+	for spawn in data.spawn_positions:
+		# The centre of the bounding box of the position's tiles, as the engine pairs them.
+		var lo := Vector2(INF, INF)
+		var hi := -lo
+		for key in spawn:
+			var xy: PackedStringArray = key.trim_prefix("(").trim_suffix(")").split(",")
+			var t := Vector2(float(xy[0]), float(xy[1]))
+			lo = lo.min(t)
+			hi = hi.max(t)
+		spawn_anchors.append((lo + hi) / 2.0 + Vector2(0.5, 0.5))
 	map_info.text = "%s\n%d × %d, %d starting positions" % [data.description, w, h, spawn_count]
 	player_count.max_value = 4 if _is_random() else min(4, spawn_count)
-	_rebuild_players()
+	# Another map's positions mean nothing here.
+	_rebuild_players(false)
 
 
 ## Seat controllers: a person, the AI at a difficulty (REQUIREMENTS.md §13.3), or Claude.
@@ -328,11 +352,12 @@ const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Atti
 const CHEATS := [["No cheats", 0, 0], ["Cheats: mild", 50, 2], ["Cheats: strong", 150, 5], ["Cheats: brutal", 300, 10]]
 
 
-func _rebuild_players() -> void:
+func _rebuild_players(keep_starts := true) -> void:
 	var old := []
 	for row in player_rows.get_children():
 		old.append([row.get_child(1).selected, row.get_child(2).selected,
-			row.get_child(3).selected, row.get_child(4).selected, row.get_child(5).selected])
+			row.get_child(3).selected, row.get_child(4).selected, row.get_child(5).selected,
+			row.get_child(6).get_selected_metadata()])
 		row.queue_free()
 	for i in int(player_count.value):
 		var row := HBoxContainer.new()
@@ -372,7 +397,81 @@ func _rebuild_players() -> void:
 			cheats.disabled = not ai
 		controller.item_selected.connect(ai_only)
 		ai_only.call()
+		row.add_child(_start_option(i, old[i][5] if keep_starts and i < old.size() else null))
 		player_rows.add_child(row)
+	spawn_markers.queue_redraw()
+
+
+## Seat `seat`'s start position choice: drawn at random, or one of the map's positions, numbered
+## as on the preview. Metadata: the position index, or null for random. Picking a position
+## another seat holds sets that seat back to random.
+func _start_option(seat: int, was) -> OptionButton:
+	var o := OptionButton.new()
+	if fixed_positions:
+		o.add_item("Start %d" % (seat + 1))
+		o.set_item_metadata(0, null)
+		o.disabled = true
+		o.tooltip_text = "On this map each player has a fixed start."
+		return o
+	o.add_item("Start: random")
+	o.set_item_metadata(0, null)
+	for p in spawn_count:
+		o.add_item("Start %d" % (p + 1))
+		o.set_item_metadata(p + 1, p)
+	o.tooltip_text = "Where this player starts: the numbered markers on the map."
+	o.select(was + 1 if was != null and was < spawn_count else 0)
+	o.item_selected.connect(func(k: int):
+		if k > 0:
+			for row in player_rows.get_children():
+				var other: OptionButton = row.get_child(6)
+				if other != o and other.selected == k:
+					other.select(0)
+		spawn_markers.queue_redraw())
+	return o
+
+
+## The seat holding each start position (index → seat), from the seats' choices.
+func _spawn_owners() -> Dictionary:
+	var owners := {}
+	var i := 0
+	for row in player_rows.get_children():
+		if row.is_queued_for_deletion():
+			continue
+		if fixed_positions:
+			owners[i] = i
+		else:
+			var p = row.get_child(6).get_selected_metadata()
+			if p != null:
+				owners[p] = i
+		i += 1
+	return owners
+
+
+## Numbered markers on the preview at each start position, filled with the colour of the seat that
+## chose it.
+func _draw_spawn_markers() -> void:
+	var tex := map_preview.texture
+	if tex == null or spawn_anchors.is_empty():
+		return
+	var tex_size := Vector2(tex.get_size())
+	var area := spawn_markers.size
+	var zoom: float = min(area.x / tex_size.x, area.y / tex_size.y)
+	var origin := (area - tex_size * zoom) / 2.0
+	var owners := _spawn_owners()
+	var font := spawn_markers.get_theme_default_font()
+	var radius := 11.0
+	for p in spawn_anchors.size():
+		var c: Vector2 = origin + spawn_anchors[p] * zoom
+		var fill := Art.player_color(owners[p]) if owners.has(p) else Color(0, 0, 0, 0.65)
+		spawn_markers.draw_circle(c, radius, fill)
+		spawn_markers.draw_arc(c, radius, 0, TAU, 32, Color.WHITE, 2.0, true)
+		var text := str(p + 1)
+		var font_size := 15
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+		spawn_markers.draw_string_outline(font, c + Vector2(-w.x / 2.0, font_size * 0.35), text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 3, Color.BLACK)
+		spawn_markers.draw_string(font, c + Vector2(-w.x / 2.0, font_size * 0.35), text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
 
 
 ## The trained checkpoints for this map and seat (ARCHITECTURE.md §14.14), after CONTROLLERS: each
@@ -418,6 +517,7 @@ func _config() -> Dictionary:
 			"difficulty": CONTROLLERS[controller][1] if ai else null,
 			"ai_cheats": {"income_bonus": cheats[1], "unit_cap_bonus": cheats[2]},
 			"team": row.get_child(2).selected,
+			"start_position": null if fixed_positions else row.get_child(6).get_selected_metadata(),
 		})
 	var seed := randi()
 	var config := {

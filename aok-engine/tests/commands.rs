@@ -208,6 +208,52 @@ fn a_map_can_fix_its_start_positions() {
     }
 }
 
+/// Players can choose their start positions (`PlayerConfig::start_position`): chosen ones are
+/// kept whatever the seed, the rest are drawn from what is left, and in a 1v1 on four positions
+/// the other player starts opposite.
+#[test]
+fn players_can_choose_their_start_positions() {
+    let file = load_map("arabia");
+    // The position each player's villager stands on (arabia's villagers, by position).
+    let villagers = [(11, 11), (22, 20), (20, 11), (14, 22)].map(|(x, y)| TilePos::new(x, y));
+    let starts = |cfg| {
+        let (state, _) = setup_match(cfg, &file, data()).unwrap();
+        (0..state.players.len())
+            .map(|p| {
+                let v = state
+                    .units
+                    .values()
+                    .find(|u| u.owner == PlayerId(p as u8) && u.kind == UnitKind::Villager)
+                    .unwrap();
+                villagers.iter().position(|t| Some(*t) == v.pos).unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    for seed in 0..12 {
+        let mut cfg = config(&[CivId::Britons, CivId::Franks]);
+        cfg.seed = seed;
+        cfg.player_configs[0].start_position = Some(3);
+        cfg.player_configs[1].start_position = Some(0);
+        assert_eq!(starts(cfg.clone()), [3, 0]);
+        // Only player 2 chooses: player 1 is opposite (arabia pairs 0/1 and 2/3).
+        cfg.player_configs[0].start_position = None;
+        cfg.player_configs[1].start_position = Some(2);
+        assert_eq!(starts(cfg), [3, 2]);
+        let mut cfg = config(&[CivId::Britons, CivId::Franks, CivId::Mongols]);
+        cfg.seed = seed;
+        cfg.player_configs[1].start_position = Some(1);
+        let s = starts(cfg);
+        assert_eq!(s[1], 1);
+        assert!(s[0] != s[2] && s[0] != 1 && s[2] != 1, "{s:?}");
+    }
+    let mut cfg = config(&[CivId::Britons, CivId::Franks]);
+    cfg.player_configs[0].start_position = Some(1);
+    cfg.player_configs[1].start_position = Some(1);
+    assert!(setup_match(cfg.clone(), &file, data()).is_err());
+    cfg.player_configs[1].start_position = Some(4);
+    assert!(setup_match(cfg, &file, data()).is_err());
+}
+
 /// With player 2 moving first, a day is player 2's turn then player 1's: the day changes as the
 /// turn comes back to player 2.
 #[test]

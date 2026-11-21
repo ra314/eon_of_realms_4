@@ -17,6 +17,9 @@ var bounds := Rect2()
 ## sideways and its x is kept within one map width.
 var wrap_width := 0.0
 var _dragging := false
+## Returns true while the mouse belongs to something over the map (an open overlay): the wheel
+## and drags then leave the camera alone.
+var mouse_blocked := func(): return false
 
 
 func _process(delta: float) -> void:
@@ -33,6 +36,8 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
+		if mouse_blocked.call() and event.pressed:
+			return
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				_zoom_at(1.1, event.position)

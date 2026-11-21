@@ -1140,13 +1140,10 @@ func show_research() -> void:
 			list.add_child(l)
 			continue
 		if r.get("locked", false):
-			var need := "needs a %s" % r.building
-			if r.building_age != null and Ui.age_number(r.building_age) > Ui.age_number(me.age):
-				need += ", which can be built from %s" % Ui.age_name(r.building_age)
-			var lb := Ui.button("%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), need])
+			var lb := Ui.button("%s — %s   (needs %s)" % [r.name, Ui.cost_text(r.cost), r.building])
 			lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			lb.disabled = true
-			lb.tooltip_text = "%s\n\nBuild a %s to research this." % [_tech_tip(r, me.age), r.building]
+			lb.tooltip_text = _tech_tip(r, me.age)
 			list.add_child(lb)
 			continue
 		var label := "%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), r.building]

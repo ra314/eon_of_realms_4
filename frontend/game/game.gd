@@ -78,6 +78,8 @@ func _ready() -> void:
 	map_root.add_child(fog)
 	camera = CameraRig.new()
 	camera.moved.connect(func(zoomed): ui_event.emit("camera", {"zoomed": zoomed}))
+	# The mouse wheel scrolls an open overlay (Research, Library, …), not the map's zoom.
+	camera.mouse_blocked = func(): return hud != null and hud.overlay != null
 	world.add_child(camera)
 	hud = Hud.new()
 	hud.game = self

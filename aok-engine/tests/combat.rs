@@ -324,3 +324,37 @@ fn melee_cavalry_cannot_attack_into_terrain_it_cannot_enter_but_still_counters()
     f.state.active_player = P1;
     assert!(fight(&f, in_swamp, U(k)).defender_countered);
 }
+
+/// A unit standing on a building shields it: attacks go to the unit, and a BUILDINGS_ONLY ram
+/// has nothing it may strike on that tile (§9.1).
+#[test]
+fn a_unit_on_a_building_is_the_only_target_there() {
+    let mut f = fixture();
+    let ram = f.unit(UnitKind::BatteringRams, P0, 0, 0);
+    let militia = f.unit(UnitKind::Militia, P0, 1, 1);
+    let mill = f.building(BuildingKind::Mill, P1, 1, 0);
+    let v = f.unit(UnitKind::Villager, P1, 1, 0);
+    assert_eq!(
+        can_attack(&f.state, data(), ram, B(mill)),
+        Err(AttackError::Shielded)
+    );
+    assert_eq!(
+        can_attack(&f.state, data(), ram, U(v)),
+        Err(AttackError::BuildingsOnly)
+    );
+    assert!(aok_engine::query::attack_targets(&f.state, data(), ram).is_empty());
+    assert_eq!(
+        can_attack(&f.state, data(), militia, B(mill)),
+        Err(AttackError::Shielded)
+    );
+    assert_eq!(
+        aok_engine::query::attack_targets(&f.state, data(), militia),
+        [U(v)]
+    );
+    // Once the tile is clear the building is open to both.
+    f.state
+        .set_unit_tile(aok_engine::data::map::TilePos::new(1, 0), None);
+    f.state.units.remove(&v);
+    assert_eq!(can_attack(&f.state, data(), ram, B(mill)), Ok(()));
+    assert_eq!(can_attack(&f.state, data(), militia, B(mill)), Ok(()));
+}

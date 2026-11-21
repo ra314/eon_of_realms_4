@@ -47,6 +47,8 @@ pub enum AttackError {
     Terrain,
     #[error("walls: only siege can attack this Town Center from beyond an adjacent tile")]
     Walled,
+    #[error("a unit stands on this building: attack the unit")]
+    Shielded,
 }
 
 /// Whether `attacker` may start an attack on `target` now (REQUIREMENTS.md §9.1). Ownership and
@@ -101,6 +103,13 @@ pub fn can_target(
     }
     if !tiles.iter().any(|t| visible_to(state, u.owner, *t)) {
         return Err(AttackError::NotVisible);
+    }
+    // A unit standing on a building shields it: the unit is the only target there, so
+    // BUILDINGS_ONLY units cannot strike that tile at all.
+    if matches!(target, AttackTarget::Building(_))
+        && tiles.iter().any(|t| state.map.units.contains_key(t))
+    {
+        return Err(AttackError::Shielded);
     }
     // A 2×2 building is in range when any of its tiles is.
     let dist = tiles

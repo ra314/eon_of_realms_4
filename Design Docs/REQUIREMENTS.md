@@ -803,6 +803,7 @@ The manual calls this "healing" a defeated hero at a Church. In the original it 
   ```
   So melee units never gain range on Hills or Mountains nor lose it in Forest or Swamp.
 - A Town Center with walls (§5.12) can be targeted only from distance 1, except by SIEGE units.
+- A unit standing on a building shields it: while any of the building's tiles holds a unit, the building cannot be targeted and the unit is the only target there. So a `BUILDINGS_ONLY` unit (e.g. a ram) cannot attack a building with a unit on it.
 - `MIN_RANGE_2` units cannot target distance 1. Targets must be enemy, alive and on a tile visible to the striker's team (§4.3).
 - A melee (range 1) CAV or SIEGE unit cannot attack a unit on a tile it could not enter (e.g. CAV into Swamp). This does not stop it counterattacking.
 - **Naval targeting restriction:** Naval units may only be targeted by ranged units (range ≥ 2) or other naval units.

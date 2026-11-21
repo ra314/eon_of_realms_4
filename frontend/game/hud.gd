@@ -33,6 +33,8 @@ var speech_tween: Tween
 var overlay: Control
 ## Whether Circle / Esc closes the open overlay (not the hand-off or results screens).
 var overlay_closable := false
+## The action that opened the overlay and closes it again ("" for none).
+var overlay_toggle := ""
 ## The side panel's buttons have the keyboard / controller focus: kept on the same button when
 ## the panel is rebuilt after an action.
 var side_focus_wanted := false
@@ -681,19 +683,25 @@ func close_overlay() -> void:
 		overlay.queue_free()
 		overlay = null
 		overlay_closable = false
+		overlay_toggle = ""
 		_refocus_side.call_deferred()
 
 
-## Circle / Esc closes an overlay that has a Close or Cancel button.
+## Circle / Esc closes an overlay that has a Close or Cancel button, and so does the button
+## that opened it (Start for End Turn, Back for the Game Menu, …).
 func _unhandled_input(event: InputEvent) -> void:
-	if overlay != null and overlay_closable and event.is_action_pressed("ui_cancel"):
+	if overlay == null or not overlay_closable:
+		return
+	if event.is_action_pressed("ui_cancel") or (overlay_toggle != "" and event.is_action_pressed(overlay_toggle)):
 		get_viewport().set_input_as_handled()
 		close_overlay()
 
 
-func _overlay(dim: float, closable := true) -> VBoxContainer:
+## `toggle`: the action that opened the overlay, which closes it again when pressed.
+func _overlay(dim: float, closable := true, toggle := "") -> VBoxContainer:
 	close_overlay()
 	overlay_closable = closable
+	overlay_toggle = toggle
 	overlay = ColorRect.new()
 	(overlay as ColorRect).color = Color(0.05, 0.03, 0.01, dim)
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -965,7 +973,7 @@ func _score_board(v: VBoxContainer, players: Array, numbered: bool) -> void:
 
 
 func show_game_menu() -> void:
-	var v := _overlay(0.5)
+	var v := _overlay(0.5, true, "game_menu")
 	v.add_child(Ui.heading("Game Menu"))
 	var resume := Ui.button("Resume")
 	resume.pressed.connect(close_overlay)
@@ -1048,7 +1056,7 @@ func _overlay_action(parent: Control, text: String, action: Dictionary, tooltip 
 ## buildings offer, each with the building that unlocked it, plus Age Up and cancelling the
 ## day's research. One research a day, as at the buildings themselves.
 func show_research() -> void:
-	var v := _overlay(0.6)
+	var v := _overlay(0.6, true, "research_menu")
 	var t := Ui.heading("Research")
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
@@ -1104,7 +1112,7 @@ func show_research() -> void:
 ## The Empire Review (MANUAL.md): income per day, units and villagers, Town Centers and the
 ## caps, with trading and the scores to hand.
 func show_empire_review() -> void:
-	var v := _overlay(0.6)
+	var v := _overlay(0.6, true, "empire_review")
 	var t := Ui.heading("Empire Review — Day %d" % int(game.view.round))
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
@@ -1164,7 +1172,7 @@ func show_empire_review() -> void:
 
 ## End Turn from the keyboard or controller asks first, saying how many units have not moved.
 func show_end_turn_confirm() -> void:
-	var v := _overlay(0.35)
+	var v := _overlay(0.35, true, "end_turn")
 	var n: int = game.ready_units().size()
 	var q := Ui.label("End your turn?" + ("" if n == 0 else "\n%d unit%s ha%s not moved." % [n, "" if n == 1 else "s", "s" if n == 1 else "ve"]), 18)
 	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

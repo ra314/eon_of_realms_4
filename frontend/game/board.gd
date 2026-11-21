@@ -96,7 +96,6 @@ func _draw() -> void:
 	overlay.queue_redraw()
 	if view.is_empty():
 		return
-	var font := ThemeDB.fallback_font
 	for r in view.resources:
 		_feature(Art.feature_texture(r.kind), r.x, r.y, 0.9)
 	for p in view.ruins:
@@ -106,7 +105,7 @@ func _draw() -> void:
 	for p in view.relics:
 		_feature(Art.feature_texture("Relic"), p[0], p[1], 0.7)
 	for b in view.buildings:
-		_building(b, font)
+		_building(b)
 	for p in view.white_flags + view.mill_flags:
 		_feature(Art.feature_texture("Flag"), p[0], p[1], 0.6)
 
@@ -142,7 +141,7 @@ func _feature(tex: Texture2D, x, y, scale: float) -> void:
 	draw_texture_rect(tex, Rect2(Vector2(x, y) * T + Vector2(T - s, T - s) / 2, Vector2(s, s)), false)
 
 
-func _building(b: Dictionary, font: Font) -> void:
+func _building(b: Dictionary) -> void:
 	var size := int(b.footprint)
 	var origin := Vector2(int(b.x) - (size - 1), int(b.y) - (size - 1)) * T
 	var rect := Rect2(origin, Vector2(size, size) * T)
@@ -166,6 +165,3 @@ func _building(b: Dictionary, font: Font) -> void:
 		draw_texture_rect(r, Rect2(rect.position + Vector2(rect.size.x - 26, 2), Vector2(24, 24)), false)
 	if not b.active:
 		draw_texture_rect(Art.feature_texture("Flag"), Rect2(rect.position + Vector2(2, 2), Vector2(26, 26)), false)
-	if not b.complete:
-		draw_string_outline(font, rect.position + Vector2(4, 16), "building", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color.BLACK)
-		draw_string(font, rect.position + Vector2(4, 16), "building", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)

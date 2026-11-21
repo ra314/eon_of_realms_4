@@ -178,6 +178,9 @@ func submit_action(action: Dictionary) -> bool:
 		if builder:
 			builder.play_once(&"Build")
 	_after(r.events)
+	# The order is given: the keyboard / controller goes back to the map, out of the side
+	# panel's buttons.
+	_unfocus()
 	return true
 
 
@@ -367,7 +370,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			hud.show_end_turn_confirm()
 	elif event.is_action_pressed("ui_cancel"):
-		if get_viewport().gui_get_focus_owner() != null:
+		# Just after a move, Back takes it back (the Undo Move button), rather than confirming it.
+		if actions.get("can_undo", false) and not busy and not ai_running and not claude_running:
+			_unfocus()
+			undo_move()
+		elif get_viewport().gui_get_focus_owner() != null:
 			_unfocus()
 		elif not selection.is_empty() or build_choice != null:
 			_leave_unit()
@@ -604,6 +611,7 @@ func undo_move() -> void:
 	if busy or ai_running or claude_running or not Session.undo_move():
 		return
 	refresh()
+	_unfocus()
 
 
 func _reselect() -> void:

@@ -163,7 +163,7 @@ pub struct PlayerConfig {
     pub team: u8,
     /// The map's start position (index into `MapFile::starting_positions`) this player takes;
     /// `None` draws one. Ignored in campaigns, missions and on maps with fixed positions.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serial::start_position")]
     pub start_position: Option<u8>,
 }
 

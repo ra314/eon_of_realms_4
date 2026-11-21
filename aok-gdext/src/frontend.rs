@@ -94,7 +94,7 @@ impl Frontend {
         Self::new_match(data, m.match_config(match_id), &m.map, map_text)
     }
 
-    fn with_ai(data: Arc<GameData>, session: GameSession) -> Self {
+    pub(crate) fn with_ai(data: Arc<GameData>, session: GameSession) -> Self {
         let ai = (0..session.state.players.len())
             .map(|i| PlayerId(i as u8))
             .filter_map(|p| AiPlayer::for_seat(&session.state, p, &AI).map(|a| (p, a)))
@@ -272,6 +272,19 @@ impl Frontend {
 
     pub fn load(data: Arc<GameData>, bytes: &[u8]) -> Result<Self, String> {
         let log: ActionLog = serial::decode(bytes).map_err(|e| e.to_string())?;
+        // A save from before a rule change can hold a command today's rules refuse; replaying
+        // it would panic, so say so instead.
+        let mut state = log.seed_state.clone();
+        for (i, e) in log.entries.iter().enumerate() {
+            if let Err(err) = aok_engine::mutation::apply_command(&mut state, &data, &e.command) {
+                return Err(format!(
+                    "this save no longer plays under the current rules: command {} of {} ({err}). \
+                     Watch Replay shows it up to that point",
+                    i + 1,
+                    log.entries.len()
+                ));
+            }
+        }
         let session = GameSession::from_log(log, &data, None);
         Ok(Self::with_ai(data, session))
     }
@@ -308,18 +321,31 @@ impl Frontend {
     /// The match as `viewer` sees it: their team's visibility, the units and buildings in
     /// sight, every player's public figures and their own resources and messages.
     pub fn view(&self, viewer: PlayerId) -> Value {
+        self.view_as(viewer, false)
+    }
+
+    /// `view`, or with `all` the bird's-eye view of a replay (REQUIREMENTS.md §16.7): every
+    /// tile visible, every unit and building, every player's resources and messages.
+    pub fn view_as(&self, viewer: PlayerId, all: bool) -> Value {
         let s = self.state();
         let d = &*self.data;
         let team = s.team_of(viewer);
         let vis = &s.visibility[&team];
-        let at = |p: TilePos| vis.get(&s.map, p);
+        let at = |p: TilePos| {
+            if all {
+                VisibilityState::Visible
+            } else {
+                vis.get(&s.map, p)
+            }
+        };
         let seen = |p: TilePos| at(p) != VisibilityState::Blackmap;
-        let friendly = |owner: PlayerId| s.are_friendly(owner, viewer);
+        let friendly = |owner: PlayerId| all || s.are_friendly(owner, viewer);
 
         let mut visibility: Vec<char> = vis
             .tiles
             .iter()
             .map(|v| match v {
+                _ if all => 'V',
                 VisibilityState::Blackmap => 'B',
                 VisibilityState::FogOfWar => 'F',
                 VisibilityState::Visible => 'V',
@@ -447,8 +473,8 @@ impl Frontend {
         let messages: Vec<Value> = s
             .message_log
             .iter()
-            .filter(|m| m.player == viewer)
-            .map(|m| json!({"round": m.round, "text": message_text(s, d, m)}))
+            .filter(|m| all || m.player == viewer)
+            .map(|m| json!({"round": m.round, "player": m.player.0, "text": message_text(s, d, m)}))
             .collect();
         json!({
             "viewer": viewer.0,

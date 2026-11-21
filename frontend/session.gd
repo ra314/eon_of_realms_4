@@ -7,6 +7,7 @@ extends Node
 
 const MENU_SCENE := "res://frontend/menu/menu.tscn"
 const GAME_SCENE := "res://frontend/game/game.tscn"
+const REPLAY_SCENE := "res://frontend/replay/replay.tscn"
 const MAPS_DIR := "res://Maps"
 const SAVES_DIR := "user://saves"
 ## Every match outside the tutorial, kept whether or not it was saved: rewritten with the whole
@@ -46,6 +47,9 @@ var profile := {}
 var morning := {}
 ## This match's file in AUTOSAVES_DIR (without .aok), or "" for none (a lesson).
 var autosave_slot := ""
+## The replay being watched (REQUIREMENTS.md §16.7): {path, name, length, turns, seats}, where
+## `seats` labels each player (RL checkpoints and Claude seats from the files beside the save).
+var replay := {}
 
 
 func _ready() -> void:
@@ -62,6 +66,14 @@ func _ready() -> void:
 			rl_models = m.get("models", [])
 	if "--autoplay" in OS.get_cmdline_user_args():
 		add_child(preload("res://frontend/dev/autoplay.gd").new())
+	# `-- --replay=PATH`: open a save file straight in the replay viewer.
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--replay="):
+			var path := a.trim_prefix("--replay=")
+			(func():
+				var err := open_replay(path)
+				if err != "":
+					push_error("replay %s: %s" % [path, err])).call_deferred()
 
 
 ## A menu key with nothing focused (a screen just opened, or the mouse was used): focus the top
@@ -398,34 +410,62 @@ func load_game(slot: String) -> String:
 	var bytes := FileAccess.get_file_as_bytes("%s/%s.aok" % [SAVES_DIR, slot])
 	if bytes.is_empty():
 		return "no save named %s" % slot
-	var r: Dictionary = JSON.parse_string(engine.load_match(bytes))
-	if not r.ok:
-		return r.error
-	claude_seats = []
-	lesson = {}
-	morning = {}
-	# Saves are named <map>_day<N>_<time>: the map, for naming later saves of this match.
-	map_id = slot.get_slice("_day", 0)
-	# A new autosave: the loaded log, carried on from here.
-	autosave_slot = _new_autosave_slot()
-	var seats_path := "%s/%s.claude.json" % [SAVES_DIR, slot]
+	return _load_bytes(bytes, "%s/%s" % [SAVES_DIR, slot], _map_of(slot))
+
+
+## Saves are named <map>_day<N>_<time>, autosaves <map>_<date>T<time>: the map, for naming
+## later saves of the match.
+func _map_of(slot: String) -> String:
+	var re := RegEx.create_from_string("(_day\\d+.*|_\\d{4}-\\d\\d-\\d\\dT.*)$")
+	return re.sub(slot, "")
+
+
+## The Claude seats (player indices) kept beside the save at `base` (its path without .aok).
+func _claude_seats_of(base: String) -> Array:
+	var out := []
+	var seats_path := base + ".claude.json"
 	if FileAccess.file_exists(seats_path):
 		var seats = JSON.parse_string(FileAccess.get_file_as_string(seats_path))
 		if seats is Array:
 			for p in seats:
-				claude_seats.append(int(p))
-	rl_seats = []
-	var rl_path := "%s/%s.rl.json" % [SAVES_DIR, slot]
+				out.append(int(p))
+	return out
+
+
+## The RL seats kept beside the save at `base`: [{player, model, max_rounds}], for the
+## checkpoints still in models.json; and the saved entries themselves as `saved`.
+func _rl_seats_of(base: String) -> Dictionary:
+	var out := []
+	var saved := []
+	var rl_path := base + ".rl.json"
 	if FileAccess.file_exists(rl_path):
 		var rl = JSON.parse_string(FileAccess.get_file_as_string(rl_path))
 		if rl is Array:
 			for s in rl:
+				if not s is Dictionary:
+					continue
+				saved.append(s)
 				for i in rl_models.size():
-					if s is Dictionary and rl_models[i].file == s.get("file") \
+					if rl_models[i].file == s.get("file") \
 							and int(rl_models[i].elo) == int(s.get("elo", -1)):
-						rl_seats.append({"player": int(s.player), "model": i,
+						out.append({"player": int(s.player), "model": i,
 							"max_rounds": int(s.get("max_rounds", rl_models[i].max_rounds))})
 						break
+	return {"seats": out, "saved": saved}
+
+
+## Loads a save's log as the live match, with the seats kept beside `base`, and opens it.
+func _load_bytes(bytes: PackedByteArray, base: String, map: String) -> String:
+	var r: Dictionary = JSON.parse_string(engine.load_match(bytes))
+	if not r.ok:
+		return r.error
+	lesson = {}
+	morning = {}
+	map_id = map
+	# A new autosave: the loaded log, carried on from here.
+	autosave_slot = _new_autosave_slot()
+	claude_seats = _claude_seats_of(base)
+	rl_seats = _rl_seats_of(base).seats
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
@@ -435,7 +475,56 @@ func load_game(slot: String) -> String:
 	return ""
 
 
+## Every save and autosave, newest first: [{name, path, autosave}].
+func list_replays() -> Array:
+	var out := []
+	for dir in [SAVES_DIR, AUTOSAVES_DIR]:
+		for f in DirAccess.get_files_at(dir):
+			if f.ends_with(".aok"):
+				var path: String = "%s/%s" % [dir, f]
+				out.append({"name": f.get_basename(), "path": path, "autosave": dir == AUTOSAVES_DIR,
+					"time": FileAccess.get_modified_time(path)})
+	out.sort_custom(func(a, b): return a.time > b.time)
+	return out
+
+
+## Opens the save file at `path` (`.aok`, any folder) in the replay viewer.
+func open_replay(path: String) -> String:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return "cannot read %s" % path
+	var r: Dictionary = JSON.parse_string(engine.replay_open(bytes))
+	if not r.ok:
+		return str(r.error)
+	var base := path.trim_suffix(".aok")
+	var seats := {}
+	for s in _rl_seats_of(base).saved:
+		seats[int(s.player)] = "RL %d" % int(s.get("elo", 0))
+	for p in _claude_seats_of(base):
+		seats[int(p)] = "Claude"
+	replay = {"path": path, "base": base, "name": path.get_file().get_basename(),
+		"length": int(r.length), "turns": r.turns, "seats": seats,
+		"saved": int(r.saved), "stopped": r.stopped}
+	get_tree().change_scene_to_file(REPLAY_SCENE)
+	return ""
+
+
+## Leaves the replay for a live match from the point it shows, with the save's seats.
+func branch_replay() -> String:
+	var bytes := engine.replay_branch()
+	var base: String = replay.base
+	var map := _map_of(replay.name)
+	close_replay()
+	return _load_bytes(bytes, base, map)
+
+
+func close_replay() -> void:
+	engine.replay_close()
+	replay = {}
+
+
 func goto_menu() -> void:
+	close_replay()
 	engine.claude_stop()
 	engine.rl_stop()
 	claude_seats = []

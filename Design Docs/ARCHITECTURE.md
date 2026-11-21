@@ -1234,7 +1234,15 @@ pub fn replay_to(
 ) -> GameState
 ```
 
-Each backward step costs O(N) in log length, so stepping back through a whole match is O(N²). Periodic state snapshots are out of scope; the `backward_scrub` benchmark (§25.4) checks that re-execution is fast enough.
+`replay_to` alone costs O(N) in log length per backward step, so stepping back through a whole match that way is O(N²); the `backward_scrub` benchmark (§25.4) checks that re-execution is fast enough. The replay viewer (§11.3) bounds it instead: it keeps the state every 64 entries and re-executes from the nearest kept state, so any seek costs at most 64 commands.
+
+### 11.3 The replay viewer
+
+`aok-gdext/src/replay.rs` (`Replay`) holds a save's log and a cursor; `GameEngine.replay_open / replay_seek / replay_view / replay_terrain / replay_branch / replay_close` expose it, apart from any live match. Opening plays the log through once and keeps the state every 64 entries, so a seek re-executes at most 64 commands (a step forward, one). `replay_view` is `Frontend::view_as(active player, all = true)`: every tile visible, every unit and building, every player's resources and messages, plus `replay` (cursor, length, the last command in words and the tiles it acted on). `replay_branch` is the log cut at the cursor, loaded as a live match ("Play from here", with the save's Claude and RL seats).
+
+The screen is `frontend/replay/replay.tscn`, opened from the menu's **Watch Replay** (every save and autosave, newest first) or with `-- --replay=PATH [--replay-at=N] [--shot=out.png]`. Controls: play / pause at 1–60 commands per second or a turn per second, a command or a turn back and forward, start / end, a slider over the commands, Follow (keep the last command on screen). Keys: Space, Left / Right, Up / Down, Home / End, F, Escape. Maps that wrap east–west are drawn once, without the repeat.
+
+Older saves: a save holding a command today's rules refuse (made before a rule change) replays up to that command, and the screen says where and why it stops (`Replay::stopped`); `Frontend::load` refuses such a save with the same reason instead of panicking in `replay_to`. Format 5 saves from before `PlayerConfig::start_position` (2026-11-21) still decode: `serial::decode` retries without that field (`serial::start_position`), every player drawing a start. `cargo run -p aok-gdext --example replay_check -- FILE.aok...` reports how far each save replays.
 
 ### 11.3 Branching Replay
 

@@ -34,6 +34,9 @@ var victory_option: OptionButton
 var checks := {}
 var error_label: Label
 var load_menu: PopupMenu
+var replay_menu: PopupMenu
+## The files `replay_menu` lists, by item id: Session.list_replays() entries.
+var _replays: Array = []
 var spawn_count := 4
 ## Each start position's centre on the map, in tiles, for the markers on the preview.
 var spawn_anchors: Array[Vector2] = []
@@ -248,6 +251,13 @@ func _ready() -> void:
 	load_button.add_child(load_menu)
 	load_button.pressed.connect(_on_load_pressed.bind(load_button))
 	buttons.add_child(load_button)
+	var replay_button := Ui.button("Watch Replay")
+	replay_button.tooltip_text = "Watch a saved or autosaved match from above, with nothing hidden"
+	replay_menu = PopupMenu.new()
+	replay_menu.id_pressed.connect(_on_replay_chosen)
+	replay_button.add_child(replay_menu)
+	replay_button.pressed.connect(_on_replay_pressed.bind(replay_button))
+	buttons.add_child(replay_button)
 	var library := Ui.button("Great Library")
 	library.pressed.connect(func(): add_child(LibraryView.make()))
 	buttons.add_child(library)
@@ -589,6 +599,24 @@ func _on_load_pressed(button: Button) -> void:
 		load_menu.add_item(s)
 	load_menu.position = Vector2i(button.get_screen_position() + Vector2(0, button.size.y))
 	load_menu.popup()
+
+
+func _on_replay_pressed(button: Button) -> void:
+	replay_menu.clear()
+	_replays = Session.list_replays()
+	if _replays.is_empty():
+		error_label.text = "There are no saved or autosaved games to watch."
+		return
+	for i in _replays.size():
+		var r: Dictionary = _replays[i]
+		replay_menu.add_item(("Autosave: " if r.autosave else "") + str(r.name), i)
+	replay_menu.max_size = Vector2i(16384, 600)
+	replay_menu.position = Vector2i(button.get_screen_position() + Vector2(0, button.size.y))
+	replay_menu.popup()
+
+
+func _on_replay_chosen(id: int) -> void:
+	error_label.text = Session.open_replay(_replays[id].path)
 
 
 func _on_load_chosen(id: int) -> void:

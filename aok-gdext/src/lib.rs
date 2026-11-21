@@ -5,6 +5,7 @@
 #![allow(clippy::redundant_field_names)]
 
 pub mod frontend;
+pub mod replay;
 #[cfg(not(target_family = "wasm"))]
 pub mod rl;
 
@@ -33,6 +34,8 @@ static DATA: LazyLock<Arc<GameData>> = LazyLock::new(|| {
 pub struct GameEngine {
     base: Base<RefCounted>,
     inner: Option<Frontend>,
+    /// The replay being watched, apart from any live match (`replay_open`).
+    replay: Option<replay::Replay>,
 }
 
 #[godot_api]
@@ -393,6 +396,57 @@ impl GameEngine {
         self.json(|f| f.player_actions())
     }
 
+    /// Opens a save file for watching (REQUIREMENTS.md §16.7), at its start. Returns
+    /// `{"ok": bool, "error": String, "length": int, "turns": [{entry, round, player}]}`.
+    #[func]
+    fn replay_open(&mut self, save_bytes: PackedByteArray) -> GString {
+        match replay::Replay::open(DATA.clone(), save_bytes.as_slice()) {
+            Ok(r) => {
+                let out = json!({
+                    "ok": true, "error": null, "length": r.len(), "turns": r.turns(),
+                    "saved": r.saved,
+                    "stopped": r.stopped.as_ref().map(|(i, why)| json!({"entry": i, "error": why})),
+                });
+                self.replay = Some(r);
+                gstr(out)
+            }
+            Err(e) => err_json(&e),
+        }
+    }
+
+    /// Shows the replay after its first `entries` commands.
+    #[func]
+    fn replay_seek(&mut self, entries: i64) {
+        if let Some(r) = self.replay.as_mut() {
+            r.seek(entries.max(0) as usize);
+        }
+    }
+
+    /// The replay's bird's-eye view: `get_view`'s fields with nothing hidden, plus `replay`
+    /// (`cursor`, `length`, `last`: the last command in words, `last_player`, `last_events`).
+    #[func]
+    fn replay_view(&self) -> GString {
+        self.replay_json(replay::Replay::view)
+    }
+
+    #[func]
+    fn replay_terrain(&self) -> GString {
+        self.replay_json(|r| r.frontend.terrain())
+    }
+
+    /// The replay cut at the shown point, as a save file to play on from.
+    #[func]
+    fn replay_branch(&self) -> PackedByteArray {
+        self.replay.as_ref().map_or_else(PackedByteArray::new, |r| {
+            PackedByteArray::from(&r.branch()[..])
+        })
+    }
+
+    #[func]
+    fn replay_close(&mut self) {
+        self.replay = None;
+    }
+
     /// The match state, bincode (ARCHITECTURE.md §13.2).
     #[func]
     fn get_state_snapshot(&self) -> PackedByteArray {
@@ -403,6 +457,10 @@ impl GameEngine {
 }
 
 impl GameEngine {
+    fn replay_json(&self, f: impl FnOnce(&replay::Replay) -> Value) -> GString {
+        gstr(self.replay.as_ref().map_or(Value::Null, f))
+    }
+
     fn json(&self, f: impl FnOnce(&Frontend) -> Value) -> GString {
         gstr(self.inner.as_ref().map_or(Value::Null, f))
     }

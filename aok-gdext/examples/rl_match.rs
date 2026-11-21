@@ -2,12 +2,13 @@
 //! (`Frontend`, `RlLink`) and the real sidecar (`python -m aokrl.serve`, the GPU): checks that a
 //! checkpoint plays in the game as it does in training.
 //!
-//!     cargo run --release -p aok-gdext --example rl_match -- [MODEL_FILE] [MAP] [AI] [SEED] [AGE]
+//!     cargo run --release -p aok-gdext --example rl_match -- [MODEL_FILE] [MAP] [AI] [SEED] [AGE] [SAVE]
 //!
 //! MODEL_FILE is in Assets/rl_models (default agincourt-2026.pt); its round limit and observation
 //! switches come from its models.json entry, as in the game. AI is PERSONALITY:DIFFICULTY
 //! (default attila:hard); AGE dark|feudal|castle|imperial (default castle). The RL seat is
-//! player 0, the AI player 1.
+//! player 0, the AI player 1. SAVE, if given, is a path `DIR/NAME.aok`: the match's action log is
+//! written there as the game's own saves are, with `NAME.rl.json` beside it.
 
 #![allow(clippy::float_arithmetic)] // timings for the report; the engine is not touched
 
@@ -141,6 +142,15 @@ fn main() -> Result<(), String> {
             }
             _ => {}
         }
+    }
+    if let Some(out) = args.get(5) {
+        std::fs::write(out, f.save()).map_err(|e| format!("{out}: {e}"))?;
+        let rl = serde_json::json!([{
+            "player": 0, "file": file, "elo": entry["elo"], "max_rounds": max_rounds,
+        }]);
+        let rl_path = out.strip_suffix(".aok").unwrap_or(out).to_owned() + ".rl.json";
+        std::fs::write(&rl_path, rl.to_string()).map_err(|e| format!("{rl_path}: {e}"))?;
+        println!("saved {out}");
     }
     let s = &f.session.state;
     let result = match &s.outcome {

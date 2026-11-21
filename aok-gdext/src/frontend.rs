@@ -975,7 +975,34 @@ impl Frontend {
             let cmd = Command::TradeResources { receive };
             json!({"error": check(&cmd), "command": cmd_json(&cmd)})
         };
+        // Every tech in the game for the research menu, including those whose building the
+        // player has not built yet (`has_building` false), with that building's own age.
+        let me = s.player(player);
+        let mut all_techs: Vec<_> = d.techs.values().collect();
+        all_techs.sort_by_key(|t| (t.min_age, t.building, t.id));
+        let techs: Vec<Value> = all_techs
+            .into_iter()
+            .map(|t| {
+                let has_building = s
+                    .buildings
+                    .values()
+                    .any(|b| b.owner == player && b.kind == t.building && b.is_complete);
+                let building_rec = d.buildings.get(&t.building);
+                json!({
+                    "tech": t.id.as_str(),
+                    "name": pretty(t.id.as_str()),
+                    "age": t.min_age,
+                    "building": kind_str(t.building),
+                    "building_name": pretty(&kind_str(t.building)),
+                    "building_age": building_rec.map(|b| b.min_age),
+                    "has_building": has_building,
+                    "cost": effective_cost(s, d, player, &CostKind::Research(t.id)),
+                    "researched": me.researched_techs.contains(&t.id),
+                })
+            })
+            .collect();
         json!({
+            "techs": techs,
             "age_up": age_up,
             "age_up_techs_required": required,
             "cancel": {"error": check(&Command::CancelResearch), "command": cmd_json(&Command::CancelResearch)},

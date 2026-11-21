@@ -1075,9 +1075,9 @@ func _overlay_action(parent: Control, text: String, action: Dictionary, tooltip 
 	return b
 
 
-## The research menu (MANUAL.md, Research and Technologies): every technology the player's
-## buildings offer, each with the building that unlocked it, plus Age Up and cancelling the
-## day's research. One research a day, as at the buildings themselves.
+## The research menu (MANUAL.md, Research and Technologies): every technology in the game by
+## age, each with the building that offers it (or that it still needs), researched ones
+## included, plus Age Up and cancelling the day's research. One research a day, as at the buildings themselves.
 func show_research() -> void:
 	var v := _overlay(0.6, true, "research_menu")
 	var t := Ui.heading("Research")
@@ -1098,21 +1098,29 @@ func show_research() -> void:
 		var what: String = Ui.cost_text(age_up.cost) if age_up.cost else str(age_up.error)
 		_overlay_action(list, "Age Up to %s — %s" % [_next_age(me.age), what], age_up,
 			"Advance to %s (%d techs this age)" % [_next_age(me.age), int(me.techs_this_age)])
-	var seen := {}
-	var techs := []
+	# What the player's own buildings offer now, with the command to research each.
+	var offered := {}
 	for b in game.view.buildings:
 		if int(b.owner) != int(game.view.viewer) or not b.complete:
 			continue
 		var ba: Dictionary = Session.building_actions(int(b.id))
 		for r in ba.get("research", []):
-			if seen.has(r.tech):
-				continue
-			seen[r.tech] = true
-			var entry: Dictionary = r.duplicate()
-			entry.building = ba.info.name
+			if not offered.has(r.tech):
+				var entry: Dictionary = r.duplicate()
+				entry.building = ba.info.name
+				offered[r.tech] = entry
+	# Every tech in the game: the offered ones, plus those whose building is not built yet.
+	var techs := []
+	for tech in acts.get("techs", []):
+		if offered.has(tech.tech):
+			techs.append(offered[tech.tech])
+		else:
+			var entry: Dictionary = tech.duplicate()
+			entry.building = tech.building_name
+			entry.locked = not tech.researched
 			techs.append(entry)
 	# Grouped by age, oldest first, researched ones included; a later age's techs are marked
-	# as not yet available.
+	# as not yet available, and a tech whose building is missing says which building it needs.
 	var last_age := ""
 	for r in _by_age(techs):
 		if r.age != last_age:
@@ -1131,12 +1139,22 @@ func show_research() -> void:
 			l.mouse_filter = Control.MOUSE_FILTER_STOP
 			list.add_child(l)
 			continue
+		if r.get("locked", false):
+			var need := "needs a %s" % r.building
+			if r.building_age != null and Ui.age_number(r.building_age) > Ui.age_number(me.age):
+				need += ", which can be built from %s" % Ui.age_name(r.building_age)
+			var lb := Ui.button("%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), need])
+			lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			lb.disabled = true
+			lb.tooltip_text = "%s\n\nBuild a %s to research this." % [_tech_tip(r, me.age), r.building]
+			list.add_child(lb)
+			continue
 		var label := "%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), r.building]
 		if r.pending:
 			label = "%s (in progress)   (%s)" % [r.name, r.building]
 		_overlay_action(list, label, r, _tech_tip(r, me.age))
 	if list.get_child_count() == 0:
-		list.add_child(Ui.label("Nothing to research: build new kinds of buildings to unlock more.", 15))
+		list.add_child(Ui.label("No technologies in this match.", 15))
 	# As tall as the list, up to the given height; then it scrolls.
 	list.get_parent().custom_minimum_size.y = minf(520, list.get_combined_minimum_size().y)
 	var close := Ui.button("Close")

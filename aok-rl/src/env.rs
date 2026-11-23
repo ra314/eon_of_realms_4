@@ -10,16 +10,19 @@
 //! observation; when the match ends, `Outcome::rewards` carries every seat's last reward.
 
 use crate::action::{encode_actions, find_command};
-use crate::encode::{Extras, Ghost, Planes, unit_stats};
+use crate::encode::{Extras, Ghost, Planes, encode_v2, unit_stats};
 use crate::seat::{SeatSettings, view};
 use aok_engine::ai::{AiData, AiPlayer, EnemyMemory, Evaluator, LinearEvaluator, Refusal};
 use aok_engine::command::Command;
+use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::MapFile;
-use aok_engine::data::{Age, CivId, GameData};
+use aok_engine::data::map::TilePos;
+use aok_engine::data::{Age, CivId, GameData, UnitKind};
 use aok_engine::mutation::{apply_command, setup_match};
 use aok_engine::prng::PrngState;
 use aok_engine::state::{
-    AiPersonality, Difficulty, GameState, PlayerId, UnitId, VictoryCondition, VisibilityState,
+    AiPersonality, Difficulty, GameState, PlayerId, UnitId, VictoryCondition, VisibilityMap,
+    VisibilityState,
 };
 use aok_sim::{MapChoice, MatchOptions, MatchSpec, Seat, load_map, match_config, parse_map};
 use serde::{Deserialize, Serialize};
@@ -124,6 +127,10 @@ pub struct EnvConfig {
     /// then its win, draw or loss alone (potential-based shaping, Ng et al. 1999), and a lead
     /// that is never turned into a win earns nothing.
     pub score_potential: bool,
+    /// Also encode each decision's true state, nothing hidden, as `Observation::critic_planes`
+    /// (version 2 only): input for a critic that sees everything while the policy sees its own
+    /// view (aok-rl/PLAN-superhuman.md, Phase 1). Training only: the policy never sees it.
+    pub critic_full: bool,
     /// Append the score features (`encode::SCORE_GLOBALS`) to the globals.
     pub score_globals: bool,
     /// Append the match-settings features (`encode::MODE_GLOBALS`) to the globals.
@@ -179,6 +186,7 @@ impl Default for EnvConfig {
             map_max_rounds: Vec::new(),
             score_reward: 0.0,
             score_potential: false,
+            critic_full: false,
             score_globals: false,
             mode_globals: false,
             option_globals: false,
@@ -230,6 +238,7 @@ struct Settings {
     map_limits: Vec<u32>,
     score_reward: f32,
     score_potential: bool,
+    critic_full: bool,
     extras: Extras,
     shuffle_seats: bool,
     agent_position: Option<u8>,
@@ -452,6 +461,7 @@ impl EnvConfig {
                 .collect(),
             score_reward: self.score_reward,
             score_potential: self.score_potential,
+            critic_full: self.critic_full,
             extras: Extras {
                 score_globals: self.score_globals,
                 mode_globals: self.mode_globals,
@@ -484,6 +494,67 @@ pub struct Outcome {
     pub positions: Vec<u8>,
     /// The seat that moved first (`GameState::first_player`).
     pub first: u8,
+    /// Each player's economy at the start of every round.
+    pub trace: Vec<RoundRow>,
+}
+
+fn record_round(state: &GameState, homes: &[Option<TilePos>], out: &mut Vec<RoundRow>) {
+    for p in &state.players {
+        let mut row = RoundRow {
+            round: state.round_number,
+            player: p.id.0,
+            income: p.turn_income,
+            food: p.food,
+            gold: p.gold,
+            villagers: 0,
+            military: 0,
+            farms: 0,
+            mills: 0,
+            mines: 0,
+            town_centers: 0,
+            other_buildings: 0,
+            far_buildings: 0,
+            max_building_distance: 0,
+            techs: p.researched_techs.len() as u32,
+            age: p.age as u8,
+            score: [
+                p.score.military,
+                p.score.economy,
+                p.score.research,
+                p.score.exploration,
+                p.score.total,
+            ],
+        };
+        for u in state
+            .units
+            .values()
+            .filter(|u| u.owner == p.id && u.pos.is_some())
+        {
+            if u.kind == UnitKind::Villager {
+                row.villagers += 1;
+            } else {
+                row.military += 1;
+            }
+        }
+        let home = homes.get(usize::from(p.id.0)).copied().flatten();
+        for b in state.buildings.values().filter(|b| b.owner == p.id) {
+            match b.kind {
+                BuildingKind::Farm => row.farms += 1,
+                BuildingKind::Mill => row.mills += 1,
+                BuildingKind::Mine => row.mines += 1,
+                BuildingKind::TownCenter => row.town_centers += 1,
+                _ => row.other_buildings += 1,
+            }
+            if let Some(h) = home {
+                let d = u32::from(b.pos.x.abs_diff(h.x).max(b.pos.y.abs_diff(h.y)));
+                row.max_building_distance = row.max_building_distance.max(d);
+                if d >= 6 {
+                    row.far_buildings += 1;
+                }
+            }
+        }
+        out.push(row);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -516,6 +587,8 @@ pub struct Observation {
     /// The episode is over: no actions; `outcome` says how it went.
     pub done: bool,
     pub outcome: Option<Outcome>,
+    /// With `critic_full`: the true state, nothing hidden, encoded for this seat.
+    pub critic_planes: Option<Planes>,
 }
 
 struct Decision {
@@ -563,6 +636,34 @@ pub struct Env {
     refused: Vec<Command>,
     decision: Option<Decision>,
     stats: Stats,
+    /// Each player's economy at the start of every round (`Outcome::trace`), and where each
+    /// player started (its first unit), for the distance of its buildings from home.
+    trace: Vec<RoundRow>,
+    homes: Vec<Option<TilePos>>,
+}
+
+/// One player's economy at the start of a round, for measuring how fast each side builds
+/// (aok-rl/PLAN-superhuman.md: the economy gap the human game showed).
+#[derive(Clone, Debug, Serialize)]
+pub struct RoundRow {
+    pub round: u32,
+    pub player: u8,
+    pub income: u32,
+    pub food: u32,
+    pub gold: u32,
+    pub villagers: u32,
+    pub military: u32,
+    pub farms: u32,
+    pub mills: u32,
+    pub mines: u32,
+    pub town_centers: u32,
+    pub other_buildings: u32,
+    /// Buildings 6 or more tiles (Chebyshev) from where the player started.
+    pub far_buildings: u32,
+    pub max_building_distance: u32,
+    pub techs: u32,
+    pub age: u8,
+    pub score: [u16; 5],
 }
 
 impl Env {
@@ -594,6 +695,8 @@ impl Env {
             forced_entry: None,
             limit: 0,
             positions: Vec::new(),
+            trace: Vec::new(),
+            homes: Vec::new(),
             turn: (0, 0),
             turn_commands: 0,
             refused: Vec::new(),
@@ -844,6 +947,18 @@ impl Env {
         self.refused.clear();
         self.decision = None;
         self.stats = Stats::default();
+        self.homes = state
+            .players
+            .iter()
+            .map(|p| {
+                state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == p.id)
+                    .find_map(|u| u.pos)
+            })
+            .collect();
+        self.trace.clear();
         self.state = Some(state);
         Ok(())
     }
@@ -889,6 +1004,13 @@ impl Env {
     fn advance(&mut self) -> Result<Observation, String> {
         loop {
             let state = self.state.as_mut().ok_or("reset first")?;
+            if self
+                .trace
+                .last()
+                .is_none_or(|r| r.round != state.round_number)
+            {
+                record_round(state, &self.homes, &mut self.trace);
+            }
             if state.outcome.is_some() || state.round_number > self.limit {
                 return Ok(self.finish());
             }
@@ -919,6 +1041,7 @@ impl Env {
     }
 
     fn decide(&mut self, seat: PlayerId) -> Observation {
+        let critic_planes = self.critic_planes(seat);
         self.pay_margin(seat);
         let state = self.state.as_ref().expect("checked by advance");
         let data = &*self.data;
@@ -981,7 +1104,37 @@ impl Env {
             expert: expert_index,
             done: false,
             outcome: None,
+            critic_planes,
         }
+    }
+
+    /// The true state encoded for `seat` with every tile visible and every unit in it
+    /// (`critic_full`), or None. The seat's visibility is swapped for a full one while encoding.
+    fn critic_planes(&mut self, seat: PlayerId) -> Option<Planes> {
+        if !self.settings.critic_full || self.settings.obs_version < 2 {
+            return None;
+        }
+        let state = self.state.as_mut()?;
+        let team = state.team_of(seat);
+        let full = VisibilityMap::all(VisibilityState::Visible, &state.map);
+        let saved = state.visibility.insert(team, full);
+        let planes = encode_v2(
+            state,
+            &self.data,
+            seat,
+            self.limit,
+            self.settings.extras,
+            &[],
+        );
+        match saved {
+            Some(v) => {
+                state.visibility.insert(team, v);
+            }
+            None => {
+                state.visibility.remove(&team);
+            }
+        }
+        Some(planes)
     }
 
     /// Adds the score reward the seat earned since it was last paid.
@@ -1053,7 +1206,9 @@ impl Env {
                 scenario: self.scenario.clone(),
                 positions: self.positions.clone(),
                 first: state.first_player.0,
+                trace: std::mem::take(&mut self.trace),
             }),
+            critic_planes: None,
         }
     }
 }

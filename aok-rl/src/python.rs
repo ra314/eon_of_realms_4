@@ -39,6 +39,10 @@ fn outcome_dict<'py>(py: Python<'py>, o: &Outcome) -> PyResult<Bound<'py, PyDict
     d.set_item("scenario", &o.scenario)?;
     d.set_item("positions", o.positions.clone())?;
     d.set_item("first", o.first)?;
+    d.set_item(
+        "trace",
+        serde_json::to_string(&o.trace).expect("trace serialises"),
+    )?;
     Ok(d)
 }
 
@@ -72,6 +76,13 @@ fn step_dict(py: Python<'_>, step: Step, version: u8) -> PyResult<PyObject> {
     )?;
     d.set_item("reward", o.reward)?;
     d.set_item("expert", o.expert)?;
+    // `critic_full`: the true state for a critic that sees everything (never the policy).
+    if let Some(cp) = o.critic_planes {
+        let (h, w) = (cp.height, cp.width);
+        d.set_item("full_cat", cp.cat.into_pyarray(py).reshape([cats, h, w])?)?;
+        d.set_item("full_num", cp.num.into_pyarray(py).reshape([nums, h, w])?)?;
+        d.set_item("full_globals", cp.globals.into_pyarray(py))?;
+    }
     match &step.ended {
         Some(out) => d.set_item("ended", outcome_dict(py, out)?)?,
         None => d.set_item("ended", py.None())?,

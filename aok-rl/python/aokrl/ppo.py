@@ -35,15 +35,25 @@ from .env import MultiEnv
 from .lr_bandit import LrBandit
 
 
-def gae(transitions: list[dict], gamma: float, lam: float):
-    """Fills `adv` and `ret` in one environment's complete learner transitions, in order."""
+END_TURN = 20  # the EndTurn command's type in action_ints[:, 0] (aok-rl/src/action.rs)
+
+
+def gae(transitions: list[dict], gamma: float, lam: float, per_turn: bool = False):
+    """Fills `adv` and `ret` in one environment's complete learner transitions, in order.
+
+    With `per_turn`, `gamma` and `lam` apply once per game turn, at the agent's EndTurn, and not
+    between the decisions inside a turn (one turn holds tens to hundreds of decisions; the
+    Polytopia self-play bot's "turn clock", aok-rl/PLAN-superhuman.md Phase 1)."""
     adv = 0.0
     for t in reversed(range(len(transitions))):
         tr = transitions[t]
+        g, l = gamma, lam
+        if per_turn and tr["obs"]["action_ints"][tr["action"], 0] != END_TURN:
+            g, l = 1.0, 1.0
         live = 0.0 if tr["done"] else 1.0
         follows = t + 1 < len(transitions) and not tr["done"]
-        delta = tr["reward"] + gamma * tr["next_value"] * live - tr["value"]
-        adv = delta + gamma * lam * live * (adv if follows else 0.0)
+        delta = tr["reward"] + g * tr["next_value"] * live - tr["value"]
+        adv = delta + g * l * live * (adv if follows else 0.0)
         tr["adv"], tr["ret"] = adv, adv + tr["value"]
 
 
@@ -95,6 +105,9 @@ def main(argv=None):
                    help="a separate value network (e.g. from aokrl.value_lab --save) for the advantages, with "
                         "its own optimizer; the policy's own value head is then unused. Saved as OUT/critic-last.pt")
     p.add_argument("--critic-lr", type=float, default=1e-4)
+    p.add_argument("--critic-full", action="store_true",
+                   help="with --critic: the critic sees the true state, nothing hidden (the policy still sees "
+                        "only its own view); training only (aok-rl/PLAN-superhuman.md, Phase 1)")
     p.add_argument("--critic-replay", type=int, default=0, metavar="K",
                    help="with --critic: the critic learns, after each update's policy epochs, in one pass over every "
                         "decision of the last K updates (all of them, not the --train-fraction share) instead of "
@@ -107,6 +120,8 @@ def main(argv=None):
     p.add_argument("--lr", type=float, default=2.5e-4)
     p.add_argument("--gamma", type=float, default=0.999)
     p.add_argument("--lam", type=float, default=0.95)
+    p.add_argument("--turn-gae", action="store_true",
+                   help="--gamma and --lam apply per game turn (at the agent's EndTurn), not per decision")
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--epochs", type=int, default=3)
     p.add_argument("--train-fraction", type=float, default=1.0,
@@ -239,6 +254,7 @@ def main(argv=None):
         "reward_rounds": args.reward_rounds,
         "score_reward": args.score_reward,
         "score_potential": args.score_potential,
+        "critic_full": bool(args.critic_full),
         "score_globals": score_globals,
         "mode_globals": mode_globals,
         "option_globals": option_globals,
@@ -322,6 +338,16 @@ def main(argv=None):
             g["lr"] = args.critic_lr
         sep_scaler = torch.amp.GradScaler("cuda", enabled=args.amp and device.type == "cuda")
         print(f"separate critic from {cpath}", flush=True)
+    if args.critic_full and critic is None:
+        raise SystemExit("--critic-full needs --critic")
+
+    def cobs(o):
+        """The critic's input: with --critic-full the true state, otherwise the policy's own view."""
+        if not args.critic_full:
+            return o
+        return {"cat": o["full_cat"], "num": o["full_num"], "globals": o["full_globals"],
+                "action_ints": o["action_ints"], "action_floats": o["action_floats"]}
+
     if args.critic_replay and critic is None:
         raise SystemExit("--critic-replay needs --critic")
     replay = deque(maxlen=args.critic_replay) if args.critic_replay else None
@@ -495,7 +521,7 @@ def main(argv=None):
                 if critic is not None:
                     critic.eval()
                     with torch.no_grad(), M.autocast(device):
-                        v = critic.state_value(M.collate([obs[i] for i in mine], device)).float().cpu().numpy()
+                        v = critic.state_value(M.collate([cobs(obs[i]) for i in mine], device)).float().cpu().numpy()
                 for j, i in enumerate(mine):
                     o = obs[i]
                     seat = o["seat"]
@@ -526,7 +552,7 @@ def main(argv=None):
         batch = []
         for i in range(n):
             for trs in complete[i].values():
-                gae(trs, args.gamma, args.lam)
+                gae(trs, args.gamma, args.lam, args.turn_gae)
                 batch.extend(trs)
             complete[i] = {}
         collect_s = time.time() - t0
@@ -574,7 +600,8 @@ def main(argv=None):
                     # The separate critic learns the same returns; the policy's own value head is out of the loss.
                     critic.train()
                     with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
-                        cv = critic.state_value(b)
+                        cv = critic.state_value(M.collate([cobs(tr["obs"]) for tr in mb], device)
+                                                if args.critic_full else b)
                     cvl = F.mse_loss(cv.float(), ret)
                     if torch.isfinite(cvl):
                         sep_opt.zero_grad()
@@ -631,7 +658,7 @@ def main(argv=None):
             critic.train()
             closs = cn = 0
             for mb in size_buckets([x for part in replay for x in part], args.minibatch, rng):
-                b = M.collate([x["obs"] for x in mb], device)
+                b = M.collate([cobs(x["obs"]) for x in mb], device)
                 ret = torch.tensor([x["ret"] for x in mb], device=device)
                 with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
                     cv = critic.state_value(b)

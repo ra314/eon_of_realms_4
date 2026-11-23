@@ -22,7 +22,11 @@ fn players(state: &GameState) -> Value {
     for p in &state.players {
         let mut units: BTreeMap<String, u32> = BTreeMap::new();
         let mut unit_hp = 0u64;
-        for u in state.units.values().filter(|u| u.owner == p.id && u.pos.is_some()) {
+        for u in state
+            .units
+            .values()
+            .filter(|u| u.owner == p.id && u.pos.is_some())
+        {
             *units.entry(format!("{:?}", u.kind)).or_default() += 1;
             unit_hp += u64::from(u.hp);
         }
@@ -51,7 +55,9 @@ fn players(state: &GameState) -> Value {
 }
 
 fn main() {
-    let path = std::env::args().nth(1).expect("usage: replay_dump GAME.aok");
+    let path = std::env::args()
+        .nth(1)
+        .expect("usage: replay_dump GAME.aok");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let log: ActionLog = serial::decode(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
     let data = GameData::load(ExperimentFlags::EMPTY).unwrap_or_else(|e| panic!("{e}"));
@@ -65,7 +71,10 @@ fn main() {
         let events = match apply_command(&mut state, &data, &e.command) {
             Ok(ev) => ev,
             Err(err) => {
-                println!("{}", json!({"t": "error", "seq": e.sequence, "error": format!("{err:?}")}));
+                println!(
+                    "{}",
+                    json!({"t": "error", "seq": e.sequence, "error": format!("{err:?}")})
+                );
                 break;
             }
         };

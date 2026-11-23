@@ -281,8 +281,11 @@ func focus_side() -> bool:
 	var bs := Controls.buttons(side_box)
 	if not side.visible or bs.is_empty():
 		return false
-	# Start on the first action (Confirm, Train, Build, …), not a Library link.
-	var first := bs.find_custom(func(b): return not b.has_meta("library"))
+	# Start on the first action that can be taken (Build, Train, a hero power, …); only when there
+	# is none, on Confirm / Undo Move. Never on a Library link.
+	var first := bs.find_custom(func(b): return not b.has_meta("library") and not b.has_meta("fallback"))
+	if first < 0:
+		first = bs.find_custom(func(b): return not b.has_meta("library"))
 	side_focus_wanted = true
 	_side_focus_index = maxi(first, 0)
 	bs[_side_focus_index].grab_focus()
@@ -447,18 +450,21 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 			ok.tooltip_text = "Keep this move and end the unit's turn (also happens when you select something else)"
 			ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ok.pressed.connect(func(): game.confirm_unit())
+			ok.set_meta("fallback", true)
 			row.add_child(ok)
 		elif stay != null:
 			var ok := Ui.button("Confirm")
 			ok.tooltip_text = "Stay on this tile and end the unit's turn (or click the unit's tile again)"
 			ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ok.pressed.connect(func(): game.stay_unit())
+			ok.set_meta("fallback", true)
 			row.add_child(ok)
 		if acts.can_undo:
 			var undo := Ui.button("Undo Move")
 			undo.tooltip_text = "Take the move back; the unit can move again"
 			undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			undo.pressed.connect(func(): game.undo_move())
+			undo.set_meta("fallback", true)
 			row.add_child(undo)
 		side_box.add_child(row)
 	var hints := PackedStringArray()

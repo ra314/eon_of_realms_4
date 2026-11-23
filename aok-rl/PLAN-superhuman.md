@@ -37,7 +37,25 @@ The user has already beaten the in-game model once (Arabia) and expects to win, 
 
 Exit: `REVIEW.md` written, and Phase 1's order confirmed or changed from it.
 
-Progress: game 1 (Germania, 2026-11-23) reviewed in `aok-rl/human-games/REVIEW.md`: the user won easily. The model fed villagers to a militia camped by its Town Center, opened weakly, and hid its last unit (survival bonus). The replay tool is `aok-rl/examples/replay_dump.rs`. Games 2 and 3 to come.
+Progress: game 1 (Germania, 2026-11-23) reviewed in `aok-rl/human-games/REVIEW.md`: the user won easily. The model fed villagers to a militia camped by its Town Center, opened weakly, and hid its last unit (survival bonus). The replay tool is `aok-rl/examples/replay_dump.rs`. The user judged economy the main cause and called one game sufficient (2026-11-23): Phase 0 is closed; counted human games resume once the model is competitive.
+
+### Economy measurement (2026-11-24)
+
+`python -m aokrl.economy` (the env's per-round trace, `Outcome.trace`): Dark Age conquest, fog off, all 24 model 1 maps, 96 games each, means at the start of each day. Raw: `runs/economy/`.
+
+| Income at day | 5 | 10 | 15 | 20 | Villagers at day 10 / 20 |
+|---|---|---|---|---|---|
+| The user (Germania, game 1) | 550 | 1,300 | 2,100 | 2,100 | 4 / 4 |
+| Model 2002 vs Ave Hard | 258 | 771 | 1,533 | 2,530 | 5.0 / 9.4 |
+| Model 2002 vs Attila Hard, Turtle Hard | ~240 | ~730 | ~1,480 | ~2,500 | ~4.9 / ~9.2 |
+| Ave Hard vs Ave Hard (scripted) | 141 | 289 | 456 | 687 | 2.1 / 2.3 |
+| The scripted AIs as the model's opponents | ~120 | ~240 | ~330–490 | ~430–650 | 1.8 / 1.7 |
+
+Findings:
+- **The scripted AIs barely build an economy:** about 2 Villagers all game (`villagers_per_town: 2`, and the unit-cap rule `min(unit_cap / 3, 3)`), income a quarter of the model's by day 20. The model out-builds every scripted opponent 3–5×, so nothing in training ever punished its slow start: it wins 85–93% of these games anyway.
+- **The model opens at half the user's pace** (day 5: ~250 vs 550; day 10: ~750 vs 1,300), then grows well (day 20 above the user's flat 2,100, which the user stopped growing once winning).
+- A booming scripted variant (villagers_per_town 6, max_villagers 20, towns_wanted 4) reached only 3 Villagers and the same income: the scripted AI's economy is capped by its unit-cap rule and build priorities too. Making a strong economic opponent means reworking the shipped AI (`aok-engine/src/ai/strategy.rs`, `economy.rs`), a game change left for the user to decide; reverted.
+- So economic pressure in training can only come from self-play and the snapshot pool today. A league exploiter (Phase 4) or a reworked scripted AI is the way to add it.
 
 - **Human games.** The user (and any other strong players) plays fixed checkpoints on standard settings, seats swapped. Use a sequential test, not a fixed count: stop once the result is clear (see "Why human games" below). Record every game: checkpoint, map, settings, seat, result, and anything the model did badly.
 - **Exploit probes.** Try to break the model on purpose: stalling, walls, relics, odd openings, rushes. A Claude seat through the eon MCP tools can also probe, playing fair from its own view.
@@ -53,6 +71,10 @@ Progress: game 1 (Germania, 2026-11-23) reviewed in `aok-rl/human-games/REVIEW.m
 ## Phase 1: fix the learning signal (1–2 weeks, same network)
 
 Start from `runs/saved/model1-lowlr2-u00075-elo2002.pt` on the model 1 benchmark.
+
+Implemented 2026-11-24 (commit 87daa33): item 1 as `ppo --critic-full` (env `critic_full`: the separate critic's input is the true state, every tile visible, every unit in it; the policy's input is unchanged), item 2 as `ppo --turn-gae`. Item 3 partly: `--survival-reward 0`. Runs:
+
+- `runs/model1-fullcritic` (started 2026-11-24 00:01): model 1's last recipe (model1-lowlr2) from 2002 with `--critic-full`, `--survival-reward 0` (was 0.25), lr 5e-6 (was 2.5e-6), critic warm-up 10 from model1-lowlr2's critic, 2002 added to the pool and the references. Results below as they come.
 
 1. **Full-information critic.** The separate critic sees the true state of both players; the policy keeps its fogged belief-state view. The Polytopia self-play bot calls this its largest single gain. Fair, because the critic is not used at play time. Needs a true-state observation from the env alongside the belief one.
 2. **Per-game-turn discounting.** GAE over game turns (gamma ~0.99, λ ~0.95 per turn) instead of per decision, since one turn holds tens to hundreds of decisions. Replaces tuning gamma per map length (0.999 vs 0.9999).

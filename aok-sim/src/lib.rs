@@ -416,6 +416,7 @@ pub fn parse_seat(s: &str, default_civ: CivId) -> Result<Seat, String> {
         "attila" => AiPersonality::Attila,
         "turtle" => AiPersonality::Turtle,
         "ave" => AiPersonality::Ave,
+        "boomer" => AiPersonality::Boomer,
         other => return Err(format!("unknown personality {other}")),
     };
     let difficulty = match parts.next().map(|d| d.to_ascii_lowercase()) {

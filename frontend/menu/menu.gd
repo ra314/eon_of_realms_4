@@ -357,7 +357,7 @@ const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Mediu
 ## The CONTROLLERS entry for a seat Claude plays through Claude Code (ARCHITECTURE.md §14.13): a
 ## human seat to the engine, served to Claude Code while the match runs.
 const CLAUDE := 4
-const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Attila"], ["Turtle (defensive)", "Turtle"]]
+const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Attila"], ["Turtle (defensive)", "Turtle"], ["Boomer (economic)", "Boomer"]]
 ## AI cheat presets: [label, income bonus, unit cap bonus] (REQUIREMENTS.md §13.3).
 const CHEATS := [["No cheats", 0, 0], ["Cheats: mild", 50, 2], ["Cheats: strong", 150, 5], ["Cheats: brutal", 300, 10]]
 

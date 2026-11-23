@@ -18,17 +18,11 @@ use crate::systems::building::{
 };
 use crate::systems::movement::{effective_speed, reachable_paths};
 use crate::systems::research::{can_advance, can_research, techs_of_current_age};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// Kept after a research, on top of the Age Up reserve, so building and training go on.
-const RESEARCH_BUFFER: u32 = 300;
 /// Kept after buying a wall level outside a defence.
 const WALLS_BUFFER: u32 = 600;
-/// A trade happens when one resource exceeds the other by this much after paying.
-const TRADE_GAP: u32 = 800;
-/// Resource tiles this close to an own Town Center are worth building on.
-const WORK_RADIUS: u32 = 7;
 /// A Villager this far from home with nothing to build walks back.
 const WANDER_RADIUS: u32 = 6;
 /// A Villager whose tile risks more than this share of its worth falls back home.
@@ -39,6 +33,9 @@ const VILLAGER_FLEE_RISK: f32 = 0.5;
 pub struct Claims {
     tiles: BTreeSet<TilePos>,
     kinds: BTreeSet<BuildingKind>,
+    /// With `Plan::assign_builders`: the task index each Villager was given this turn, made
+    /// at the first Villager's call.
+    assigned: Option<BTreeMap<UnitId, usize>>,
 }
 
 /// Kinds the AI builds any number of; it keeps one of every other kind, and starts at most
@@ -78,6 +75,7 @@ pub fn turn_start_command(
     data: &GameData,
     player: PlayerId,
     plan: &Plan,
+    w: &StrategyWeights,
 ) -> Option<Command> {
     let p = belief.player(player);
     if p.pending_research.is_none()
@@ -87,14 +85,14 @@ pub fn turn_start_command(
         return Some(Command::BeginAgeAdvance);
     }
     if p.pending_research.is_none()
-        && let Some(cmd) = research_command(belief, data, player, plan)
+        && let Some(cmd) = research_command(belief, data, player, plan, w)
     {
         return Some(cmd);
     }
     if let Some(cmd) = walls_command(belief, player, plan) {
         return Some(cmd);
     }
-    trade_command(belief, data, player)
+    trade_command(belief, data, player, u32::from(w.expansion.trade_gap))
 }
 
 /// The next wall level for an own Town Center (walls option): at once when defending home,
@@ -132,6 +130,7 @@ fn research_command(
     data: &GameData,
     player: PlayerId,
     plan: &Plan,
+    w: &StrategyWeights,
 ) -> Option<Command> {
     let p = belief.player(player);
     let has_tc = belief
@@ -157,8 +156,8 @@ fn research_command(
             }
             let cost = effective_cost(belief, data, player, &CostKind::Research(t.id));
             let buffered = ResourceCost {
-                food: cost.food + RESEARCH_BUFFER,
-                gold: cost.gold + RESEARCH_BUFFER,
+                food: cost.food + u32::from(w.expansion.research_buffer),
+                gold: cost.gold + u32::from(w.expansion.research_buffer),
             };
             if !covers(have, buffered) {
                 continue;
@@ -198,16 +197,21 @@ fn research_worth(t: &TechRecord, counts_toward_age_up: bool) -> f32 {
     s
 }
 
-fn trade_command(belief: &GameState, data: &GameData, player: PlayerId) -> Option<Command> {
+fn trade_command(
+    belief: &GameState,
+    data: &GameData,
+    player: PlayerId,
+    gap: u32,
+) -> Option<Command> {
     let p = belief.player(player);
     let price = trade_price(belief, data, player);
     // Balance the two: most units cost mainly food, most buildings both.
-    if p.gold >= price && p.gold - price >= p.food + 100 + TRADE_GAP {
+    if p.gold >= price && p.gold - price >= p.food + 100 + gap {
         return Some(Command::TradeResources {
             receive: Resource::Food,
         });
     }
-    if p.food >= price && p.food - price >= p.gold + 100 + TRADE_GAP {
+    if p.food >= price && p.food - price >= p.gold + 100 + gap {
         return Some(Command::TradeResources {
             receive: Resource::Gold,
         });
@@ -236,6 +240,7 @@ pub fn build_tasks(
         .map(|b| b.pos)
         .collect();
     let tcs = count(BuildingKind::TownCenter);
+    let e = &w.expansion;
     let mut tasks = Vec::new();
     // Adds the task if the site is valid; says whether it did.
     let mut add = |kind: BuildingKind, tile: TilePos, priority: i32| {
@@ -267,22 +272,31 @@ pub fn build_tasks(
     let near_town = |t: TilePos| {
         working_tcs
             .iter()
-            .any(|c| belief.map.manhattan(*c, t) <= WORK_RADIUS)
+            .any(|c| belief.map.manhattan(*c, t) <= u32::from(e.work_radius))
     };
 
     // Income raises the unit cap (REQUIREMENTS.md §5.7): every Mill, Mine and Farm near an own
     // town is worth building. The first Mill and Mine come before anything else.
     let (mills, mines) = (count(BuildingKind::Mill), count(BuildingKind::Mine));
+    let (mill_p, mine_p) = (i32::from(e.mill_priority), i32::from(e.mine_priority));
     for (&tile, kind) in &belief.map.resource_tiles {
         if !near_town(tile) {
             continue;
         }
         match kind {
             ResourceTileKind::Wheat => {
-                add(BuildingKind::Mill, tile, if mills == 0 { 80 } else { 58 });
+                add(
+                    BuildingKind::Mill,
+                    tile,
+                    if mills == 0 { 80 } else { mill_p },
+                );
             }
             ResourceTileKind::GoldDeposit => {
-                add(BuildingKind::Mine, tile, if mines == 0 { 78 } else { 62 });
+                add(
+                    BuildingKind::Mine,
+                    tile,
+                    if mines == 0 { 78 } else { mine_p },
+                );
             }
         }
     }
@@ -291,7 +305,7 @@ pub fn build_tasks(
         .filter(|b| b.kind == BuildingKind::Mill && b.is_complete)
     {
         for n in belief.map.cardinal_neighbours(m.pos) {
-            add(BuildingKind::Farm, n, 55);
+            add(BuildingKind::Farm, n, i32::from(e.farm_priority));
         }
     }
     // Town buildings on the cardinals of own completed TCs, one of each kind.
@@ -306,8 +320,10 @@ pub fn build_tasks(
         (BuildingKind::Church, 25),
     ];
     let rich_now = rich(p.food, p.gold);
+    let eco = count(BuildingKind::Mill) + count(BuildingKind::Mine) + count(BuildingKind::Farm);
+    let town_waits = eco < u32::from(e.eco_before_town) && plan.posture != Posture::Defend;
     for (kind, base) in town {
-        if !available(kind) || count(kind) > 0 {
+        if !available(kind) || count(kind) > 0 || town_waits {
             continue;
         }
         // Techs of the current age only this building offers: they gate the next Age Up.
@@ -449,6 +465,74 @@ fn rich(food: u32, gold: u32) -> bool {
     food >= 2000 && gold >= 1500
 }
 
+/// A Villager's wish for a task: its priority, less the walk.
+fn task_score(belief: &GameState, pos: TilePos, t: &Task) -> i64 {
+    i64::from(t.priority) * 10 - i64::from(belief.map.manhattan(pos, t.tile)) * 3
+}
+
+/// Gives each free Villager at most one task, best (Villager, task) pairs first, no two on
+/// the same tiles or on the same one-of-a-kind building.
+fn assign_builders(
+    belief: &GameState,
+    data: &GameData,
+    player: PlayerId,
+    plan: &Plan,
+    tasks: &[Task],
+) -> BTreeMap<UnitId, usize> {
+    let have = spendable(belief, player, plan.reserve);
+    let first_tc = !belief
+        .buildings
+        .values()
+        .any(|b| b.owner == player && b.kind == BuildingKind::TownCenter);
+    let villagers: Vec<(UnitId, TilePos)> = belief
+        .units
+        .values()
+        .filter(|u| u.owner == player && data.units[&u.kind].abilities.contains(Ability::Build))
+        .filter_map(|u| u.pos.map(|p| (u.id, p)))
+        .filter(|(_, p)| {
+            !belief
+                .building_at(*p)
+                .is_some_and(|b| b.owner == player && !b.is_complete)
+        })
+        .collect();
+    let mut pairs: Vec<(i64, UnitId, usize)> = Vec::new();
+    for (i, t) in tasks.iter().enumerate() {
+        let cost = effective_cost(belief, data, player, &CostKind::Build(t.kind));
+        if !covers(have, cost) && !(first_tc && t.kind == BuildingKind::TownCenter) {
+            continue;
+        }
+        for (id, pos) in &villagers {
+            pairs.push((task_score(belief, *pos, t), *id, i));
+        }
+    }
+    pairs.sort_by_key(|(s, id, i)| (std::cmp::Reverse(*s), *id, *i));
+    let mut out = BTreeMap::new();
+    let mut tiles: BTreeSet<TilePos> = BTreeSet::new();
+    let mut kinds: BTreeSet<BuildingKind> = BTreeSet::new();
+    for (_, id, i) in pairs {
+        if out.contains_key(&id) {
+            continue;
+        }
+        let t = &tasks[i];
+        let footprint = task_tiles(belief, data, t);
+        if footprint.iter().any(|x| tiles.contains(x)) || kinds.contains(&t.kind) {
+            continue;
+        }
+        if footprint
+            .iter()
+            .any(|x| belief.unit_at(*x).is_some_and(|o| o.id != id))
+        {
+            continue;
+        }
+        tiles.extend(footprint);
+        if !repeatable(t.kind) {
+            kinds.insert(t.kind);
+        }
+        out.insert(id, i);
+    }
+    out
+}
+
 /// A Villager's commands this turn (at most a move and a build), claiming its site in `claims`.
 #[allow(clippy::too_many_arguments)]
 pub fn villager_commands(
@@ -484,8 +568,22 @@ pub fn villager_commands(
         .buildings
         .values()
         .any(|b| b.owner == player && b.kind == BuildingKind::TownCenter);
+    if plan.assign_builders && claims.assigned.is_none() {
+        claims.assigned = Some(assign_builders(belief, data, player, plan, tasks));
+    }
+    let given = claims
+        .assigned
+        .as_ref()
+        .and_then(|a| a.get(&unit))
+        .map(|&i| &tasks[i]);
+    // With assignments, a Villager considers only its own task (none: nothing was left for it).
+    let candidates: Vec<&Task> = if plan.assign_builders {
+        given.into_iter().collect()
+    } else {
+        tasks.iter().collect()
+    };
     let mut best: Option<(i64, &Task)> = None;
-    for t in tasks {
+    for t in candidates {
         let tiles = task_tiles(belief, data, t);
         if tiles.iter().any(|x| claims.tiles.contains(x)) || claims.kinds.contains(&t.kind) {
             continue;
@@ -501,7 +599,7 @@ pub fn villager_commands(
         if !covers(have, cost) && !(first_tc && t.kind == BuildingKind::TownCenter) {
             continue;
         }
-        let score = i64::from(t.priority) * 10 - i64::from(belief.map.manhattan(pos, t.tile)) * 3;
+        let score = task_score(belief, pos, t);
         if best.is_none_or(|(s, _)| score > s) {
             best = Some((score, t));
         }

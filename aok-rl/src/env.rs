@@ -287,6 +287,7 @@ fn personality(s: &str) -> Result<AiPersonality, String> {
         "attila" => Ok(AiPersonality::Attila),
         "turtle" => Ok(AiPersonality::Turtle),
         "ave" => Ok(AiPersonality::Ave),
+        "boomer" => Ok(AiPersonality::Boomer),
         other => Err(format!("unknown personality {other}")),
     }
 }

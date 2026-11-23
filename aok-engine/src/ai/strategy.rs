@@ -46,6 +46,8 @@ pub struct Plan {
     pub reserve: ResourceCost,
     /// Town Center sites, best first.
     pub town_sites: Vec<TilePos>,
+    /// Build tasks go to the best-placed Villager (`ExpansionWeights::assign_builders`).
+    pub assign_builders: bool,
 }
 
 pub fn make_plan(
@@ -135,7 +137,10 @@ pub fn make_plan(
     // Villagers build; the army fights. As the unit cap fills, Villagers make room.
     let villagers_wanted = (own_tcs.len().max(1) as u32 * u32::from(w.villagers_per_town))
         .min(u32::from(w.max_villagers))
-        .min((p.unit_cap / 3).max(3));
+        .min(
+            (p.unit_cap / u32::from(w.expansion.villager_cap_div.max(1)))
+                .max(u32::from(w.expansion.villager_floor)),
+        );
 
     let reserve = data
         .age_advance_from(p.age)
@@ -149,7 +154,7 @@ pub fn make_plan(
         })
         .unwrap_or_default();
 
-    let town_sites = town_sites(belief, data, player, home);
+    let town_sites = town_sites(belief, data, player, home, w.expansion.town_distance_weight);
     Plan {
         posture,
         home,
@@ -158,6 +163,7 @@ pub fn make_plan(
         villagers_wanted,
         reserve,
         town_sites,
+        assign_builders: w.expansion.assign_builders,
     }
 }
 
@@ -263,6 +269,7 @@ pub fn town_sites(
     data: &GameData,
     player: PlayerId,
     home: Option<TilePos>,
+    later_distance_weight: u8,
 ) -> Vec<TilePos> {
     let tcs: Vec<TilePos> = belief
         .buildings
@@ -315,7 +322,11 @@ pub fn town_sites(
                 .sum();
             let near = home.map_or(0, |h| i64::from(belief.map.manhattan(h, p)));
             // A first TC belongs where the units are; later ones may go farther for resources.
-            let distance_weight = if has_own_tc { 2 } else { 6 };
+            let distance_weight = if has_own_tc {
+                i64::from(later_distance_weight)
+            } else {
+                6
+            };
             sites.push((worth - near * distance_weight, p));
         }
     }

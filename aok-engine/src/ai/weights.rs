@@ -51,6 +51,56 @@ pub struct StrategyWeights {
     pub progress: f32,
     /// Worth bonus for a battle that kills its target, per 100 of the target's worth.
     pub kill_bonus: f32,
+    /// How far and how hard the economy grows; the defaults are the original personalities'.
+    #[serde(default)]
+    pub expansion: ExpansionWeights,
+}
+
+/// The economy's reach and its limits (the Boomer personality loosens them).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExpansionWeights {
+    /// Resource tiles this close to an own Town Center are worth a Mill or Mine.
+    pub work_radius: u8,
+    /// Villagers are kept to at most the unit cap divided by this, and at least `villager_floor`
+    /// may be wanted whatever the cap: the army needs the rest of the cap.
+    pub villager_cap_div: u8,
+    pub villager_floor: u8,
+    /// Food and gold kept after a research, on top of the Age Up reserve, so building and
+    /// training go on.
+    pub research_buffer: u16,
+    /// A later Town Center site's score loses this much per tile from home.
+    pub town_distance_weight: u8,
+    /// Priority of a Mill or Mine after the first (the first: 80 / 78) and of a Farm.
+    pub mill_priority: u8,
+    pub mine_priority: u8,
+    pub farm_priority: u8,
+    /// Each build task goes to the Villager that scores it best (nearest, as a rule), all
+    /// Villagers at once, instead of to whichever Villager moves first.
+    pub assign_builders: bool,
+    /// Town buildings (Barracks, Blacksmith and the rest) wait until this many Mills, Mines and
+    /// Farms stand, unless the AI is defending.
+    pub eco_before_town: u8,
+    /// A trade happens when one resource exceeds the other by this much after paying.
+    pub trade_gap: u16,
+}
+
+impl Default for ExpansionWeights {
+    fn default() -> Self {
+        Self {
+            work_radius: 7,
+            villager_cap_div: 3,
+            villager_floor: 3,
+            research_buffer: 300,
+            town_distance_weight: 2,
+            mill_priority: 58,
+            mine_priority: 62,
+            farm_priority: 55,
+            assign_builders: false,
+            eco_before_town: 0,
+            trade_gap: 800,
+        }
+    }
 }
 
 /// How much and how well the AI searches (§14.8, §14.11).
@@ -111,6 +161,7 @@ impl AiData {
             AiPersonality::Attila,
             AiPersonality::Turtle,
             AiPersonality::Ave,
+            AiPersonality::Boomer,
         ] {
             if !personalities.contains_key(&p) {
                 return Err(AiDataError::Missing(format!("{p:?}")));

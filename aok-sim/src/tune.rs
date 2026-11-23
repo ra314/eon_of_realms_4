@@ -122,6 +122,7 @@ fn fields(w: &mut AiWeights, groups: Groups) -> Vec<Field<'_>> {
         ability_worth,
         progress,
         kill_bonus,
+        expansion: _,
     } = strategy;
     let mut out = Vec::new();
     if groups.eval {
@@ -854,6 +855,7 @@ fn parse_personality(s: &str) -> Result<AiPersonality, String> {
         "attila" => Ok(AiPersonality::Attila),
         "turtle" => Ok(AiPersonality::Turtle),
         "ave" => Ok(AiPersonality::Ave),
+        "boomer" => Ok(AiPersonality::Boomer),
         other => Err(format!("unknown personality {other}")),
     }
 }

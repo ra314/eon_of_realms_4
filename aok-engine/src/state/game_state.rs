@@ -182,6 +182,9 @@ pub enum AiPersonality {
     Attila,
     Turtle,
     Ave,
+    /// Grows its economy first and far (more Villagers, Town Centers and resource sites);
+    /// an economic sparring partner for the RL model (aok-rl/PLAN-superhuman.md).
+    Boomer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

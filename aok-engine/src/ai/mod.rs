@@ -184,7 +184,13 @@ impl AiPlayer {
                     let turn = self.turn.as_mut().expect("started above");
                     let cmd = (turn.start_commands <= MAX_START_COMMANDS && diligent)
                         .then(|| {
-                            economy::turn_start_command(&belief, data, self.player, &turn.plan)
+                            economy::turn_start_command(
+                                &belief,
+                                data,
+                                self.player,
+                                &turn.plan,
+                                &self.weights.strategy,
+                            )
                         })
                         .flatten();
                     match cmd {

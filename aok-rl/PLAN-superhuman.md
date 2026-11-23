@@ -37,6 +37,8 @@ The user has already beaten the in-game model once (Arabia) and expects to win, 
 
 Exit: `REVIEW.md` written, and Phase 1's order confirmed or changed from it.
 
+Progress: game 1 (Germania, 2026-11-23) reviewed in `aok-rl/human-games/REVIEW.md`: the user won easily. The model fed villagers to a militia camped by its Town Center, opened weakly, and hid its last unit (survival bonus). The replay tool is `aok-rl/examples/replay_dump.rs`. Games 2 and 3 to come.
+
 - **Human games.** The user (and any other strong players) plays fixed checkpoints on standard settings, seats swapped. Use a sequential test, not a fixed count: stop once the result is clear (see "Why human games" below). Record every game: checkpoint, map, settings, seat, result, and anything the model did badly.
 - **Exploit probes.** Try to break the model on purpose: stalling, walls, relics, odd openings, rushes. A Claude seat through the eon MCP tools can also probe, playing fair from its own view.
 - Keep the current benchmark (stratified, paired, joint-rated) as the fast inner loop.

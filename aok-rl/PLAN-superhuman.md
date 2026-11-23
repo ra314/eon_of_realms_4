@@ -75,6 +75,7 @@ Start from `runs/saved/model1-lowlr2-u00075-elo2002.pt` on the model 1 benchmark
 Implemented 2026-11-24 (commit 87daa33): item 1 as `ppo --critic-full` (env `critic_full`: the separate critic's input is the true state, every tile visible, every unit in it; the policy's input is unchanged), item 2 as `ppo --turn-gae`. Item 3 partly: `--survival-reward 0`. Runs:
 
 - `runs/model1-fullcritic` (started 2026-11-24 00:01): model 1's last recipe (model1-lowlr2) from 2002 with `--critic-full`, `--survival-reward 0` (was 0.25), lr 5e-6 (was 2.5e-6), critic warm-up 10 from model1-lowlr2's critic, 2002 added to the pool and the references. Results below as they come.
+  - Baseline (this run's rating of 2002): 1973 ± 24. Update 25: 2009; update 50: 1982 (± 24 each). Critic explained variance 0.8–0.99 on its own training data from the start; the learning pass costs ~31 s per update instead of ~19 s (the critic's second, full-state pass).
 
 1. **Full-information critic.** The separate critic sees the true state of both players; the policy keeps its fogged belief-state view. The Polytopia self-play bot calls this its largest single gain. Fair, because the critic is not used at play time. Needs a true-state observation from the env alongside the belief one.
 2. **Per-game-turn discounting.** GAE over game turns (gamma ~0.99, λ ~0.95 per turn) instead of per decision, since one turn holds tens to hundreds of decisions. Replaces tuning gamma per map length (0.999 vs 0.9999).

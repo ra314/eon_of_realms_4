@@ -25,6 +25,18 @@ The three problems:
 
 ## Phase 0: define "superhuman" (1–2 days, alongside Phase 1)
 
+### First step: three observed games (agreed 2026-11-23)
+
+The user has already beaten the in-game model once (Arabia) and expects to win, so no counted test yet: counting games starts once the model is competitive. Instead, the user plays **3 games** against the strongest shipped model 1 checkpoint, and Claude reviews them and writes its own conclusions.
+
+1. **Settings:** 1v1 full games on legacy maps (model 1's domain). Suggested: one short map (Arabia or Germania), one mid-size and one long map (e.g. Corner Kingdoms), so the review covers the short-map and long-map behaviour the diagnostics flagged. Note the age, victory, fog and other options of each.
+2. **Files:** each match autosaves its whole action log every turn to `user://autosaves/<map>_<date-time>.aok` (`frontend/session.gd`), with a `.claude.json` beside it. That folder is outside the repository, so the user copies the three `.aok` files (and their `.claude.json`) into `aok-rl/human-games/`. Claude does not read outside the repository.
+3. **The user's notes (optional, short):** per game, how it was won and anything the model did that looked wrong.
+4. **Claude's review tool (to build):** a replay summariser that decodes the `.aok` (`aok_engine::serial::decode` of the `ActionLog`), replays it and writes, per round and per side: units by kind, buildings, food / gold / income, score categories, techs and age, battles (attacker, defender, result, preview vs outcome), and the RL seat's own value estimate (win probability) and top action probabilities at its decisions. Plus a few screenshots of key rounds through the game's Watch Replay (Godot binary, see memory).
+5. **Write-up:** `aok-rl/human-games/REVIEW.md`: per game, when the result was decided and why; the model's mistakes, grouped (economy, army composition, attacks it took or refused, defence, finishing a won game, fog / scouting); where its value estimate was wrong (it thought it was winning while losing, or the reverse). Then **which phases and items they point to**, re-ranking Phase 1 if needed (for example, undefended rushes → mid-game starts from rush positions; can't finish → reward; wrong value → critic).
+
+Exit: `REVIEW.md` written, and Phase 1's order confirmed or changed from it.
+
 - **Human games.** The user (and any other strong players) plays fixed checkpoints on standard settings, seats swapped. Use a sequential test, not a fixed count: stop once the result is clear (see "Why human games" below). Record every game: checkpoint, map, settings, seat, result, and anything the model did badly.
 - **Exploit probes.** Try to break the model on purpose: stalling, walls, relics, odd openings, rushes. A Claude seat through the eon MCP tools can also probe, playing fair from its own view.
 - Keep the current benchmark (stratified, paired, joint-rated) as the fast inner loop.
@@ -69,7 +81,7 @@ Exit test: beats 2002 head to head at equal training time, with at least 3× the
 
 ## Decisions still open (the user's)
 
-1. Will the user play rated human games, or do we rely on scripted Elo plus Claude-seat probes?
+1. ~~Will the user play rated human games?~~ Decided 2026-11-23: 3 observed games first (Phase 0, first step); counted games only once the model is competitive.
 2. Is the new network (Phase 2) on the table now, or only after Phase 1 shows what the current one has left?
 
 ## Sources

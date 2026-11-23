@@ -1,5 +1,7 @@
 # Handoff: RL training state (2026-10-31 15:00 AEDT)
 
+**Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
+
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 
     /home/ra141/All/Creative Work/Programming/Godot Games/Eon of Realms/Eon of Realms 4

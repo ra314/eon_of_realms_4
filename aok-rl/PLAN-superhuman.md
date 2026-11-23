@@ -1,0 +1,81 @@
+# Plan: a superhuman Eon of Realms model (2026-11-23)
+
+The goal: an RL model that beats strong humans at Eon of Realms. It does not have to be today's network. This plan follows the three-model work in `HANDOFF.md` (model 1 done at 2002, model 2 at Agincourt 2026 / Hastings 2265 / Hannibal camp 2125 on the joint scale) and uses lessons from other strategy-game RL, listed at the end.
+
+**Status: not started.** Nothing below has been run yet. Each phase has an exit test; record results under it as they come in.
+
+## Where we stand
+
+| Fact | Number | Source |
+|---|---|---|
+| Policy size | 1.03M params (64 channels × 8 residual blocks, global pooling in blocks 2 and 5; conv trunk is 60% of it) | `runs/saved/model1-lowlr2-u00075-elo2002.pt` |
+| Separate critic | 0.44M params (32 × 4) | `runs/model1-gamma/train/critic-last.pt` |
+| Throughput | ~540 decisions/s (12.2k per 22.5 s update at 96 envs), ~47M/day; learning is ~80% of the cost | `HANDOFF.md`, speed notes 2026-11-02 |
+| Critic quality | explains 2–4% of mid-game outcomes on long maps (before the separate critic) | `HANDOFF.md`, model 1 diagnostics |
+| What gained Elo | separate critic, gamma 0.9999, less score shaping, low lr league | `HANDOFF.md` |
+| Engine support | `env.snapshot()` / `restore()` exist (`aok-rl/src/env.rs`, `vec_env.rs`, `python.rs`) | code |
+
+For comparison, the Polytopia self-play champion (0.52M params) trained on 7.7B samples at ~120k samples/s: roughly 200× our data rate.
+
+The three problems:
+
+1. **Weak learning signal.** The critic knows little about long games, so the advantages are mostly noise and short-term shaping.
+2. **Little data.** Per-decision cost is dominated by the conv trunk's learning pass on ROCm (MIOpen im2col fallback).
+3. **No search, no human measure.** Strong game AIs search at play time, and our Elo is measured only against scripted AIs (Ave Hard = 1500).
+
+## Phase 0: define "superhuman" (1–2 days, alongside Phase 1)
+
+- **Human games.** The user (and any other strong players) plays fixed checkpoints on standard settings, seats swapped. Use a sequential test, not a fixed count: stop once the result is clear (see "Why human games" below). Record every game: checkpoint, map, settings, seat, result, and anything the model did badly.
+- **Exploit probes.** Try to break the model on purpose: stalling, walls, relics, odd openings, rushes. A Claude seat through the eon MCP tools can also probe, playing fair from its own view.
+- Keep the current benchmark (stratified, paired, joint-rated) as the fast inner loop.
+
+### Why human games
+
+- The scripted-AI Elo has no anchor to human skill. 2000 means "beats Ave Hard about 95% of the time", which says nothing about a person.
+- Humans lose to bots in different ways than scripted AIs do: they find one exploit and repeat it. Elo against a fixed pool hides such holes; human play exposes them.
+- The count is about statistics, not ceremony. Win rates over few games are noisy: 7 wins in 10 is consistent with a true rate anywhere from about 35% to 93%. A sequential rule keeps it short: if the model wins the first 6 in a row, that is already strong evidence (p ≈ 0.016 against a coin flip). Closer results need more: telling a 75% model from a 50% one reliably takes 20 to 30 games.
+- Qualitative notes from even a few losses are worth more than the count: each loss shows a hole to train against (Phase 4 exploiters, scenario starts).
+
+## Phase 1: fix the learning signal (1–2 weeks, same network)
+
+Start from `runs/saved/model1-lowlr2-u00075-elo2002.pt` on the model 1 benchmark.
+
+1. **Full-information critic.** The separate critic sees the true state of both players; the policy keeps its fogged belief-state view. The Polytopia self-play bot calls this its largest single gain. Fair, because the critic is not used at play time. Needs a true-state observation from the env alongside the belief one.
+2. **Per-game-turn discounting.** GAE over game turns (gamma ~0.99, λ ~0.95 per turn) instead of per decision, since one turn holds tens to hundreds of decisions. Replaces tuning gamma per map length (0.999 vs 0.9999).
+3. **Result-dominated reward.** A draw or round-limit game pays 0 or less (today a draw nets about +0.13, a loss −0.47 via the survival bonus). Drop the score potential, or replace it with a learned win-probability potential: the in-game score misleads (Freeciv "scoreboard trap": the higher-score position is the worse one in 26% of pairs).
+4. **Mid-game starts.** Use `snapshot()` / `restore()` to start a share of episodes from stored positions of past games, late ones first, then earlier (reverse curriculum). More labelled game endings per hour on long maps, where the critic is weakest.
+
+Exit test: paired +50 or more on the model 1 benchmark, and long-map critic explained variance (against the real return) above 0.3.
+
+## Phase 2: throughput (2–3 weeks, a new network)
+
+- **Entity transformer** instead of the 32×32 CNN: one token per unit and building plus a few coarse map tokens; keep the pointer-style action scorer. Removes the conv backward pass (78% of GPU time) and the `obs_size` limit (Bastion 51×57 does not fit today). Target: 5× decisions per second.
+- **Cheaper passes:** try bf16 autocast (untested on the RX 7800 XT under ROCm), one epoch over fresh data instead of three.
+- **Bootstrap** by distilling the current best model's play into the new network, then PPO. Keeps today's strength.
+
+Exit test: beats 2002 head to head at equal training time, with at least 3× the decisions per hour.
+
+## Phase 3: search at play time (2–4 weeks)
+
+- **Turn-level search:** sample N candidate full turns from the policy (greedy plus N−1 samples), play the opponent's reply with the policy, score with the value head, play the best. Polytopia: +50 Elo from 16 candidates. Our battles are deterministic with an exact preview, so it may pay more here.
+- **Fog:** search only on a world built from the seat's belief state (hidden units guessed or left out), never the true state. First check whether the engine can build a game from a belief state (the scripted AI's planner, ARCHITECTURE.md §14.3).
+- The game can afford seconds per turn for this.
+
+## Phase 4: search-improved training and robustness (ongoing)
+
+- **Expert iteration:** train the policy toward the moves search chose (AlphaZero-style). More sample-efficient than PPO at our data volume.
+- **League with exploiters:** agents trained only to beat the current main model (AlphaStar-style); what they find stays in the pool. Add human-found exploits as scenario starts.
+- **One generalist model** over legacy, set-piece and generated maps, River Valleys seed 27102 still held out. A Polytopia model strong on its training boards lost on other map families.
+
+## Decisions still open (the user's)
+
+1. Will the user play rated human games, or do we rely on scripted Elo plus Claude-seat probes?
+2. Is the new network (Phase 2) on the table now, or only after Phase 1 shows what the current one has left?
+
+## Sources
+
+- Polytopia self-play PPO (full-information critic, per-turn GAE, turn search, round cap = loss): https://github.com/kevinz917/superhuman-polytopia-bot
+- Polytopia BC + self-play transformer (seat-swap evaluation bug): https://github.com/bengreff/polytopia
+- Freeciv scoreboard trap, reverse curriculum from saved states: https://arxiv.org/html/2610.41264
+- CivRealm (PPO on Freeciv: myopic play, shortcut learning): https://arxiv.org/pdf/2401.10568
+- Tribes and Stratega: no published RL training results found (search-based work only).

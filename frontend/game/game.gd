@@ -43,6 +43,8 @@ var busy := false
 var ai_running := false
 ## True while a Claude seat plays its turn (ARCHITECTURE.md §14.13).
 var claude_running := false
+## The match's end has been autosaved (a win mid-turn ends it before any turn passes).
+var _end_saved := false
 
 ## The selection: {"unit": id} or {"building": id}, with the engine's actions for it.
 var selection := {}
@@ -160,6 +162,9 @@ func refresh() -> void:
 		_reselect()
 	ui_event.emit("refreshed", {})
 	if view.outcome != null:
+		if not _end_saved:
+			_end_saved = true
+			Session.autosave()
 		hud.show_results(view.outcome)
 
 

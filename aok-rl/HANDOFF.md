@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Running (2026-11-24 00:01, Claude, overnight on the user's go-ahead):** `runs/model1-fullcritic`, PLAN-superhuman Phase 1 (full-information critic, no survival bonus) from model 1's 2002, driver deadline 10 h. Started from `runs/` with `nohup ../.venv/bin/python -u drivers/driver.py 10 "$PWD/model1-fullcritic" >> model1-fullcritic/driver.log 2>&1 &`. Stop it as in "Stopping" below (driver first, then its `aokrl` child). Results go in PLAN-superhuman.md under Phase 1.
+**Running (2026-11-24 08:40, Claude, on the user's overnight go-ahead):** `runs/model1-turngae`, PLAN-superhuman Phase 1 item 2 (per-turn GAE) from model1-fullcritic u100 (that run was flat at ~1985 and stopped). Started from `runs/` with `nohup ../.venv/bin/python -u drivers/driver.py 10 "$PWD/model1-turngae" >> model1-turngae/driver.log 2>&1 &`. Stop it as in "Stopping" below (driver first, then its `aokrl` child). Results go in PLAN-superhuman.md under Phase 1.
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

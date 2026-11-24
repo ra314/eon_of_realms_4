@@ -14,7 +14,8 @@ use crate::data::{GameData, ResourceCost, UnitKind};
 use crate::modifier::cost::{CostKind, effective_cost};
 use crate::state::{BuildingId, GameState, PlayerId, UnitId, VictoryCondition};
 use crate::systems::building::{
-    WALL_COST, can_upgrade_walls, site_valid, trade_price, train_cost, training_offer,
+    TRADE_RECEIVE, WALL_COST, can_upgrade_walls, site_valid, trade_price, train_cost,
+    training_offer,
 };
 use crate::systems::movement::{effective_speed, reachable_paths};
 use crate::systems::research::{can_advance, can_research, techs_of_current_age};
@@ -36,6 +37,8 @@ pub struct Claims {
     /// With `Plan::assign_builders`: the task index each Villager was given this turn, made
     /// at the first Villager's call.
     assigned: Option<BTreeMap<UnitId, usize>>,
+    /// With `Plan::planner`: sites Villagers without a task this turn are walking to.
+    heading: BTreeSet<TilePos>,
 }
 
 /// Kinds the AI builds any number of; it keeps one of every other kind, and starts at most
@@ -75,6 +78,7 @@ pub fn turn_start_command(
     data: &GameData,
     player: PlayerId,
     plan: &Plan,
+    tasks: &[Task],
     w: &StrategyWeights,
 ) -> Option<Command> {
     let p = belief.player(player);
@@ -91,6 +95,11 @@ pub fn turn_start_command(
     }
     if let Some(cmd) = walls_command(belief, player, plan) {
         return Some(cmd);
+    }
+    if plan.planner {
+        return budget(belief, data, player, plan, tasks, true)
+            .trade
+            .map(|receive| Command::TradeResources { receive });
     }
     trade_command(belief, data, player, u32::from(w.expansion.trade_gap))
 }
@@ -144,6 +153,7 @@ fn research_command(
     let needed = data
         .age_advance_from(p.age)
         .is_some_and(|rec| techs_of_current_age(belief, data, player) < rec.techs_required);
+    let poor = p.turn_income < u32::from(w.expansion.research_min_income);
     let mut best: Option<(f32, Command)> = None;
     for b in belief
         .buildings
@@ -152,6 +162,10 @@ fn research_command(
     {
         for t in data.techs.values().filter(|t| t.building == b.kind) {
             if can_research(belief, data, b, &t.id).is_err() {
+                continue;
+            }
+            // Below the research income, only what the next Age Up needs.
+            if poor && !(needed && t.min_age == p.age) {
                 continue;
             }
             let cost = effective_cost(belief, data, player, &CostKind::Research(t.id));
@@ -272,7 +286,7 @@ pub fn build_tasks(
     let near_town = |t: TilePos| {
         working_tcs
             .iter()
-            .any(|c| belief.map.manhattan(*c, t) <= u32::from(e.work_radius))
+            .any(|c| belief.map.manhattan(*c, t) <= plan.work_radius)
     };
 
     // Income raises the unit cap (REQUIREMENTS.md §5.7): every Mill, Mine and Farm near an own
@@ -533,6 +547,189 @@ fn assign_builders(
     out
 }
 
+/// A build task's payback for the planner: income per food and gold spent for Mills, Mines
+/// and Farms (a Mill also counts half a Farm's income for each free tile beside it, where
+/// Farms will go); the first Town Center above all; any other building after every
+/// income building, in its priority order.
+fn payback(belief: &GameState, data: &GameData, player: PlayerId, plan: &Plan, t: &Task) -> f32 {
+    let rec = &data.buildings[&t.kind];
+    let cost = effective_cost(belief, data, player, &CostKind::Build(t.kind));
+    let spent = (cost.food + cost.gold).max(1) as f32;
+    match t.kind {
+        BuildingKind::Mill | BuildingKind::Mine | BuildingKind::Farm => {
+            let mut income = (rec.food_income + rec.gold_income) as f32;
+            if t.kind == BuildingKind::Mill {
+                let farm = data.buildings[&BuildingKind::Farm].food_income as f32;
+                let free = belief
+                    .map
+                    .cardinal_neighbours(t.tile)
+                    .into_iter()
+                    .filter(|n| {
+                        !belief.map.buildings.contains_key(n)
+                            && !belief.map.resource_tiles.contains_key(n)
+                    })
+                    .count() as f32;
+                income += free * farm;
+            }
+            income / spent
+        }
+        _ if t.priority >= 100 => 100.0,
+        BuildingKind::TownCenter => {
+            // What the new town brings into reach: free resource tiles no own Town Center
+            // reaches yet, each worth the income it will carry (a Mill and its four Farms, or
+            // a Mine), counted at a fifth for the turns until it is built (so Farms and Mines in reach come first).
+            let towns: Vec<TilePos> = belief
+                .buildings
+                .values()
+                .filter(|b| b.owner == player && b.kind == BuildingKind::TownCenter)
+                .map(|b| b.pos)
+                .collect();
+            let farm = data.buildings[&BuildingKind::Farm].food_income;
+            let mill = data.buildings[&BuildingKind::Mill].food_income + 4 * farm;
+            let mine = data.buildings[&BuildingKind::Mine].gold_income;
+            let new: u32 = belief
+                .map
+                .resource_tiles
+                .iter()
+                .filter(|(r, _)| {
+                    !belief.map.buildings.contains_key(r)
+                        && belief.map.manhattan(**r, t.tile) <= plan.work_radius
+                        && towns
+                            .iter()
+                            .all(|c| belief.map.manhattan(*c, **r) > plan.work_radius)
+                })
+                .map(|(_, k)| match k {
+                    ResourceTileKind::Wheat => mill,
+                    ResourceTileKind::GoldDeposit => mine,
+                })
+                .sum();
+            (rec.food_income + rec.gold_income) as f32 / spent + new as f32 / 5.0 / spent
+        }
+        _ => t.priority as f32 / 10_000.0,
+    }
+}
+
+/// Payback this low or lower is not worth a trade (trades give 100 for 250).
+const TRADE_WORTH: f32 = 0.1;
+
+/// The planner's turn: which Villager builds which task, and the first trade it needs.
+pub struct Budget {
+    pub assigned: BTreeMap<UnitId, usize>,
+    pub trade: Option<Resource>,
+}
+
+/// Buys the build tasks the free Villagers can reach this turn, best payback first, each by
+/// the nearest such Villager, while the money (and, with `trades`, the spare resource
+/// traded for the short one) lasts.
+pub fn budget(
+    belief: &GameState,
+    data: &GameData,
+    player: PlayerId,
+    plan: &Plan,
+    tasks: &[Task],
+    trades: bool,
+) -> Budget {
+    let mut have = spendable(belief, player, plan.reserve);
+    let price = trade_price(belief, data, player);
+    let first_tc = !belief
+        .buildings
+        .values()
+        .any(|b| b.owner == player && b.kind == BuildingKind::TownCenter);
+    let villagers: Vec<(UnitId, TilePos, BTreeSet<TilePos>)> = belief
+        .units
+        .values()
+        .filter(|u| u.owner == player && data.units[&u.kind].abilities.contains(Ability::Build))
+        .filter_map(|u| u.pos.map(|p| (u.id, p)))
+        .filter(|(_, p)| {
+            !belief
+                .building_at(*p)
+                .is_some_and(|b| b.owner == player && !b.is_complete)
+        })
+        .map(|(id, p)| {
+            let mut reach: BTreeSet<TilePos> =
+                reachable_paths(belief, data, id).into_keys().collect();
+            reach.insert(p);
+            (id, p, reach)
+        })
+        .collect();
+    let mut order: Vec<(f32, usize)> = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (payback(belief, data, player, plan, t), i))
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut out = Budget {
+        assigned: BTreeMap::new(),
+        trade: None,
+    };
+    let mut tiles: BTreeSet<TilePos> = BTreeSet::new();
+    let mut kinds: BTreeSet<BuildingKind> = BTreeSet::new();
+    for (worth, i) in order {
+        let t = &tasks[i];
+        let footprint = task_tiles(belief, data, t);
+        if footprint.iter().any(|x| tiles.contains(x)) || kinds.contains(&t.kind) {
+            continue;
+        }
+        let builder = villagers
+            .iter()
+            .filter(|(id, _, reach)| {
+                !out.assigned.contains_key(id)
+                    && footprint.iter().any(|x| reach.contains(x))
+                    && !footprint
+                        .iter()
+                        .any(|x| belief.unit_at(*x).is_some_and(|o| o.id != *id))
+            })
+            .min_by_key(|(id, p, _)| (belief.map.manhattan(*p, t.tile), *id));
+        let Some((id, _, _)) = builder else {
+            continue;
+        };
+        let cost = effective_cost(belief, data, player, &CostKind::Build(t.kind));
+        if !covers(have, cost) {
+            if first_tc && t.kind == BuildingKind::TownCenter {
+                out.assigned.insert(*id, i);
+                tiles.extend(footprint);
+                kinds.insert(t.kind);
+                continue;
+            }
+            if !trades || worth <= TRADE_WORTH {
+                continue;
+            }
+            // Trade the spare resource for the short one, 100 at a time, if what is left
+            // still pays for the task.
+            let short_food = cost.food.saturating_sub(have.food);
+            let short_gold = cost.gold.saturating_sub(have.gold);
+            let (receive, short, spare, spare_cost) = match (short_food > 0, short_gold > 0) {
+                (true, false) => (Resource::Food, short_food, have.gold, cost.gold),
+                (false, true) => (Resource::Gold, short_gold, have.food, cost.food),
+                _ => continue,
+            };
+            let n = short.div_ceil(TRADE_RECEIVE);
+            if spare < spare_cost + n * price {
+                continue;
+            }
+            out.trade.get_or_insert(receive);
+            match receive {
+                Resource::Food => {
+                    have.gold -= n * price;
+                    have.food += n * TRADE_RECEIVE;
+                }
+                Resource::Gold => {
+                    have.food -= n * price;
+                    have.gold += n * TRADE_RECEIVE;
+                }
+            }
+        }
+        have.food -= cost.food.min(have.food);
+        have.gold -= cost.gold.min(have.gold);
+        out.assigned.insert(*id, i);
+        tiles.extend(footprint);
+        if !repeatable(t.kind) {
+            kinds.insert(t.kind);
+        }
+    }
+    out
+}
+
 /// A Villager's commands this turn (at most a move and a build), claiming its site in `claims`.
 #[allow(clippy::too_many_arguments)]
 pub fn villager_commands(
@@ -569,7 +766,11 @@ pub fn villager_commands(
         .values()
         .any(|b| b.owner == player && b.kind == BuildingKind::TownCenter);
     if plan.assign_builders && claims.assigned.is_none() {
-        claims.assigned = Some(assign_builders(belief, data, player, plan, tasks));
+        claims.assigned = Some(if plan.planner {
+            budget(belief, data, player, plan, tasks, false).assigned
+        } else {
+            assign_builders(belief, data, player, plan, tasks)
+        });
     }
     let given = claims
         .assigned
@@ -602,6 +803,31 @@ pub fn villager_commands(
         let score = task_score(belief, pos, t);
         if best.is_none_or(|(s, _)| score > s) {
             best = Some((score, t));
+        }
+    }
+    if best.is_none() && plan.planner {
+        // Nothing to build this turn: walk toward the best site no one else is taking, to
+        // build there next turn.
+        let taken: BTreeSet<usize> = claims
+            .assigned
+            .as_ref()
+            .map(|a| a.values().copied().collect())
+            .unwrap_or_default();
+        let target = tasks
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| !taken.contains(i) && !claims.heading.contains(&t.tile))
+            .map(|(_, t)| {
+                let worth = payback(belief, data, player, plan, t);
+                let near = belief.map.manhattan(pos, t.tile) as f32;
+                (worth * 100.0 - near, t.tile)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+        if let Some((_, tile)) = target {
+            claims.heading.insert(tile);
+            return move_toward(belief, data, unit, tile, threat, fields)
+                .into_iter()
+                .collect();
         }
     }
     let Some((_, task)) = best else {

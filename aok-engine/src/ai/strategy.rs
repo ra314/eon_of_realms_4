@@ -48,6 +48,10 @@ pub struct Plan {
     pub town_sites: Vec<TilePos>,
     /// Build tasks go to the best-placed Villager (`ExpansionWeights::assign_builders`).
     pub assign_builders: bool,
+    /// Build tasks are bought in payback order (`ExpansionWeights::planner`).
+    pub planner: bool,
+    /// Resource tiles this close to an own Town Center are worth a Mill or Mine.
+    pub work_radius: u32,
 }
 
 pub fn make_plan(
@@ -163,7 +167,9 @@ pub fn make_plan(
         villagers_wanted,
         reserve,
         town_sites,
-        assign_builders: w.expansion.assign_builders,
+        assign_builders: w.expansion.assign_builders || w.expansion.planner,
+        planner: w.expansion.planner,
+        work_radius: u32::from(w.expansion.work_radius),
     }
 }
 

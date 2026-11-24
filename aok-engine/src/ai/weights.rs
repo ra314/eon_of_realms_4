@@ -83,6 +83,13 @@ pub struct ExpansionWeights {
     pub eco_before_town: u8,
     /// A trade happens when one resource exceeds the other by this much after paying.
     pub trade_gap: u16,
+    /// The spending planner: each turn, buy the build tasks the Villagers can reach this turn
+    /// in order of payback (income per food and gold spent; other buildings after), trading
+    /// the spare resource for the short one when that pays for the next one, and send
+    /// Villagers left over toward the best sites for the next turn.
+    pub planner: bool,
+    /// No research below this income per turn (food plus gold), except toward an Age Up.
+    pub research_min_income: u16,
 }
 
 impl Default for ExpansionWeights {
@@ -99,6 +106,8 @@ impl Default for ExpansionWeights {
             assign_builders: false,
             eco_before_town: 0,
             trade_gap: 800,
+            planner: false,
+            research_min_income: 0,
         }
     }
 }

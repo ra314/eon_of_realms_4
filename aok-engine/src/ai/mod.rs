@@ -189,6 +189,7 @@ impl AiPlayer {
                                 data,
                                 self.player,
                                 &turn.plan,
+                                &turn.tasks,
                                 &self.weights.strategy,
                             )
                         })

@@ -67,6 +67,18 @@ Findings:
 | + town buildings after 6 eco (shipped) | 217 | 681 | 1,146 | 1,695 | 72 W, 3 L, 21 D |
 | Model 2002 vs Ave Hard (for comparison) | 258 | 771 | 1,533 | 2,530 | |
 
+**Boomer's spending planner (2026-11-24, the user's request: "it should be able to do much better").** Compared with the user's game 1 opening, Boomer left 300–800 unspent each turn, ranked builds by fixed priorities, and its Villagers waited instead of walking to the next sites. New `expansion.planner` (Boomer only; `economy::budget`): each turn it buys the build tasks the free Villagers can reach this turn, best payback first (income per food and gold spent: Farm 0.33, Mine 0.25, Mill 0.25 plus 50 per free tile beside it for its future Farms; a Town Center by the free wheat and gold it brings into reach no own TC reaches yet, at a fifth; any other building after every income building), each by the nearest Villager that reaches it, trading the spare resource for the short one when that pays for an income building. Villagers with nothing to build head for the best untaken site, for the next turn. No research below 900 income except toward an Age Up. Villagers up to half the unit cap (at least 4, 4 per town, 12 in all); town buildings after 10 eco buildings. Attila, Turtle and Ave unchanged (the same 48-game check, identical).
+
+| Income at day | 5 | 10 | 15 | 20 | vs Ave Hard (96) |
+|---|---|---|---|---|---|
+| Boomer, priorities (1e078fc) | 217 | 681 | 1,146 | 1,695 | 72 W, 3 L, 21 D |
+| + planner | 281 | 881 | 1,384 | 1,900 | 83 W, 1 L, 12 D |
+| + Town Centers valued by new reach (shipped) | 279 | 886 | 1,474 | 2,129 | 78 W, 0 L, 18 D |
+| Model 2002 | 258 | 771 | 1,533 | 2,530 | |
+| The user, game 1 | 550 | 1,300 | 2,100 | 2,100 | |
+
+Tried and dropped: research at 600 income with a 300 buffer (it researched Age Up techs early: day-10 income 453); counting a Mill's future Farm sites in full instead of half (no change). What still limits it: the unit cap (7 + 1 per 125 income above 600) holds every player to ~4 Villagers early, so build count per turn is bound by walking: on maps with few wheat tiles (Black Forest) the reachable sites run out and food piles up until a new Town Center opens ground. The user's edge with the same 4 Villagers is Mills placed so the next Farm cluster is always one step away.
+
 The trade gap and the Villager floor changed nothing measurable (food runs out first: the opening is bound by money, not Villagers). Boomer is about the model's pace to day 10 and 2.4× Ave by day 20, but still below the model later and well below the user's opening. Next: put `ai:boomer:hard` in the training opponents (needs `maturin develop` once no training runs: the live Python module must not be replaced under a running PPO) and see whether the model's opening speeds up; the user also suggested an RL "economy" agent trained on an economy reward as a stronger sparring partner.
 
 - **Human games.** The user (and any other strong players) plays fixed checkpoints on standard settings, seats swapped. Use a sequential test, not a fixed count: stop once the result is clear (see "Why human games" below). Record every game: checkpoint, map, settings, seat, result, and anything the model did badly.

@@ -521,7 +521,11 @@ def main(argv=None):
                 g["lr"] = lr
         collected = 0
         net.eval()
+        # Where collection time goes (each part ends in a device sync: .cpu() or the env).
+        tm = dict.fromkeys(("policy", "critic", "pool", "env", "midgame"), 0.0)
+        steps_taken = 0
         while collected < args.steps * n:
+            steps_taken += 1
             for i, o in enumerate(obs):
                 end = o["ended"]
                 if end is None:
@@ -574,11 +578,15 @@ def main(argv=None):
             actions = np.zeros(n, np.int64)
             mine = [i for i in range(n) if learning(i, obs[i]["seat"])]
             if mine:
+                tq = time.perf_counter()
                 a, logp, v = M.act(net, [obs[i] for i in mine], device)
+                tm["policy"] += time.perf_counter() - tq
                 if critic is not None:
+                    tq = time.perf_counter()
                     critic.eval()
                     with torch.no_grad(), M.autocast(device):
                         v = critic.state_value(M.collate([cobs(obs[i]) for i in mine], device)).float().cpu().numpy()
+                    tm["critic"] += time.perf_counter() - tq
                 for j, i in enumerate(mine):
                     o = obs[i]
                     seat = o["seat"]
@@ -600,13 +608,19 @@ def main(argv=None):
             groups: dict = {}
             for i in others:
                 groups.setdefault(opponent[i], []).append(i)
+            tq = time.perf_counter()
             for k, idx in groups.items():
                 m = net if k is None else pool[k]
                 a, _, _ = M.act(m, [obs[i] for i in idx], device)
                 actions[idx] = a
+            tm["pool"] += time.perf_counter() - tq
+            tq = time.perf_counter()
             obs = env.step(actions)
+            tm["env"] += time.perf_counter() - tq
             if args.midgame_share > 0:
+                tq = time.perf_counter()
                 midgame(obs)
+                tm["midgame"] += time.perf_counter() - tq
 
         batch = []
         for i in range(n):
@@ -775,6 +789,8 @@ def main(argv=None):
             **({"midgame_positions": sum(len(b_) for b_ in mid_buf.values()),
                 "midgame_failures": env.start_failures} if args.midgame_share > 0 else {}),
             "collect_s": round(collect_s, 1),
+            "collect_steps": steps_taken,
+            **{f"collect_{k}_s": round(v_, 2) for k, v_ in tm.items()},
             "update_s": round(time.time() - t0 - collect_s, 1),
         }
         log.write(json.dumps(row) + "\n")

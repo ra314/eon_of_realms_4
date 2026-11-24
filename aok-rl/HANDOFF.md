@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Running (2026-11-25 01:48, Claude, Phase 2):** `runs/drivers/et_next.sh` (log `runs/drivers/et_next.log`): the stem entity transformer distils from the 2002 model to 600 iterations (`runs/et-full`, `aokrl.distill`), then starts the PPO driver `runs/et1` from it (24 h deadline). To stop: kill the queue (`pgrep -af '^bash drivers/et_next'`) first, then `pkill -f '^/.*/\.venv/bin/python -m aokrl\.distill'`, or once et1 runs, its driver then child as in "Stopping". `runs/model1-result` (Phase 1 item 3) was stopped at u25 with no reading: Phase 1 is closed (PLAN-superhuman.md, Phase 2). `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
+**Paused (2026-11-25 07:35, at the user's request, Phase 2):** `runs/et1`, PPO on the distilled stem entity transformer (distillation in `runs/et-full`; student baseline 1923, update 25 quick Elo 1919 ± 23 against bar 2002). Stopped at update 29; `runs/et1/train/last.pt` holds update 25 or later. Resume (continues from `train/last.pt` with `--resume`): `cd runs && nohup ../.venv/bin/python -u drivers/driver.py 24 "$PWD/et1" >> et1/driver.log 2>&1 &`. Nothing is running.
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

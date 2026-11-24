@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Running (2026-11-24 08:40, Claude, on the user's overnight go-ahead):** `runs/model1-turngae`, PLAN-superhuman Phase 1 item 2 (per-turn GAE) from model1-fullcritic u100 (that run was flat at ~1985 and stopped). Started from `runs/` with `nohup ../.venv/bin/python -u drivers/driver.py 10 "$PWD/model1-turngae" >> model1-turngae/driver.log 2>&1 &`. Stop it as in "Stopping" below (driver first, then its `aokrl` child). Results go in PLAN-superhuman.md under Phase 1.
+**Running (2026-11-24 08:40, Claude, on the user's overnight go-ahead):** `runs/model1-turngae`, PLAN-superhuman Phase 1 item 2 (per-turn GAE) from model1-fullcritic u100 (that run was flat at ~1985 and stopped). Started from `runs/` with `nohup ../.venv/bin/python -u drivers/driver.py 10 "$PWD/model1-turngae" >> model1-turngae/driver.log 2>&1 &`. Stop it as in "Stopping" below (driver first, then its `aokrl` child). Results go in PLAN-superhuman.md under Phase 1. **Queued:** `runs/drivers/econ_next.sh` (pid in `pgrep -af '^bash drivers/econ_next'`) waits for that driver to exit, runs `maturin develop --release`, then trains the economy agent `runs/econ1` (PLAN-superhuman.md); log `runs/drivers/econ_next.log`. Kill the queue first if you stop the driver and do not want econ1 to start.
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

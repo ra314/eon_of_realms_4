@@ -153,6 +153,10 @@ def main(argv=None):
     p.add_argument("--draw-score-weight", type=float, default=0.0)
     p.add_argument("--draw-reward", type=float, default=0.0,
                    help="a draw's fixed reward; below 0, holding out for the round limit costs")
+    p.add_argument("--income-reward", type=float, default=0.0,
+                   help="economy agent: each turn the agent earns this x its income / 1000 (env income_reward)")
+    p.add_argument("--result-scale", type=float, default=1.0,
+                   help="multiplies the win / draw / loss reward (env result_scale; 0: income and shaping only)")
     p.add_argument("--survival-reward", type=float, default=0.0,
                    help="a loss earns -1 + this x rounds survived / pace (--reward-rounds), so lasting longer pays")
     p.add_argument("--speed-reward", type=float, default=0.0,
@@ -255,6 +259,9 @@ def main(argv=None):
         "score_reward": args.score_reward,
         "score_potential": args.score_potential,
         "critic_full": bool(args.critic_full),
+        # Only when set: an env built before these keys existed still accepts the config.
+        **({"income_reward": args.income_reward} if args.income_reward else {}),
+        **({"result_scale": args.result_scale} if args.result_scale != 1.0 else {}),
         "score_globals": score_globals,
         "mode_globals": mode_globals,
         "option_globals": option_globals,

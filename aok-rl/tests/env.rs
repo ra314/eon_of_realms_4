@@ -236,6 +236,41 @@ fn score_potential_returns_only_the_result() {
     }
 }
 
+/// With `income_reward` and `result_scale` 0, a seat earns its income once a turn and nothing
+/// for the result: the first mover's earnings are its traced incomes, round by round.
+#[test]
+fn income_reward_pays_the_income_each_turn() {
+    let mut c = config(&["agent", "agent"], 6);
+    c.victory = "time_limit".into();
+    c.income_reward = 1.0;
+    c.result_scale = 0.0;
+    let mut e = env(&c);
+    let mut o = e.reset(4).unwrap();
+    let mut earned = [0.0f32; 2];
+    while !o.done {
+        earned[usize::from(o.seat)] += o.reward;
+        o = e.step(-1).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    assert!(out.winner.is_some(), "a Time Limit match has a winner");
+    for i in 0..2 {
+        assert_eq!(out.rewards[i], 0.0, "seat {i}: no result reward");
+        assert!(earned[i] > 0.0, "seat {i} earned its income");
+    }
+    let first = usize::from(out.first);
+    let traced: f32 = out
+        .trace
+        .iter()
+        .filter(|r| usize::from(r.player) == first && r.round <= out.rounds)
+        .map(|r| r.income as f32 / 1000.0)
+        .sum();
+    assert!(
+        (earned[first] - traced).abs() < 1e-4,
+        "{} vs {traced}",
+        earned[first]
+    );
+}
+
 /// With `survival_reward`, a loss pays −1 plus the share of the rounds survived; a win is
 /// unchanged. A Time Limit loss lasts the whole match: −1 + 0.5.
 #[test]

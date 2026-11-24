@@ -131,6 +131,14 @@ pub struct EnvConfig {
     /// (version 2 only): input for a critic that sees everything while the policy sees its own
     /// view (aok-rl/PLAN-superhuman.md, Phase 1). Training only: the policy never sees it.
     pub critic_full: bool,
+    /// Economy reward: at the first decision of each of its turns an agent seat earns
+    /// `income_reward × its income this turn (food + gold) / 1000`, so an episode's return
+    /// grows with the income summed over the match: an agent trained on it builds its economy
+    /// early and fast (aok-rl/PLAN-superhuman.md, the economy agent).
+    pub income_reward: f32,
+    /// The win, draw or loss reward (with its speed, survival and draw terms) is multiplied by
+    /// this; 0 leaves only the shaping, score and income rewards.
+    pub result_scale: f32,
     /// Append the score features (`encode::SCORE_GLOBALS`) to the globals.
     pub score_globals: bool,
     /// Append the match-settings features (`encode::MODE_GLOBALS`) to the globals.
@@ -187,6 +195,8 @@ impl Default for EnvConfig {
             score_reward: 0.0,
             score_potential: false,
             critic_full: false,
+            income_reward: 0.0,
+            result_scale: 1.0,
             score_globals: false,
             mode_globals: false,
             option_globals: false,
@@ -239,6 +249,8 @@ struct Settings {
     score_reward: f32,
     score_potential: bool,
     critic_full: bool,
+    income_reward: f32,
+    result_scale: f32,
     extras: Extras,
     shuffle_seats: bool,
     agent_position: Option<u8>,
@@ -463,6 +475,8 @@ impl EnvConfig {
             score_reward: self.score_reward,
             score_potential: self.score_potential,
             critic_full: self.critic_full,
+            income_reward: self.income_reward,
+            result_scale: self.result_scale,
             extras: Extras {
                 score_globals: self.score_globals,
                 mode_globals: self.mode_globals,
@@ -616,6 +630,8 @@ pub struct Env {
     /// Each seat's score margin when the score reward last paid it (0 at the start).
     margin: Vec<f32>,
     pending_reward: Vec<f32>,
+    /// Per seat, the round whose income the income reward last paid it.
+    income_paid: Vec<u32>,
     /// This episode's map and each seat's starting position on it.
     map_id: String,
     /// This episode's entry of `maps`, as written, and its reward pace.
@@ -687,6 +703,7 @@ impl Env {
             potential: Vec::new(),
             margin: Vec::new(),
             pending_reward: Vec::new(),
+            income_paid: Vec::new(),
             map_id: String::new(),
             scenario: String::new(),
             pace: 0,
@@ -943,6 +960,7 @@ impl Env {
         self.potential = vec![None; n];
         self.margin = vec![0.0; n];
         self.pending_reward = vec![0.0; n];
+        self.income_paid = vec![0; n];
         self.turn = (u32::MAX, 0);
         self.turn_commands = 0;
         self.refused.clear();
@@ -1064,6 +1082,11 @@ impl Env {
                 extras: self.settings.extras,
             },
         );
+        if self.settings.income_reward != 0.0 && self.income_paid[i] != state.round_number {
+            self.income_paid[i] = state.round_number;
+            let income = state.players[i].turn_income as f32;
+            self.pending_reward[i] += self.settings.income_reward * income / 1000.0;
+        }
         if self.settings.shaping != 0.0 {
             let phi = self.shaping_eval.evaluate(&planes.features);
             if let Some(prev) = self.potential[i] {
@@ -1184,7 +1207,7 @@ impl Env {
                     }
                     None => self.settings.draw_reward,
                 };
-                end + std::mem::take(&mut self.pending_reward[i])
+                self.settings.result_scale * end + std::mem::take(&mut self.pending_reward[i])
             })
             .collect();
         self.decision = None;

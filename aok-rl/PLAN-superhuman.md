@@ -83,6 +83,18 @@ Findings:
 
 **Boomer parked (the user, 2026-11-24): an RL economy agent instead.** New env rewards: `income_reward` (each own turn, `income_reward × income / 1000`, so the return is the income summed over the match: fast early growth pays most) and `result_scale` (multiplies the win / draw / loss reward); `ppo --income-reward`, `--result-scale` (sent to the env only when set). Run `runs/econ1` (queued by `runs/drivers/econ_next.sh`, starts when the running driver exits, after `maturin develop`): from the 2002 model, Dark Age conquest on model 1's 24 maps, 40 rounds, against Attila / Ave / Turtle / Boomer Medium and Hard (no self-play), `--income-reward 0.02 --result-scale 0.5` (the result is kept at half so it still converts its economy into wins; without it, an early win would cut its income stream short), no score / speed / survival rewards, per-turn GAE gamma 0.99 λ 0.95, full-state critic (warm-up 20), lr 1e-5, ent 0.003, 150 updates. Then: measure it with `economy.py` against the model and the user, and if it out-builds them, put it in the main model's pool (Phase 4's exploiter idea, aimed at the economy).
 
+**econ1 results (2026-11-24, 150 updates, 15:39–17:17).** `economy.py` against Ave Hard, 96 games, fog off, 40 rounds; income at the start of each side's own turn:
+
+| | day 5 | day 10 | day 15 | day 20 | W / L / D |
+|---|---|---|---|---|---|
+| model 1 (2002) | 311 | 797 | 1,553 | 2,548 | 67 / 0 / 29 |
+| econ1 u75 | 317 | 805 | 1,628 | 2,622 | 58 / 0 / 38 |
+| econ1 u150 | 332 | 873 | 1,777 | 2,810 | 54 / 0 / 42 |
+| Boomer Hard | 358 | 970 | 1,644 | 2,274 | |
+| the user (one game) | 350 | 1,250 | 1,850 | 2,100 | |
+
+Still rising at u150 (+21 / +76 / +224 / +262 over the 2002 model; more Villagers, 11.1 against 9.3 at day 20), but at a cost in results: 13 more draws at the round cap. Early days are still the gap to the user (−377 at day 10). Continued as `runs/econ1b` (from u150 and its critic, warm-up 0, same settings, 150 more updates).
+
 Tried and dropped: research at 600 income with a 300 buffer (it researched Age Up techs early: day-10 income 453); counting a Mill's future Farm sites in full instead of half (no change). What still limits it: the unit cap (7 + 1 per 125 income above 600) holds every player to ~4 Villagers early, so build count per turn is bound by walking: on maps with few wheat tiles (Black Forest) the reachable sites run out and food piles up until a new Town Center opens ground. The user's edge with the same 4 Villagers is Mills placed so the next Farm cluster is always one step away.
 
 The trade gap and the Villager floor changed nothing measurable (food runs out first: the opening is bound by money, not Villagers). Boomer is about the model's pace to day 10 and 2.4× Ave by day 20, but still below the model later and well below the user's opening. Next: put `ai:boomer:hard` in the training opponents (needs `maturin develop` once no training runs: the live Python module must not be replaced under a running PPO) and see whether the model's opening speeds up; the user also suggested an RL "economy" agent trained on an economy reward as a stronger sparring partner.

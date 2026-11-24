@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Running (2026-11-24 21:13, Claude, the user's go-ahead):** `runs/model1-result`, PLAN-superhuman Phase 1 item 3 (no score reward, draw −0.25; Boomer and hybrid Boomer-then-model opponents; economy agent in the pool) from the 2002 model. Started from `runs/` with `nohup ../.venv/bin/python -u drivers/driver.py 12 "$PWD/model1-result" >> model1-result/driver.log 2>&1 &`. Stop it as in "Stopping" below (driver first, then its `aokrl` child). The economy agent is finished (best `runs/saved/econ1-u00300-inc961.pt`). `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
+**Running (2026-11-25 00:15, Claude, the user's go-ahead for Phase 2):** `runs/et-distill`: the entity transformer (`PolicyET`) learns the 2002 model's play (`aokrl.distill`, args in `runs/et-distill/args.json`, log `runs/et-distill/train.log`), plain process started with nohup from `aok-rl/python`. Stop it with `pkill -f '^/.*/\.venv/bin/python -m aokrl\.distill'`. `runs/model1-result` (Phase 1 item 3) was stopped at u25 with no reading: Phase 1 is closed (PLAN-superhuman.md, Phase 2). `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

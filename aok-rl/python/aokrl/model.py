@@ -9,6 +9,7 @@ handles any number of actions (a pointer network over the legal commands).
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -144,6 +145,8 @@ class PolicyV2(nn.Module):
     `Policy`, with the actions' outcome floats and the actor-to-target offset.
     1×1 layers are `nn.Linear` on channels-last tensors (GEMMs, not MIOpen convolutions)."""
 
+    fp16_score = False  # see `_score`
+
     def __init__(self, spec: dict[str, Any], channels: int = 64, blocks: int = 8, hidden: int = 256,
                  action_hidden: int = 128, gpool_blocks: tuple[int, ...] = (2, 5)):
         super().__init__()
@@ -225,9 +228,17 @@ class PolicyV2(nn.Module):
         ai, owner, slot = batch["action_ints"].long(), batch["action_owner"], batch["action_slot"]
         grid = h.permute(0, 2, 3, 1).reshape(B, H * W, -1)
 
+        flat = grid.reshape(B * H * W, -1)
+
         def tile(lin, missing, x, y):
             idx = (y.clamp(min=0) * W + x.clamp(min=0)).clamp(max=H * W - 1)
-            f = lin(grid[owner, idx])
+            # index_select, not grid[owner, idx]: the same rows, but its backward is an
+            # index_add, where advanced indexing's sorts made it a sixth of the learning pass.
+            rows = flat.index_select(0, owner * (H * W) + idx)
+            # The entity transformer projects in fp16 (fp32 GEMMs were a fifth of its learning
+            # pass); the CNN keeps fp32, so its trained checkpoints play exactly as before.
+            with torch.autocast("cuda", dtype=torch.float16, enabled=self.fp16_score and rows.is_cuda):
+                f = lin(rows).float()
             return torch.where((x < 0).unsqueeze(-1), missing.to(f.dtype).expand_as(f), f)
 
         both = ((ai[:, 2] >= 0) & (ai[:, 4] >= 0)).float()
@@ -236,17 +247,154 @@ class PolicyV2(nn.Module):
         item = ai[:, 1]
         first = self.spec["unit_items"]
         is_unit = (item >= first) & (item < first + kinds.shape[0] - 1)
-        unit_vec = self.item_unit(kinds[(item - first + 1).clamp(0, kinds.shape[0] - 1)])
+        unit_vec = self.item_unit(kinds.index_select(0, (item - first + 1).clamp(0, kinds.shape[0] - 1)))
         z = (tile(self.actor_tile, self.no_actor, ai[:, 2], ai[:, 3])
              + tile(self.target_tile, self.no_target, ai[:, 4], ai[:, 5])
              + self.type_embed(ai[:, 0]) + self.item_embed(item)
              + unit_vec * is_unit.unsqueeze(-1).to(unit_vec.dtype)
              + self.action_floats(torch.cat([batch["action_floats"].float(), offset], dim=1))
-             + self.action_state(s)[owner])
+             + self.action_state(s).index_select(0, owner))
         scores = self.act(z).squeeze(-1)
         logits = torch.full((B, batch["max_actions"]), float("-inf"), device=s.device)
         logits[owner, slot] = scores
         return logits
+
+
+class PolicyET(nn.Module):
+    """The entity transformer (aok-rl/PLAN-superhuman.md, Phase 2), on version 2 observations.
+
+    Every tile gets the per-tile embedding of `PolicyV2` (no convolution). Tokens: one per tile
+    holding a unit, a building (each footprint tile), a map object, a relic or a Ruin; one per
+    `patch`×`patch` block of the map (the masked mean of its tiles: terrain and empty ground);
+    one for the globals. A pre-norm transformer runs over them. Each tile's output is its
+    embedding plus its entity token's output (if any) plus its patch token's output, so the
+    action scorer of `PolicyV2` (actor and target tiles) works unchanged; the state is the global
+    token's output with the mean over the other tokens."""
+
+    def __init__(self, spec: dict[str, Any], d: int = 128, layers: int = 4, heads: int = 4, ff: int = 256,
+                 patch: int = 4, hidden: int = 256, action_hidden: int = 128, freqs: int = 4,
+                 tile_layers: int = 1):
+        super().__init__()
+        self.spec = spec
+        self.fp16_score = True
+        self.hparams = dict(arch="et", d=d, layers=layers, heads=heads, ff=ff, patch=patch, hidden=hidden,
+                            action_hidden=action_hidden, freqs=freqs, tile_layers=tile_layers)
+        vocab = dict(spec["cat_planes"])
+        names = list(spec["num_planes"])
+        self.relic, self.ruin = names.index("relic"), names.index("ruin")
+        table = torch.tensor(spec["unit_table"], dtype=torch.float32)
+        self.register_buffer("unit_table", table, persistent=False)
+        self.terrain = nn.Embedding(vocab["terrain"], 8)
+        self.unit_kind = nn.Embedding(vocab["unit_kind"], 16)
+        self.unit_proj = nn.Linear(table.shape[1], 16)
+        self.building_kind = nn.Embedding(vocab["building_kind"], 8)
+        self.map_object = nn.Embedding(vocab["map_object"], 4)
+        self.freqs = freqs
+        in_ch = 8 + 16 + 8 + 4 + len(names) + 2 + 4 * freqs
+        # One layer by default: it runs on every tile (most of them empty ground), and the
+        # transformer does the rest; two layers cost a third of the learning pass.
+        self.tile = (nn.Linear(in_ch, d) if tile_layers == 1 else
+                     nn.Sequential(nn.Linear(in_ch, 2 * d), nn.ReLU(), nn.Linear(2 * d, d)))
+        g = spec["globals"]
+        self.glob = nn.Sequential(nn.Linear(g, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU())
+        self.glob_bias = nn.Linear(hidden, d)
+        self.glob_token = nn.Linear(hidden, d)
+        self.kind_token = nn.Embedding(3, d)  # entity, patch, global
+        self.patch = patch
+        layer = nn.TransformerEncoderLayer(d, heads, ff, dropout=0.0, activation="gelu", batch_first=True,
+                                           norm_first=True)
+        self.encoder = nn.TransformerEncoder(layer, layers, norm=nn.LayerNorm(d), enable_nested_tensor=False)
+        self.out_norm = nn.LayerNorm(d)
+        self.state = nn.Sequential(nn.Linear(2 * d + hidden, hidden), nn.ReLU())
+        self.value = nn.Sequential(nn.Linear(hidden, hidden), nn.ReLU(), nn.Linear(hidden, 1))
+        h = action_hidden
+        self.actor_tile = nn.Linear(d, h)
+        self.target_tile = nn.Linear(d, h)
+        self.no_actor = nn.Parameter(torch.zeros(h))
+        self.no_target = nn.Parameter(torch.zeros(h))
+        self.type_embed = nn.Embedding(spec["action_types"], h)
+        self.item_embed = nn.Embedding(spec["action_items"], h)
+        self.item_unit = nn.Linear(16, h)
+        self.action_floats = nn.Linear(spec["action_floats"] + 3, h)
+        self.action_state = nn.Linear(hidden, h)
+        self.act = nn.Sequential(nn.ReLU(), nn.Linear(h, h), nn.ReLU(), nn.Linear(h, 1))
+
+    kind_vectors = PolicyV2.kind_vectors
+    _score = PolicyV2._score
+
+    def forward(self, batch: dict[str, torch.Tensor]):
+        """Returns (logits [B, A] float32 with -inf past each observation's actions, value [B])."""
+        h, s, kinds, B, H, W = self.trunk(batch)
+        value = self.value(s).squeeze(-1).float()
+        return self._score(batch, h.float(), s.float(), kinds.float(), B, H, W), value
+
+    def state_value(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        return self.value(self.trunk(batch)[1]).squeeze(-1).float()
+
+    def trunk(self, batch: dict[str, torch.Tensor]):
+        """-> (tile features [B, d, H, W], state [B, hidden], kinds, B, H, W)."""
+        cat, num = batch["cat"].long(), batch["num"].float() / 255.0
+        B, _, H, W = num.shape
+        dev = num.device
+        mask = num[:, 0]  # [B, H, W] on_map
+        hw = batch["hw"].float()
+        yi = torch.arange(H, device=dev).float()[None, :, None].expand(B, H, W)
+        xi = torch.arange(W, device=dev).float()[None, None, :].expand(B, H, W)
+        ys = (yi + 0.5) / hw[:, 0, None, None]
+        xs = (xi + 0.5) / hw[:, 1, None, None]
+        # Absolute tile position in sines and cosines (periods 64, 32, 16, 8 tiles): distances
+        # between tokens matter (ranges, walks) and attention has no grid of its own.
+        f = (2 ** torch.arange(self.freqs, device=dev).float()) * (2 * math.pi / 64)
+        ang = torch.cat([yi[..., None] * f, xi[..., None] * f], dim=-1)
+        kinds = self.kind_vectors()
+        x = torch.cat([
+            self.terrain(cat[:, 0]), F.embedding(cat[:, 1], kinds), self.building_kind(cat[:, 2]),
+            self.map_object(cat[:, 3]), num.permute(0, 2, 3, 1), ys[..., None], xs[..., None],
+            torch.sin(ang), torch.cos(ang),
+        ], dim=-1)  # [B, H, W, in]
+        g = self.glob(symlog(batch["globals"]))
+        x = (self.tile(x) + self.glob_bias(g)[:, None, None, :]) * mask[..., None]  # [B, H, W, d]
+        d = x.shape[-1]
+        flat = x.reshape(B, H * W, d)
+
+        # Entity tokens: the tiles with something on them, gathered to the front.
+        ent = ((cat[:, 1] > 0) | (cat[:, 2] > 0) | (cat[:, 3] > 0) | (num[:, self.relic] > 0)
+               | (num[:, self.ruin] > 0)).reshape(B, H * W) & (mask.reshape(B, H * W) > 0)
+        counts = ent.sum(1)
+        K = max(int(counts.max()), 1)
+        order = torch.argsort((~ent).to(torch.int8), dim=1, stable=True)[:, :K]  # [B, K]
+        ent_valid = torch.arange(K, device=dev)[None, :] < counts[:, None]
+        ent_tok = torch.gather(flat, 1, order[..., None].expand(B, K, d))
+
+        # Patch tokens: the masked mean of each patch×patch block.
+        P = self.patch
+        Hp, Wp = -(-H // P), -(-W // P)
+        xp = F.pad(x.permute(0, 3, 1, 2), (0, Wp * P - W, 0, Hp * P - H))
+        mp = F.pad(mask[:, None], (0, Wp * P - W, 0, Hp * P - H))
+        area = F.avg_pool2d(mp, P) * P * P  # [B, 1, Hp, Wp] on-map tiles per patch
+        patch_tok = (F.avg_pool2d(xp, P) * P * P / area.clamp(min=1)).flatten(2).transpose(1, 2)
+        patch_valid = area.flatten(1) > 0  # [B, Hp*Wp]
+
+        tok = torch.cat([
+            ent_tok + self.kind_token.weight[0],
+            patch_tok.to(ent_tok.dtype) + self.kind_token.weight[1],
+            (self.glob_token(g) + self.kind_token.weight[2])[:, None, :].to(ent_tok.dtype),
+        ], dim=1)
+        valid = torch.cat([ent_valid, patch_valid, torch.ones(B, 1, dtype=torch.bool, device=dev)], dim=1)
+        y = self.encoder(tok, src_key_padding_mask=~valid)  # [B, K + Hp*Wp + 1, d]
+        y = y * valid[..., None]
+        y_ent, y_patch, y_glob = y[:, :K], y[:, K:K + Hp * Wp], y[:, -1]
+
+        # Back onto the tiles: embedding + entity output + patch output.
+        grid = flat + torch.zeros_like(flat).scatter_add(
+            1, order[..., None].expand(B, K, d), y_ent * ent_valid[..., None])
+        pg = y_patch.transpose(1, 2).reshape(B, d, Hp, Wp)
+        pg = pg.repeat_interleave(P, 2).repeat_interleave(P, 3)[:, :, :H, :W]
+        h = F.relu(self.out_norm(grid.reshape(B, H, W, d) + pg.permute(0, 2, 3, 1)))
+        h = (h * mask[..., None]).permute(0, 3, 1, 2)  # [B, d, H, W]
+        pooled = (y.float().sum(1) - y_glob.float()) / (valid.sum(1, keepdim=True) - 1).clamp(min=1)
+        s = self.state(torch.cat([y_glob.to(g.dtype), pooled.to(g.dtype), g], dim=1))
+        return h, s, kinds, B, H, W
 
 
 def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
@@ -281,8 +429,12 @@ def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
 
 
 def build(spec: dict[str, Any], **hparams) -> nn.Module:
-    """The network for `spec`'s observation version: `PolicyV2` for version 2, else `Policy`."""
-    if hparams.pop("arch", "v2" if spec.get("version", 1) >= 2 else "v1") == "v2":
+    """The network for `spec`'s observation version: `PolicyV2` for version 2, else `Policy`;
+    `arch="et"` the entity transformer `PolicyET` (version 2 observations)."""
+    arch = hparams.pop("arch", "v2" if spec.get("version", 1) >= 2 else "v1")
+    if arch == "et":
+        return PolicyET(spec, **hparams)
+    if arch == "v2":
         return PolicyV2(spec, **hparams)
     return Policy(spec, **hparams)
 

@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Running (2026-11-25 00:15, Claude, the user's go-ahead for Phase 2):** `runs/et-distill`: the entity transformer (`PolicyET`) learns the 2002 model's play (`aokrl.distill`, args in `runs/et-distill/args.json`, log `runs/et-distill/train.log`), plain process started with nohup from `aok-rl/python`. Stop it with `pkill -f '^/.*/\.venv/bin/python -m aokrl\.distill'`. `runs/model1-result` (Phase 1 item 3) was stopped at u25 with no reading: Phase 1 is closed (PLAN-superhuman.md, Phase 2). `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
+**Running (2026-11-25 01:48, Claude, Phase 2):** `runs/drivers/et_next.sh` (log `runs/drivers/et_next.log`): the stem entity transformer distils from the 2002 model to 600 iterations (`runs/et-full`, `aokrl.distill`), then starts the PPO driver `runs/et1` from it (24 h deadline). To stop: kill the queue (`pgrep -af '^bash drivers/et_next'`) first, then `pkill -f '^/.*/\.venv/bin/python -m aokrl\.distill'`, or once et1 runs, its driver then child as in "Stopping". `runs/model1-result` (Phase 1 item 3) was stopped at u25 with no reading: Phase 1 is closed (PLAN-superhuman.md, Phase 2). `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

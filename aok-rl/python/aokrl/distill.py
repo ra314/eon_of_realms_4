@@ -47,6 +47,7 @@ def main(argv=None):
     p.add_argument("--ff", type=int, default=256)
     p.add_argument("--patch", type=int, default=4)
     p.add_argument("--action-attn", action="store_true", help="ET: each action's tile attends over the board's tokens")
+    p.add_argument("--stem-blocks", type=int, default=0, help="ET: residual 3x3 conv blocks on the tiles first")
     p.add_argument("--opponent", default="self,ai:ave:hard")
     p.add_argument("--maps", default=None)
     p.add_argument("--age", default="dark")
@@ -81,7 +82,8 @@ def main(argv=None):
         start = ck.get("update", 0)
     elif args.arch == "et":
         student = M.build(spec, arch="et", d=args.d, layers=args.layers, heads=args.heads, ff=args.ff,
-                          patch=args.patch, action_attn=args.action_attn).to(device)
+                          patch=args.patch, action_attn=args.action_attn,
+                          stem_blocks=args.stem_blocks).to(device)
     else:
         student = M.build(spec, arch=args.arch).to(device)
     opt = torch.optim.AdamW(student.parameters(), lr=args.lr, weight_decay=1e-4)

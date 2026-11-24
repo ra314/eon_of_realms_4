@@ -280,13 +280,14 @@ class PolicyET(nn.Module):
 
     def __init__(self, spec: dict[str, Any], d: int = 128, layers: int = 4, heads: int = 4, ff: int = 256,
                  patch: int = 4, hidden: int = 256, action_hidden: int = 128, freqs: int = 4,
-                 tile_layers: int = 1, action_attn: bool = False):
+                 tile_layers: int = 1, action_attn: bool = False, stem_blocks: int = 0,
+                 stem_channels: int = 64):
         super().__init__()
         self.spec = spec
         self.fp16_score = True
         self.hparams = dict(arch="et", d=d, layers=layers, heads=heads, ff=ff, patch=patch, hidden=hidden,
                             action_hidden=action_hidden, freqs=freqs, tile_layers=tile_layers,
-                            action_attn=action_attn)
+                            action_attn=action_attn, stem_blocks=stem_blocks, stem_channels=stem_channels)
         vocab = dict(spec["cat_planes"])
         names = list(spec["num_planes"])
         self.relic, self.ruin = names.index("relic"), names.index("ruin")
@@ -301,13 +302,18 @@ class PolicyET(nn.Module):
         in_ch = 8 + 16 + 8 + 4 + len(names) + 2 + 4 * freqs
         # One layer by default: it runs on every tile (most of them empty ground), and the
         # transformer does the rest; two layers cost a third of the learning pass.
-        self.tile = (nn.Linear(in_ch, d) if tile_layers == 1 else
-                     nn.Sequential(nn.Linear(in_ch, 2 * d), nn.ReLU(), nn.Linear(2 * d, d)))
+        t_out = stem_channels if stem_blocks else d
+        self.tile = (nn.Linear(in_ch, t_out) if tile_layers == 1 else
+                     nn.Sequential(nn.Linear(in_ch, 2 * t_out), nn.ReLU(), nn.Linear(2 * t_out, t_out)))
         g = spec["globals"]
         self.glob = nn.Sequential(nn.Linear(g, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU())
         self.glob_bias = nn.Linear(hidden, d)
         self.glob_token = nn.Linear(hidden, d)
         self.kind_token = nn.Embedding(3, d)  # entity, patch, global
+        # `stem_blocks` residual 3×3 conv blocks on the tiles first (local context: 2 blocks see
+        # 9×9 around a tile), at `stem_channels`, then a projection to d. 128 channels cost 2×.
+        self.stem = nn.ModuleList(ResBlockV2(stem_channels, False) for _ in range(stem_blocks))
+        self.stem_proj = nn.Linear(stem_channels, d) if stem_blocks else None
         self.patch = patch
         layer = nn.TransformerEncoderLayer(d, heads, ff, dropout=0.0, activation="gelu", batch_first=True,
                                            norm_first=True)
@@ -397,7 +403,14 @@ class PolicyET(nn.Module):
             torch.sin(ang), torch.cos(ang),
         ], dim=-1)  # [B, H, W, in]
         g = self.glob(symlog(batch["globals"]))
-        x = (self.tile(x) + self.glob_bias(g)[:, None, None, :]) * mask[..., None]  # [B, H, W, d]
+        x = self.tile(x)
+        if len(self.stem):
+            m4, area = mask[:, None], mask.sum((1, 2)).clamp(min=1.0)
+            xc = x.permute(0, 3, 1, 2) * m4
+            for blk in self.stem:
+                xc = blk(xc, m4, area)
+            x = self.stem_proj(xc.permute(0, 2, 3, 1))
+        x = (x + self.glob_bias(g)[:, None, None, :]) * mask[..., None]  # [B, H, W, d]
         d = x.shape[-1]
         flat = x.reshape(B, H * W, d)
 

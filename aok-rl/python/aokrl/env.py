@@ -60,6 +60,19 @@ class VecEnv:
         then started a new episode)."""
         return self._inner.restore(json.dumps(snapshots))
 
+    def queue_starts(self, starts: list[tuple[int, dict]]):
+        """Mid-game starts: each (env, snapshot) makes that environment's next episode replay the
+        snapshot (a position of an earlier game, same config) instead of a new match; once."""
+        self._inner.queue_starts(json.dumps(starts))
+
+    def has_start(self, env: int) -> bool:
+        return self._inner.has_start(env)
+
+    @property
+    def start_failures(self) -> int:
+        """Queued starts whose replay failed (a new match started instead)."""
+        return self._inner.start_failures
+
     def describe(self, env: int, action: int) -> str:
         """The command behind an action of an environment's current decision."""
         return self._inner.describe(env, action)
@@ -107,6 +120,22 @@ class MultiEnv:
             jobs.append(self._pool.submit(p.step, actions[at:at + p.num_envs]))
             at += p.num_envs
         return [o for j in jobs for o in j.result()]
+
+    def queue_starts(self, starts: list[tuple[int, dict]]):
+        by_part: dict[int, list] = {}
+        for env, snap in starts:
+            k, i = self.index[env]
+            by_part.setdefault(k, []).append((i, snap))
+        for k, lst in by_part.items():
+            self.parts[k].queue_starts(lst)
+
+    def has_start(self, env: int) -> bool:
+        k, i = self.index[env]
+        return self.parts[k].has_start(i)
+
+    @property
+    def start_failures(self) -> int:
+        return sum(p.start_failures for p in self.parts)
 
     def describe(self, env: int, action: int) -> str:
         k, i = self.index[env]

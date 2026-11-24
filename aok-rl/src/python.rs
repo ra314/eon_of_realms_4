@@ -170,6 +170,28 @@ impl VecEnv {
         Ok((obs, errors))
     }
 
+    /// Queues mid-game starts: `starts` is JSON `[[env, snapshot], ...]`; each environment's next
+    /// episode replays its snapshot instead of starting a new match (once).
+    fn queue_starts(&mut self, starts: &str) -> PyResult<()> {
+        let list: Vec<(usize, crate::env::Snapshot)> =
+            serde_json::from_str(starts).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        for (i, s) in list {
+            self.inner.queue_start(i, s).map_err(err)?;
+        }
+        Ok(())
+    }
+
+    /// Whether environment `env` has a queued start.
+    fn has_start(&self, env: usize) -> bool {
+        self.inner.has_start(env)
+    }
+
+    /// Queued starts whose replay failed (those environments started a new match instead).
+    #[getter]
+    fn start_failures(&self) -> u64 {
+        self.inner.start_failures
+    }
+
     /// The command behind an action of an environment's current decision, for debugging.
     fn describe(&self, env: usize, action: usize) -> PyResult<String> {
         self.inner

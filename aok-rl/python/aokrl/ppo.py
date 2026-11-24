@@ -203,6 +203,12 @@ def main(argv=None):
     p.add_argument("--pool-size", type=int, default=10)
     p.add_argument("--pool-add", type=lambda s: s.split(","), default=[],
                    help="self-play: checkpoints in the pool from the start, never dropped (e.g. the best saved)")
+    p.add_argument("--midgame-share", type=float, default=0.0,
+                   help="mid-game starts (PLAN-superhuman.md Phase 1 item 4): the share of new games that replay a "
+                        "stored position of an earlier game against the same opponent instead of a new match")
+    p.add_argument("--midgame-buffer", type=int, default=2000, help="stored positions per opponent")
+    p.add_argument("--midgame-every", type=int, default=64,
+                   help="collection steps between storing positions (a few games each time) and queueing starts")
     p.add_argument("--latest-prob", type=float, default=0.5,
                    help="self-play: chance an episode is against the current policy, not a snapshot")
     p.add_argument("--channels", type=int, default=64)
@@ -384,11 +390,20 @@ def main(argv=None):
     if selfplay and not pool_states:
         pool_states.append(copy.deepcopy(net.state_dict()))
         # Past checkpoints to play from the start (e.g. the best saved ones), kept like the first.
-        pool_states += [M.load(path, device)[0].state_dict() for path in args.pool_add]
+        for path in args.pool_add:
+            m, _ = M.load(path, device)
+            # Another architecture (a CNN checkpoint against the entity transformer) keeps its own.
+            pool_states.append(m.state_dict() if m.hparams == net.hparams else
+                               {"__hparams__": m.hparams, "__spec__": m.spec, "__state__": m.state_dict()})
 
     def pool_model(k: int):
-        m = M.build(net.spec, **net.hparams).to(device)
-        m.load_state_dict(pool_states[k])
+        e = pool_states[k]
+        if "__state__" in e:
+            m = M.build(e["__spec__"], **e["__hparams__"]).to(device)
+            m.load_state_dict(e["__state__"])
+        else:
+            m = M.build(net.spec, **net.hparams).to(device)
+            m.load_state_dict(e)
         m.eval()
         return m
 
@@ -463,6 +478,40 @@ def main(argv=None):
         else:
             new_episode(i, o)
     ep_start = [start + 1] * n  # the update each environment's game began in (--lr-arms credit)
+
+    # Mid-game starts: positions by opponent; an environment decides once per game whether its
+    # next game is one. Not for hybrid opponents: a stored position may be the hybrid seat's
+    # decision, and the learner's seat is taken from a game's first decision.
+    mid_buf: dict[str, list] = {o: [] for o in opponents}
+    mid_ok = [args.midgame_share > 0 and not o.startswith("hybrid:") for o in opp_of]
+    mid_decided = [False] * n
+    mid_steps = 0
+
+    def midgame(obs_):
+        nonlocal mid_steps
+        for i, o_ in enumerate(obs_):
+            if o_["ended"] is not None:
+                mid_decided[i] = False
+        mid_steps += 1
+        if mid_steps % args.midgame_every:
+            return
+        snaps = env.snapshot()
+        live = [i for i in range(n) if mid_ok[i] and snaps[i] is not None]
+        for i in rng.sample(live, min(4, len(live))):
+            buf = mid_buf[opp_of[i]]
+            if len(buf) < args.midgame_buffer:
+                buf.append(snaps[i])
+            else:
+                buf[rng.randrange(len(buf))] = snaps[i]
+        queue = []
+        for i in range(n):
+            if mid_ok[i] and not mid_decided[i]:
+                mid_decided[i] = True
+                buf = mid_buf[opp_of[i]]
+                if buf and rng.random() < args.midgame_share:
+                    queue.append((i, rng.choice(buf)))
+        if queue:
+            env.queue_starts(queue)
 
     for update in range(start + 1, args.updates + 1):
         t0 = time.time()
@@ -556,6 +605,8 @@ def main(argv=None):
                 a, _, _ = M.act(m, [obs[i] for i in idx], device)
                 actions[idx] = a
             obs = env.step(actions)
+            if args.midgame_share > 0:
+                midgame(obs)
 
         batch = []
         for i in range(n):
@@ -721,6 +772,8 @@ def main(argv=None):
             "return_std": float(ret_.std()),
             "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
             **stats_sum,
+            **({"midgame_positions": sum(len(b_) for b_ in mid_buf.values()),
+                "midgame_failures": env.start_failures} if args.midgame_share > 0 else {}),
             "collect_s": round(collect_s, 1),
             "update_s": round(time.time() - t0 - collect_s, 1),
         }

@@ -23,6 +23,11 @@ pub struct VecEnv {
     episodes: Vec<u64>,
     seed: u64,
     threads: usize,
+    /// Per environment, a snapshot its next episode replays instead of starting fresh (mid-game
+    /// starts, aok-rl/PLAN-superhuman.md Phase 1 item 4); used once.
+    starts: Vec<Option<Snapshot>>,
+    /// Queued starts whose replay failed (the environment then started fresh).
+    pub start_failures: u64,
 }
 
 impl VecEnv {
@@ -34,6 +39,8 @@ impl VecEnv {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             episodes: vec![0; envs.len()],
+            starts: vec![None; envs.len()],
+            start_failures: 0,
             envs,
             seed,
             threads: threads.max(1),
@@ -69,6 +76,22 @@ impl VecEnv {
         }
         let actions: Vec<Option<i64>> = actions.iter().copied().map(Some).collect();
         self.run(&actions)
+    }
+
+    /// Queues `snap` as environment `i`'s next episode: when its current one ends, it replays
+    /// the snapshot (a position from another game) instead of starting a new match.
+    pub fn queue_start(&mut self, i: usize, snap: Snapshot) -> Result<(), String> {
+        let slot = self
+            .starts
+            .get_mut(i)
+            .ok_or_else(|| format!("no environment {i}"))?;
+        *slot = Some(snap);
+        Ok(())
+    }
+
+    /// Whether environment `i` has a queued start.
+    pub fn has_start(&self, i: usize) -> bool {
+        self.starts.get(i).is_some_and(Option::is_some)
     }
 
     /// Each environment's episode in progress (`Env::snapshot`).
@@ -146,40 +169,51 @@ impl VecEnv {
     fn run(&mut self, actions: &[Option<i64>]) -> Result<Vec<Step>, String> {
         let n = self.envs.len() as u64;
         let seed = self.seed;
-        let mut jobs: Vec<(usize, &mut Env, &mut u64, Option<i64>)> = self
+        type Job<'a> = (usize, &'a mut Env, &'a mut u64, Option<i64>, &'a mut Option<Snapshot>);
+        let mut jobs: Vec<Job> = self
             .envs
             .iter_mut()
             .zip(self.episodes.iter_mut())
             .zip(actions)
+            .zip(self.starts.iter_mut())
             .enumerate()
-            .map(|(i, ((e, k), a))| (i, e, k, *a))
+            .map(|(i, (((e, k), a), st))| (i, e, k, *a, st))
             .collect();
         let chunk = jobs.len().div_ceil(self.threads);
-        let mut out: Vec<Option<Result<Step, String>>> = (0..jobs.len()).map(|_| None).collect();
+        let mut out: Vec<Option<(Result<Step, String>, bool)>> =
+            (0..jobs.len()).map(|_| None).collect();
         std::thread::scope(|scope| {
             let handles: Vec<_> = jobs
                 .chunks_mut(chunk)
                 .map(|part| {
                     scope.spawn(move || {
                         part.iter_mut()
-                            .map(|(i, env, k, a)| {
+                            .map(|(i, env, k, a, start)| {
                                 let reset = |env: &mut Env, k: &mut u64| {
                                     let s = seed + *i as u64 + *k * n;
                                     *k += 1;
                                     env.reset(s)
                                 };
+                                let mut failed = false;
                                 let r = match a {
                                     None => reset(env, k).map(|obs| Step { obs, ended: None }),
                                     Some(a) => env.step(*a).and_then(|obs| {
                                         if obs.done {
                                             let ended = obs.outcome;
-                                            reset(env, k).map(|obs| Step { obs, ended })
+                                            let next = match start.take() {
+                                                Some(s) => env.replay(&s).or_else(|_| {
+                                                    failed = true;
+                                                    reset(env, k)
+                                                }),
+                                                None => reset(env, k),
+                                            };
+                                            next.map(|obs| Step { obs, ended })
                                         } else {
                                             Ok(Step { obs, ended: None })
                                         }
                                     }),
                                 };
-                                (*i, r)
+                                (*i, (r, failed))
                             })
                             .collect::<Vec<_>>()
                     })
@@ -191,8 +225,12 @@ impl VecEnv {
                 }
             }
         });
-        out.into_iter()
-            .map(|r| r.expect("every environment ran"))
-            .collect()
+        let mut steps = Vec::with_capacity(out.len());
+        for r in out {
+            let (step, failed) = r.expect("every environment ran");
+            self.start_failures += u64::from(failed);
+            steps.push(step?);
+        }
+        Ok(steps)
     }
 }

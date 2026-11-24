@@ -11,7 +11,7 @@ use aok_rl::encode::{
     UNIT_TABLE_COLS, unit_table,
 };
 use aok_rl::env::Control;
-use aok_rl::{Env, EnvConfig, Observation, PolicySeat, SeatSettings, VecEnv};
+use aok_rl::{Env, EnvConfig, Observation, PolicySeat, SeatSettings, Step, VecEnv};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -845,4 +845,40 @@ fn an_episode_replays_from_its_snapshot() {
             "another match does not pass the check"
         );
     }
+}
+
+/// A queued start: when environment 0's episode ends, its next one is the snapshot's position
+/// (same round and decision count), not a new match; used once.
+#[test]
+fn a_queued_start_replays_a_position_after_the_episode_ends() {
+    let c = config(&["agent", "ai:ave:hard"], 6);
+    let mut v = VecEnv::new(&c, 1, 11, 1).unwrap();
+    let mut steps = v.reset().unwrap();
+    let mut pick = PrngState::from_seed(4);
+    let mut act = |s: &Step| {
+        let n = s.obs.num_actions as u32;
+        i64::from(if pick.roll_percent(30) { n - 1 } else { pick.pick_one(n) })
+    };
+    // Play into the game and take a snapshot.
+    for _ in 0..40 {
+        let a = act(&steps[0]);
+        steps = v.step(&[a]).unwrap();
+    }
+    let snap = v.snapshot()[0].clone().expect("an episode in progress");
+    let round = v.env(0).unwrap().state().unwrap().round_number;
+    v.queue_start(0, snap.clone()).unwrap();
+    assert!(v.has_start(0));
+    // Play on to the end of this episode: the next one starts at the snapshot.
+    loop {
+        let a = act(&steps[0]);
+        steps = v.step(&[a]).unwrap();
+        if steps[0].ended.is_some() {
+            break;
+        }
+    }
+    assert!(!v.has_start(0), "used once");
+    assert_eq!(v.start_failures, 0);
+    let now = v.env(0).unwrap().snapshot().unwrap();
+    assert_eq!(now.check, snap.check, "the new episode is the snapshot's position");
+    assert_eq!(v.env(0).unwrap().state().unwrap().round_number, round);
 }

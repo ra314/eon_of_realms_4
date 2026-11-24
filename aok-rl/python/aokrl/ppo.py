@@ -68,6 +68,29 @@ def size_buckets(batch: list[dict], minibatch: int, rng: random.Random) -> list[
     return mbs
 
 
+def size_class(o: dict) -> int:
+    """Rollout batches group boards by size, since a version 2 batch is padded to its largest
+    board: the training maps' longer side runs 16-26 (about half of them), 29-36, then 38-44.
+    One mixed batch padded to 44x38 does about 1.6x the work of the three classes."""
+    side = max(o["cat"].shape[-2:])
+    return 0 if side <= 26 else 1 if side <= 36 else 2
+
+
+def by_size(obs: list[dict]) -> list[list[int]]:
+    groups: dict[int, list[int]] = {}
+    for j, o in enumerate(obs):
+        groups.setdefault(size_class(o), []).append(j)
+    return list(groups.values())
+
+
+def act_sized(model, obs: list[dict], device):
+    """`M.act` over `obs`, one call per board-size class."""
+    a, lp, v = np.zeros(len(obs), np.int64), np.zeros(len(obs), np.float32), np.zeros(len(obs), np.float32)
+    for idx in by_size(obs):
+        a[idx], lp[idx], v[idx] = M.act(model, [obs[j] for j in idx], device)
+    return a, lp, v
+
+
 def anchor_kl(anchor_logits: torch.Tensor, logits: torch.Tensor) -> torch.Tensor:
     """Mean KL(anchor || policy) over a minibatch; -inf logits (no action) count as 0."""
     pa = F.log_softmax(anchor_logits, -1)
@@ -579,13 +602,16 @@ def main(argv=None):
             mine = [i for i in range(n) if learning(i, obs[i]["seat"])]
             if mine:
                 tq = time.perf_counter()
-                a, logp, v = M.act(net, [obs[i] for i in mine], device)
+                a, logp, v = act_sized(net, [obs[i] for i in mine], device)
                 tm["policy"] += time.perf_counter() - tq
                 if critic is not None:
                     tq = time.perf_counter()
                     critic.eval()
+                    co = [cobs(obs[i]) for i in mine]
+                    v = np.zeros(len(mine), np.float32)
                     with torch.no_grad(), M.autocast(device):
-                        v = critic.state_value(M.collate([cobs(obs[i]) for i in mine], device)).float().cpu().numpy()
+                        for idx in by_size(co):
+                            v[idx] = critic.state_value(M.collate([co[j] for j in idx], device)).float().cpu().numpy()
                     tm["critic"] += time.perf_counter() - tq
                 for j, i in enumerate(mine):
                     o = obs[i]
@@ -611,7 +637,7 @@ def main(argv=None):
             tq = time.perf_counter()
             for k, idx in groups.items():
                 m = net if k is None else pool[k]
-                a, _, _ = M.act(m, [obs[i] for i in idx], device)
+                a, _, _ = act_sized(m, [obs[i] for i in idx], device)
                 actions[idx] = a
             tm["pool"] += time.perf_counter() - tq
             tq = time.perf_counter()

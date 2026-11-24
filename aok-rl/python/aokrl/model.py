@@ -147,6 +147,10 @@ class PolicyV2(nn.Module):
 
     fp16_score = False  # see `_score`
 
+    def action_context(self, ai, owner, slot, B, max_actions, H, W, flat):
+        """Extra per-action features (`PolicyET`'s attention from the action's tile); none here."""
+        return None
+
     def __init__(self, spec: dict[str, Any], channels: int = 64, blocks: int = 8, hidden: int = 256,
                  action_hidden: int = 128, gpool_blocks: tuple[int, ...] = (2, 5)):
         super().__init__()
@@ -254,6 +258,9 @@ class PolicyV2(nn.Module):
              + unit_vec * is_unit.unsqueeze(-1).to(unit_vec.dtype)
              + self.action_floats(torch.cat([batch["action_floats"].float(), offset], dim=1))
              + self.action_state(s).index_select(0, owner))
+        ctx = self.action_context(ai, owner, slot, B, batch["max_actions"], H, W, flat)
+        if ctx is not None:
+            z = z + ctx
         scores = self.act(z).squeeze(-1)
         logits = torch.full((B, batch["max_actions"]), float("-inf"), device=s.device)
         logits[owner, slot] = scores
@@ -273,12 +280,13 @@ class PolicyET(nn.Module):
 
     def __init__(self, spec: dict[str, Any], d: int = 128, layers: int = 4, heads: int = 4, ff: int = 256,
                  patch: int = 4, hidden: int = 256, action_hidden: int = 128, freqs: int = 4,
-                 tile_layers: int = 1):
+                 tile_layers: int = 1, action_attn: bool = False):
         super().__init__()
         self.spec = spec
         self.fp16_score = True
         self.hparams = dict(arch="et", d=d, layers=layers, heads=heads, ff=ff, patch=patch, hidden=hidden,
-                            action_hidden=action_hidden, freqs=freqs, tile_layers=tile_layers)
+                            action_hidden=action_hidden, freqs=freqs, tile_layers=tile_layers,
+                            action_attn=action_attn)
         vocab = dict(spec["cat_planes"])
         names = list(spec["num_planes"])
         self.relic, self.ruin = names.index("relic"), names.index("ruin")
@@ -318,9 +326,45 @@ class PolicyET(nn.Module):
         self.action_floats = nn.Linear(spec["action_floats"] + 3, h)
         self.action_state = nn.Linear(hidden, h)
         self.act = nn.Sequential(nn.ReLU(), nn.Linear(h, h), nn.ReLU(), nn.Linear(h, 1))
+        # With `action_attn`: each action's target tile (else its actor's) attends over its
+        # board's tokens, so a move to empty ground sees what is near it (the CNN's tiles see
+        # ~17 tiles around; an ET tile only itself and its patch).
+        self.action_attn = action_attn
+        if action_attn:
+            self.heads = heads
+            self.ctx_q = nn.Linear(d, d)
+            self.ctx_type = nn.Embedding(spec["action_types"], d)
+            self.ctx_kv = nn.Linear(d, 2 * d)
+            self.ctx_out = nn.Linear(d, h)
+            nn.init.zeros_(self.ctx_out.weight)
+            nn.init.zeros_(self.ctx_out.bias)
 
     kind_vectors = PolicyV2.kind_vectors
     _score = PolicyV2._score
+
+    def action_context(self, ai, owner, slot, B, max_actions, H, W, flat):
+        if not self.action_attn:
+            return None
+        y, valid = self._tokens
+        use_t = ai[:, 4] >= 0
+        x = torch.where(use_t, ai[:, 4], ai[:, 2]).clamp(min=0)
+        yy = torch.where(use_t, ai[:, 5], ai[:, 3]).clamp(min=0)
+        idx = (yy * W + x).clamp(max=H * W - 1)
+        with torch.autocast("cuda", dtype=torch.float16, enabled=flat.is_cuda):
+            rows = flat.index_select(0, owner * (H * W) + idx)
+            q = self.ctx_q(rows) + self.ctx_type(ai[:, 0])
+            d = q.shape[-1]
+            A = max_actions
+            at = owner * A + slot
+            Q = q.new_zeros(B * A, d).index_copy(0, at, q).view(B, A, self.heads, d // self.heads).transpose(1, 2)
+            k, v = self.ctx_kv(y).chunk(2, dim=-1)
+            T = y.shape[1]
+            k = k.view(B, T, self.heads, d // self.heads).transpose(1, 2)
+            v = v.view(B, T, self.heads, d // self.heads).transpose(1, 2)
+            o = F.scaled_dot_product_attention(Q, k.to(Q.dtype), v.to(Q.dtype), attn_mask=valid[:, None, None, :])
+            o = o.transpose(1, 2).reshape(B * A, d).index_select(0, at)
+            out = self.ctx_out(o)
+        return out.float()
 
     def forward(self, batch: dict[str, torch.Tensor]):
         """Returns (logits [B, A] float32 with -inf past each observation's actions, value [B])."""
@@ -392,6 +436,7 @@ class PolicyET(nn.Module):
         pg = pg.repeat_interleave(P, 2).repeat_interleave(P, 3)[:, :, :H, :W]
         h = F.relu(self.out_norm(grid.reshape(B, H, W, d) + pg.permute(0, 2, 3, 1)))
         h = (h * mask[..., None]).permute(0, 3, 1, 2)  # [B, d, H, W]
+        self._tokens = (y, valid)  # for `action_context`
         pooled = (y.float().sum(1) - y_glob.float()) / (valid.sum(1, keepdim=True) - 1).clamp(min=1)
         s = self.state(torch.cat([y_glob.to(g.dtype), pooled.to(g.dtype), g], dim=1))
         return h, s, kinds, B, H, W

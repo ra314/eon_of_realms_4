@@ -90,10 +90,12 @@ Findings:
 | model 1 (2002) | 311 | 797 | 1,553 | 2,548 | 67 / 0 / 29 |
 | econ1 u75 | 317 | 805 | 1,628 | 2,622 | 58 / 0 / 38 |
 | econ1 u150 | 332 | 873 | 1,777 | 2,810 | 54 / 0 / 42 |
+| econ1b u75 (225) | 337 | 902 | 1,779 | 2,682 | 46 / 0 / 50 |
+| econ1b u150 (300) | 342 | 961 | 1,874 | 2,772 | 44 / 0 / 52 |
 | Boomer Hard | 358 | 970 | 1,644 | 2,274 | |
 | the user (one game) | 350 | 1,250 | 1,850 | 2,100 | |
 
-Still rising at u150 (+21 / +76 / +224 / +262 over the 2002 model; more Villagers, 11.1 against 9.3 at day 20), but at a cost in results: 13 more draws at the round cap. Early days are still the gap to the user (−377 at day 10). Continued as `runs/econ1b` (from u150 and its critic, warm-up 0, same settings, 150 more updates).
+Still rising at u150 (+21 / +76 / +224 / +262 over the 2002 model; more Villagers, 11.1 against 9.3 at day 20), but at a cost in results: 13 more draws at the round cap. Early days are still the gap to the user (−377 at day 10). Continued as `runs/econ1b` (from u150 and its critic, warm-up 0, same settings, 150 more updates). econ1b (rows above): early income still rising (day 10 961, level with Boomer; day 15 above the user), day 20 flat, draws up to 52 / 96 (it rarely finishes a game; training win rate 0.57 → 0.41). u300 saved as `runs/saved/econ1-u00300-inc961.pt`. Continued again as `runs/econ1c` (from u300, 150 more).
 
 Tried and dropped: research at 600 income with a 300 buffer (it researched Age Up techs early: day-10 income 453); counting a Mill's future Farm sites in full instead of half (no change). What still limits it: the unit cap (7 + 1 per 125 income above 600) holds every player to ~4 Villagers early, so build count per turn is bound by walking: on maps with few wheat tiles (Black Forest) the reachable sites run out and food piles up until a new Town Center opens ground. The user's edge with the same 4 Villagers is Mills placed so the next Farm cluster is always one step away.
 

@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Running (2026-11-24 17:50, Claude):** `runs/econ1b`, the RL economy agent continued from econ1 u150 (results in PLAN-superhuman.md under "econ1 results"): plain `aokrl.ppo` started with nohup from `aok-rl/python` (args in `runs/econ1b/train_args.json`, `--init runs/econ1b/start-u150.pt`), 150 updates, log `runs/econ1b/train.log`. Stop it with `pkill -f '^/.*/\.venv/bin/python -m aokrl\.ppo'` (check `pgrep -af` first). Then measure with `python -m aokrl.economy CKPT --opponent ai:ave:hard --episodes 96 --max-rounds 40` on the GPU. `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
+**Running (2026-11-24 19:50, Claude):** `runs/econ1c`, the RL economy agent continued from econ1b u150 (= u300, saved as `runs/saved/econ1-u00300-inc961.pt`) (results in PLAN-superhuman.md under "econ1 results"): plain `aokrl.ppo` started with nohup from `aok-rl/python` (args in `runs/econ1c/train_args.json`, `--init runs/econ1c/start-u300.pt`), 150 updates, log `runs/econ1c/train.log`. Stop it with `pkill -f '^/.*/\.venv/bin/python -m aokrl\.ppo'` (check `pgrep -af` first). Then measure with `python -m aokrl.economy CKPT --opponent ai:ave:hard --episodes 96 --max-rounds 40` on the GPU. `runs/model1-turngae` (per-turn GAE) was stopped by hand at u76: flat (u25 1970, u50 1989, u75 1983, start 1991, bar 2002).
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

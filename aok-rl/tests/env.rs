@@ -84,6 +84,36 @@ fn a_random_agent_plays_to_the_end() {
     assert_eq!(out.stats.ai_failures, 0);
 }
 
+/// A hybrid seat is played by the scripted AI up to its round, then decides like an agent seat
+/// (but earns nothing).
+#[test]
+fn a_hybrid_seat_switches_to_decisions_after_its_rounds() {
+    let c = config(&["agent", "hybrid:boomer:hard:4"], 10);
+    let mut e = env(&c);
+    let mut pick = PrngState::from_seed(2);
+    let mut o = e.reset(7).unwrap();
+    let hybrid = e
+        .controls()
+        .iter()
+        .position(|c| matches!(c, Control::Hybrid(_, _, 4)))
+        .unwrap();
+    let mut hybrid_decisions = 0;
+    while !o.done {
+        if usize::from(o.seat) == hybrid {
+            let round = e.state().unwrap().round_number;
+            assert!(round > 4, "hybrid seat decided in round {round}");
+            hybrid_decisions += 1;
+        }
+        let n = o.num_actions as u32;
+        let a = if pick.roll_percent(25) { n - 1 } else { pick.pick_one(n) };
+        o = e.step(i64::from(a)).unwrap();
+    }
+    assert!(hybrid_decisions > 0, "the hybrid seat never decided");
+    let out = o.outcome.unwrap();
+    assert_eq!(out.rewards[hybrid], 0.0, "a hybrid seat gets no reward");
+    assert_eq!(out.stats.ai_failures, 0);
+}
+
 /// The expert playing through `step(-1)` finds its own choice among the legal actions nearly
 /// always, and plays like the scripted AI: no failures.
 #[test]

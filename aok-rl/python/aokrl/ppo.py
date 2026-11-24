@@ -113,7 +113,8 @@ def main(argv=None):
                         "decision of the last K updates (all of them, not the --train-fraction share) instead of "
                         "alongside the policy: more games per critic step (aokrl.value_lab: it is short of games)")
     p.add_argument("--opponent", default="ai:ave:hard",
-                   help="ai:PERSONALITY:DIFFICULTY or self; several, comma-separated, split the environments")
+                   help="ai:PERSONALITY:DIFFICULTY, self, or hybrid:PERSONALITY:DIFFICULTY:ROUNDS (the scripted AI "
+                        "up to ROUNDS, then the live policy); several, comma-separated, split the environments")
     p.add_argument("--envs", type=int, default=16)
     p.add_argument("--steps", type=int, default=128, help="decisions per environment per update")
     p.add_argument("--updates", type=int, default=2000)

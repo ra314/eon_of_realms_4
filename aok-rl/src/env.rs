@@ -211,6 +211,11 @@ impl Default for EnvConfig {
 pub enum Control {
     Agent,
     Ai(AiPersonality, Difficulty),
+    /// The scripted AI plays the seat's turns up to and including round `.2`, then the seat
+    /// makes decisions like an agent seat, but earns no reward: an opponent that opens like the
+    /// scripted AI (Boomer: a fast economy) and plays the rest with a network (`ppo` plays it with
+    /// the live policy). Seat spec `hybrid:PERSONALITY:DIFFICULTY:ROUNDS`.
+    Hybrid(AiPersonality, Difficulty, u32),
 }
 
 /// The config, checked and parsed.
@@ -339,9 +344,21 @@ impl EnvConfig {
             .iter()
             .map(|s| match s.strip_prefix("ai:") {
                 None if s == "agent" => Ok(Control::Agent),
-                None => Err(format!(
-                    "seat {s}: expected agent or ai:PERSONALITY:DIFFICULTY"
-                )),
+                None => match s.strip_prefix("hybrid:") {
+                    Some(rest) => {
+                        let (spec, rounds) = rest.rsplit_once(':').ok_or_else(|| {
+                            format!("seat {s}: expected hybrid:PERSONALITY:DIFFICULTY:ROUNDS")
+                        })?;
+                        let rounds = rounds
+                            .parse()
+                            .map_err(|e| format!("seat {s}: rounds {rounds}: {e}"))?;
+                        ai_spec(spec).map(|(p, d)| Control::Hybrid(p, d, rounds))
+                    }
+                    None => Err(format!(
+                        "seat {s}: expected agent, ai:PERSONALITY:DIFFICULTY or \
+                         hybrid:PERSONALITY:DIFFICULTY:ROUNDS"
+                    )),
+                },
                 Some(rest) => ai_spec(rest).map(|(p, d)| Control::Ai(p, d)),
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -851,7 +868,7 @@ impl Env {
                 .enumerate()
                 .map(|(i, c)| {
                     let (personality, difficulty) = match c {
-                        Control::Ai(p, d) => (*p, *d),
+                        Control::Ai(p, d) | Control::Hybrid(p, d, _) => (*p, *d),
                         Control::Agent => (AiPersonality::Ave, Difficulty::Hard),
                     };
                     Seat {
@@ -942,7 +959,9 @@ impl Env {
             .collect();
         self.scripted = (0..n)
             .map(|i| match self.controls[i] {
-                Control::Ai(..) => AiPlayer::for_seat(&state, PlayerId(i as u8), &self.ai),
+                Control::Ai(..) | Control::Hybrid(..) => {
+                    AiPlayer::for_seat(&state, PlayerId(i as u8), &self.ai)
+                }
                 Control::Agent => None,
             })
             .collect();
@@ -1035,12 +1054,17 @@ impl Env {
             }
             let seat = state.active_player;
             let i = usize::from(seat.0);
-            match self.controls[i] {
-                Control::Ai(..) => {
+            let scripted = match self.controls[i] {
+                Control::Ai(..) => true,
+                Control::Hybrid(_, _, rounds) => state.round_number <= rounds,
+                Control::Agent => false,
+            };
+            match scripted {
+                true => {
                     let ai = self.scripted[i].as_mut().expect("scripted seat");
                     self.stats.ai_failures += play_ai_turn(ai, state, &self.data);
                 }
-                Control::Agent => {
+                false => {
                     let key = (state.round_number, seat.0);
                     if key != self.turn {
                         self.turn = key;

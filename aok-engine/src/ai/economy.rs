@@ -149,11 +149,13 @@ fn research_command(
     if !has_tc {
         return None;
     }
+    if p.turn_income < u32::from(w.expansion.research_min_income) {
+        return None;
+    }
     let have = spendable(belief, player, plan.reserve);
     let needed = data
         .age_advance_from(p.age)
         .is_some_and(|rec| techs_of_current_age(belief, data, player) < rec.techs_required);
-    let poor = p.turn_income < u32::from(w.expansion.research_min_income);
     let mut best: Option<(f32, Command)> = None;
     for b in belief
         .buildings
@@ -164,10 +166,7 @@ fn research_command(
             if can_research(belief, data, b, &t.id).is_err() {
                 continue;
             }
-            // Below the research income, only what the next Age Up needs.
-            if poor && !(needed && t.min_age == p.age) {
-                continue;
-            }
+
             let cost = effective_cost(belief, data, player, &CostKind::Research(t.id));
             let buffered = ResourceCost {
                 food: cost.food + u32::from(w.expansion.research_buffer),
@@ -818,9 +817,10 @@ pub fn villager_commands(
             .enumerate()
             .filter(|(i, t)| !taken.contains(i) && !claims.heading.contains(&t.tile))
             .map(|(_, t)| {
+                // Payback per turn of walking (a Villager walks about three tiles a turn).
                 let worth = payback(belief, data, player, plan, t);
                 let near = belief.map.manhattan(pos, t.tile) as f32;
-                (worth * 100.0 - near, t.tile)
+                (worth / (1.0 + near / 3.0), t.tile)
             })
             .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
         if let Some((_, tile)) = target {

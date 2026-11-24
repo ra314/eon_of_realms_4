@@ -45,7 +45,7 @@ Progress: game 1 (Germania, 2026-11-23) reviewed in `aok-rl/human-games/REVIEW.m
 
 | Income at day | 5 | 10 | 15 | 20 | Villagers at day 10 / 20 |
 |---|---|---|---|---|---|
-| The user (Germania, game 1) | 550 | 1,300 | 2,100 | 2,100 | 4 / 4 |
+| The user (Germania, game 1) | 350 | 1,250 | 1,850 | 2,100 | 4 / 4 |
 | Model 2002 vs Ave Hard | 258 | 771 | 1,533 | 2,530 | 5.0 / 9.4 |
 | Model 2002 vs Attila Hard, Turtle Hard | ~240 | ~730 | ~1,480 | ~2,500 | ~4.9 / ~9.2 |
 | Ave Hard vs Ave Hard (scripted) | 141 | 289 | 456 | 687 | 2.1 / 2.3 |
@@ -53,7 +53,7 @@ Progress: game 1 (Germania, 2026-11-23) reviewed in `aok-rl/human-games/REVIEW.m
 
 Findings:
 - **The scripted AIs barely build an economy:** about 2 Villagers all game (`villagers_per_town: 2`, and the unit-cap rule `min(unit_cap / 3, 3)`), income a quarter of the model's by day 20. The model out-builds every scripted opponent 3–5×, so nothing in training ever punished its slow start: it wins 85–93% of these games anyway.
-- **The model opens at half the user's pace** (day 5: ~250 vs 550; day 10: ~750 vs 1,300), then grows well (day 20 above the user's flat 2,100, which the user stopped growing once winning).
+- **The model opens slower than the user** (day 5: ~250 vs 350; day 10: ~750 vs 1,250; the user's figures corrected 2026-11-24, see below), then grows well (day 20 above the user's flat 2,100, which the user stopped growing once winning).
 - A booming scripted variant (villagers_per_town 6, max_villagers 20, towns_wanted 4) reached only 3 Villagers and the same income: the scripted AI's economy is capped by its unit-cap rule and build priorities too. Making a strong economic opponent means reworking the shipped AI (`aok-engine/src/ai/strategy.rs`, `economy.rs`), a game change left for the user to decide; reverted.
 - So economic pressure in training can only come from self-play and the snapshot pool today. A league exploiter (Phase 4) or a reworked scripted AI is the way to add it.
 
@@ -75,7 +75,11 @@ Findings:
 | + planner | 281 | 881 | 1,384 | 1,900 | 83 W, 1 L, 12 D |
 | + Town Centers valued by new reach (shipped) | 279 | 886 | 1,474 | 2,129 | 78 W, 0 L, 18 D |
 | Model 2002 | 258 | 771 | 1,533 | 2,530 | |
-| The user, game 1 | 550 | 1,300 | 2,100 | 2,100 | |
+| The user, game 1 | 350 | 1,250 | 1,850 | 2,100 | |
+
+**Measurement fix (2026-11-24).** The user's figures above were first read one turn late (550 / 1,300 / 2,100 at days 5 / 10 / 15 were their incomes at the start of days 6 / 11 / 16); corrected to the start of their own turn 5 / 10 / 15 / 20: 350 / 1,250 / 1,850 / 2,100. The env trace has the same skew for the second mover (a row is taken when the round number changes, before the second mover's turn start), so every economy table before this one reads the second mover a turn late; `economy.py` now reads each player at the start of its own turn. The model's figures, measured the old way, are therefore about one turn low for half their games.
+
+**More aggressive early economy (the user's request).** Boomer now does no research at all below 900 income (an Age Up's techs included: before, Loom on day 2), wants 5 Villagers per town (was 4), and idle Villagers head for the site with the best payback per turn of walking (was payback minus distance). Measured the new way (start of own turn, 96 games vs Ave Hard): **358 / 970 / 1,644 / 2,274** at days 5 / 10 / 15 / 20, against the user's 350 / 1,250 / 1,850 / 2,100: level with the user at day 5, ~300 behind at days 10–15, ahead at 20. Tried and dropped: the first Town Center placed for resources over nearness (weight 3 instead of 6: day 5 255, worse: the walk costs a turn); Villagers up to the whole unit cap (more Villagers, same eco buildings: from day 6 sites, not builders, bind). Why the gap at day 10: on most maps Boomer banks ~1,000 at day 5 and ~1,500 at day 10 it cannot spend, because every wheat tile its Villagers reach already has a Mill with its four Farms; Mills go only on wheat, Farms only beside Mills. On Germania its corner start has 4 wheat tiles within 12, the user's start 6. Food sits until a new Town Center reaches more wheat.
 
 Tried and dropped: research at 600 income with a 300 buffer (it researched Age Up techs early: day-10 income 453); counting a Mill's future Farm sites in full instead of half (no change). What still limits it: the unit cap (7 + 1 per 125 income above 600) holds every player to ~4 Villagers early, so build count per turn is bound by walking: on maps with few wheat tiles (Black Forest) the reachable sites run out and food piles up until a new Town Center opens ground. The user's edge with the same 4 Villagers is Mills placed so the next Farm cluster is always one step away.
 

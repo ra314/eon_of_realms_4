@@ -158,7 +158,14 @@ pub fn make_plan(
         })
         .unwrap_or_default();
 
-    let town_sites = town_sites(belief, data, player, home, w.expansion.town_distance_weight);
+    let town_sites = town_sites(
+        belief,
+        data,
+        player,
+        home,
+        w.expansion.first_town_distance_weight,
+        w.expansion.town_distance_weight,
+    );
     Plan {
         posture,
         home,
@@ -275,6 +282,7 @@ pub fn town_sites(
     data: &GameData,
     player: PlayerId,
     home: Option<TilePos>,
+    first_distance_weight: u8,
     later_distance_weight: u8,
 ) -> Vec<TilePos> {
     let tcs: Vec<TilePos> = belief
@@ -331,7 +339,7 @@ pub fn town_sites(
             let distance_weight = if has_own_tc {
                 i64::from(later_distance_weight)
             } else {
-                6
+                i64::from(first_distance_weight)
             };
             sites.push((worth - near * distance_weight, p));
         }

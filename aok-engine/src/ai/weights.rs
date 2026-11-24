@@ -88,8 +88,10 @@ pub struct ExpansionWeights {
     /// the spare resource for the short one when that pays for the next one, and send
     /// Villagers left over toward the best sites for the next turn.
     pub planner: bool,
-    /// No research below this income per turn (food plus gold), except toward an Age Up.
+    /// No research at all below this income per turn (food plus gold).
     pub research_min_income: u16,
+    /// The first Town Center site's score loses this much per tile from the units.
+    pub first_town_distance_weight: u8,
 }
 
 impl Default for ExpansionWeights {
@@ -108,6 +110,7 @@ impl Default for ExpansionWeights {
             trade_gap: 800,
             planner: false,
             research_min_income: 0,
+            first_town_distance_weight: 6,
         }
     }
 }

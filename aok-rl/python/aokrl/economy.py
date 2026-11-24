@@ -4,7 +4,7 @@ against a scripted AI, on model 1's maps, Dark Age conquest games.
     python -m aokrl.economy runs/saved/model1-lowlr2-u00075-elo2002.pt --opponent ai:ave:hard --episodes 48
     python -m aokrl.economy --expert ave:hard --opponent ai:ave:hard --episodes 48   # the scripted AI as reference
 
-Prints, for the agent and the opponent, means at rounds 5, 10, 15 and 20 of: income, villagers,
+Prints, for the agent and the opponent, means at the start of their own turns 5, 10, 15 and 20 of: income, villagers,
 farms + mills + mines, buildings 6+ tiles from home, the farthest building, techs; and the
 agent's results. `--out FILE` also writes every game's trace (JSON lines). Uses the environment's
 per-round trace (`Outcome::trace`, aok-rl/PLAN-superhuman.md Phase 0 follow-up).
@@ -77,7 +77,7 @@ def main(argv=None):
             me = seat[i]
             trace = json.loads(end["trace"])
             w = end["winner"]
-            g = {"map": end["map"], "rounds": end["rounds"], "agent": me,
+            g = {"map": end["map"], "rounds": end["rounds"], "agent": me, "first": end.get("first", 0),
                  "result": "draw" if w is None else ("win" if w == me else "loss"), "trace": trace}
             games.append(g)
             if out:
@@ -97,8 +97,11 @@ def main(argv=None):
     for side, label in ((True, "agent"), (False, "opponent")):
         print(f"  {label}:")
         for r in ROUNDS:
+            # A row is taken when the round number changes, after the first mover's turn start
+            # and before the second's: the second mover's own turn-r state is in row r + 1.
             vals = [row_values(t) for g in games for t in g["trace"]
-                    if t["round"] == r and (t["player"] == g["agent"]) == side]
+                    if (t["player"] == g["agent"]) == side
+                    and t["round"] == r + (t["player"] != g.get("first", 0))]
             if not vals:
                 continue
             means = "  ".join(f"{k} {np.mean([v[k] for v in vals]):6.1f}" for k in FIELDS)

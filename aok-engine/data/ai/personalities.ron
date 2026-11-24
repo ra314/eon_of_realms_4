@@ -231,7 +231,7 @@
             DEFEATED: -1000.0,
         },
         strategy: (
-            villagers_per_town: 4,
+            villagers_per_town: 5,
             max_villagers: 12,
             towns_wanted: 4,
             army_share_pct: 35,
@@ -266,7 +266,7 @@
             expansion: (
                 work_radius: 12,
                 villager_cap_div: 2,
-                villager_floor: 4,
+                villager_floor: 5,
                 research_buffer: 800,
                 town_distance_weight: 1,
                 mill_priority: 66,
@@ -277,6 +277,7 @@
                 trade_gap: 200,
                 planner: true,
                 research_min_income: 900,
+                first_town_distance_weight: 6,
             ),
         ),
     ),

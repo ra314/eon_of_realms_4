@@ -156,6 +156,10 @@ def main(argv=None):
                    help="learn from this random share of each update's decisions (more games per update "
                         "for the same learning cost: e.g. twice the --envs at 0.5)")
     p.add_argument("--minibatch", type=int, default=256)
+    p.add_argument("--accum", type=int, default=1,
+                   help="minibatches whose gradients add up before each optimizer step (the policy's and the "
+                        "separate critic's): a step of --minibatch × --accum decisions in GPU memory for one "
+                        "--minibatch (the Polytopia bot's lesson: more, smaller steps were noisier and worse)")
     p.add_argument("--ent-coef", type=float, default=0.01)
     p.add_argument("--vf-coef", type=float, default=0.5)
     p.add_argument("--critic-warmup", type=int, default=0,
@@ -703,7 +707,13 @@ def main(argv=None):
         for _ in range(args.epochs):
             if args.target_kl is not None and count and sums["kl"] / count > args.target_kl:
                 break
-            for mb in size_buckets(batch, args.minibatch, rng):
+            mbs = size_buckets(batch, args.minibatch, rng)
+            for j, mb in enumerate(mbs):
+                # --accum: gradients of a group of minibatches add up (each loss over the group's size);
+                # the step comes at its last.
+                g0 = j - j % args.accum
+                group = min(args.accum, len(mbs) - g0)
+                g_first, g_last = j == g0, j == g0 + group - 1
                 tl_ = mark("stats", time.perf_counter())
                 b = M.collate([tr["obs"] for tr in mb], device)
                 cb = M.collate([cobs(tr["obs"]) for tr in mb], device) if critic is not None and args.critic_full else b
@@ -728,9 +738,11 @@ def main(argv=None):
                     with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
                         cv = critic.state_value(cb)
                     cvl = F.mse_loss(cv.float(), ret)
-                    if torch.isfinite(cvl):
+                    if g_first:
                         sep_opt.zero_grad()
-                        sep_scaler.scale(cvl).backward()
+                    if torch.isfinite(cvl):
+                        sep_scaler.scale(cvl / group).backward()
+                    if g_last:
                         sep_scaler.unscale_(sep_opt)
                         torch.nn.utils.clip_grad_norm_(critic.parameters(), 0.5)
                         sep_scaler.step(sep_opt)
@@ -750,9 +762,12 @@ def main(argv=None):
                         anchor_logits = anchor(b)[0].float()
                     al = anchor_kl(anchor_logits, logits)
                     loss = loss + args.anchor_coef * al
+                if g_first and not warmup:
+                    opt.zero_grad()
                 if not torch.isfinite(loss):
                     nonfinite += 1
-                    continue
+                    if not (g_last and not warmup):
+                        continue
                 if warmup and critic is not None:
                     pass  # only the separate critic learned (above)
                 elif warmup:
@@ -763,13 +778,16 @@ def main(argv=None):
                     torch.nn.utils.clip_grad_norm_(net.value.parameters(), 0.5)
                     scaler.step(critic_opt)
                 else:
-                    opt.zero_grad()
-                    scaler.scale(loss).backward()
-                    scaler.unscale_(opt)
-                    torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
-                    scaler.step(opt)
-                if not (warmup and critic is not None):
+                    if torch.isfinite(loss):
+                        scaler.scale(loss / group).backward()
+                    if g_last:
+                        scaler.unscale_(opt)
+                        torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
+                        scaler.step(opt)
+                if not (warmup and critic is not None) and (warmup or g_last):
                     scaler.update()
+                if not torch.isfinite(loss):
+                    continue
                 tl_ = mark("policy_bwd", tl_)
                 with torch.no_grad():
                     sums["kl"] += (old - logp).mean().item()

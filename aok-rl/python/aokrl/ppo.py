@@ -156,6 +156,8 @@ def main(argv=None):
                    help="learn from this random share of each update's decisions (more games per update "
                         "for the same learning cost: e.g. twice the --envs at 0.5)")
     p.add_argument("--minibatch", type=int, default=256)
+    p.add_argument("--adv-floor", type=float, default=0.0,
+                   help="advantages are divided by max(std, this) (the Polytopia bot used 0.01)")
     p.add_argument("--accum", type=int, default=1,
                    help="minibatches whose gradients add up before each optimizer step (the policy's and the "
                         "separate critic's): a step of --minibatch × --accum decisions in GPU memory for one "
@@ -678,7 +680,10 @@ def main(argv=None):
         # How much of the GAE return the critic explains (1 perfect, 0 a constant, below 0 worse).
         ret_ = np.array([tr["ret"] for tr in batch], np.float32)
         ev = float(1 - np.var(ret_ - np.array([tr["value"] for tr in batch], np.float32)) / (np.var(ret_) + 1e-12))
-        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        adv_std = float(adv.std())
+        # --adv-floor: a batch whose raw advantages barely vary is not blown up to unit scale (the
+        # Polytopia bot: below the floor the step size silently changes, and it fed an entropy runaway).
+        adv = (adv - adv.mean()) / (max(adv_std, args.adv_floor) + 1e-8)
         for tr, a_ in zip(batch, adv):
             tr["adv_n"] = float(a_)
         collected_decisions = len(batch)
@@ -854,7 +859,7 @@ def main(argv=None):
             "lr": lr,
             **({"lr_probs": [round(x, 3) for x in bandit.probs()]} if bandit is not None else {}),
             "nonfinite_minibatches": nonfinite,
-            "explained_variance": ev,
+            "explained_variance": ev, "adv_std": adv_std,
             "return_std": float(ret_.std()),
             "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
             **stats_sum,

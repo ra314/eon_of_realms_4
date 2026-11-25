@@ -51,7 +51,9 @@ def gae(transitions: list[dict], gamma: float, lam: float, per_turn: bool = Fals
         if per_turn and tr["obs"]["action_ints"][tr["action"], 0] != END_TURN:
             g, l = 1.0, 1.0
         live = 0.0 if tr["done"] else 1.0
-        follows = t + 1 < len(transitions) and not tr["done"]
+        # A game cut at its round limit (`--cap-bootstrap`) ends without `done`: its last step
+        # bootstraps from the critic, and no advantage carries into the next game in the list.
+        follows = t + 1 < len(transitions) and not tr["done"] and not tr.get("cut")
         delta = tr["reward"] + g * tr["next_value"] * live - tr["value"]
         adv = delta + g * l * live * (adv if follows else 0.0)
         tr["adv"], tr["ret"] = adv, adv + tr["value"]
@@ -177,6 +179,9 @@ def main(argv=None):
     p.add_argument("--expert", default="ave:hard")
     p.add_argument("--shaping", type=float, default=0.0)
     p.add_argument("--draw-score-weight", type=float, default=0.0)
+    p.add_argument("--cap-bootstrap", action="store_true",
+                   help="a game stopped at its round limit is not scored: its last step bootstraps from "
+                        "the critic (the Polytopia bot's capped games; use with --draw-reward 0)")
     p.add_argument("--draw-reward", type=float, default=0.0,
                    help="a draw's fixed reward; below 0, holding out for the round limit costs")
     p.add_argument("--income-reward", type=float, default=0.0,
@@ -556,9 +561,15 @@ def main(argv=None):
                 if end is None:
                     continue
                 me = learner_seat[i]
+                capped = end["winner"] is None and args.cap_bootstrap
                 for seat, tr in open_tr[i].items():
                     tr["reward"] += end["rewards"][seat]
-                    tr["next_value"], tr["done"] = 0.0, True
+                    if capped:
+                        # No observation follows the round limit: the critic's value of this
+                        # seat's last decision stands in for the cut-off rest of the game.
+                        tr["next_value"], tr["done"], tr["cut"] = tr["value"], False, True
+                    else:
+                        tr["next_value"], tr["done"] = 0.0, True
                     complete[i].setdefault(seat, []).append(tr)
                     if dump:
                         remember(i, seat, tr)

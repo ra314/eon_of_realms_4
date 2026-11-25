@@ -159,6 +159,23 @@ Exit test: beats 2002 head to head at equal training time, with at least 3× the
 - **Fog:** search only on a world built from the seat's belief state (hidden units guessed or left out), never the true state. First check whether the engine can build a game from a belief state (the scripted AI's planner, ARCHITECTURE.md §14.3).
 - The game can afford seconds per turn for this.
 
+## From scratch (the user, 2026-11-25)
+
+The user chose the Polytopia write-up's recipe from random weights: pure self-play (80% current policy, 20% older snapshots), PPO, no scripted training opponents, no teacher; their successes kept and their mistakes avoided (Sources). Speed work first. Scripts and test runs: `runs/scratch-speed/` (`bench.sh NAME UPDATES ppo-args`, base settings in `base_args.json`, random-init nets from `mk_init.py BLOCKS CHANNELS [lean]`).
+
+Speed, self-play only, 192 envs, 64 steps (12,300 decisions an update), 3 epochs, minibatch 256, all trained (no `--train-fraction`):
+
+| Network | Samples/s | Collect | Learn | Notes |
+|---|---|---|---|---|
+| et1's ET (1.17M), 14 opponents, half trained | ~140 trained | 14 s | 25-40 s | before |
+| 2x64 CNN (572k, like theirs) | 543 | 4.9 s | 17.9 s | learn: policy fwd 3.7, critic 10.2, policy bwd+step 6.5, collation 1.1 |
+| 2x64 CNN, minibatch 512 | 480 | | 20.9 s | bigger buckets mix board sizes; 2,048 runs out of the 16 GB |
+| **2x64 lean** | **701** | 4.1 s | 13.5 s | no norms inside the blocks, one-hot input GEMM |
+
+- GPU profile of the 2x64 fwd+bwd (256 Arabia positions, 76 ms): convolutions about 23%, the per-tile LayerNorms 18% (plus permute copies), copies 14%, GEMMs 12%, the embeddings' sorting backward 11%. `torch.compile` (ROCm 7.2, triton 3.8): 269 ms, slower. Channels-last convolutions: slower, and MIOpen returns NCHW anyway.
+- `PolicyV2(lean=True)` (new networks only; checkpoints without it keep the exact old path): the four embedding lookups + concatenation + first Linear folded into one one-hot GEMM (matches to 4e-7; -4%), and no TileNorms inside the residual blocks (-25%; the final norm stays; each block's last convolution starts at zero). 76 -> 54 ms. An fp16 action scorer: no gain. Fused Adam: 0.8 vs 1.15 ms a step, about 0.15 s an update, not worth it.
+- `ppo --profile-learn`: the learning pass's parts in the log (`learn_*_s`, synchronising).
+
 ## Phase 4: search-improved training and robustness (ongoing)
 
 - **Expert iteration:** train the policy toward the moves search chose (AlphaZero-style). More sample-efficient than PPO at our data volume.

@@ -118,9 +118,11 @@ class ResBlockV2(nn.Module):
     starts at zero, so the block starts as the identity. Without the norms, 8 blocks diverged
     in the third epoch of behaviour cloning."""
 
-    def __init__(self, c: int, gpool: bool):
+    def __init__(self, c: int, gpool: bool, norms: bool = True):
         super().__init__()
-        self.na, self.nb = TileNorm(c), TileNorm(c)
+        # Without norms (`PolicyV2(lean=True)`): a quarter less learning time for a 2-block
+        # trunk, whose zero-initialised last convolutions still start each block as the identity.
+        self.na, self.nb = (TileNorm(c), TileNorm(c)) if norms else (None, None)
         self.a = nn.Conv2d(c, c, 3, padding=1)
         self.b = nn.Conv2d(c, c, 3, padding=1)
         nn.init.zeros_(self.b.weight)
@@ -128,11 +130,11 @@ class ResBlockV2(nn.Module):
         self.gp = nn.Linear(3 * c, c) if gpool else None
 
     def forward(self, x, mask, area):
-        u = F.relu(self.na(x, mask))
+        u = F.relu(self.na(x, mask) if self.na is not None else x)
         y = self.a(u)
         if self.gp is not None:
             y = y + self.gp(masked_pool(u, mask, area)).to(y.dtype)[:, :, None, None]
-        return (x + self.b(F.relu(self.nb(y, mask)))) * mask
+        return (x + self.b(F.relu(self.nb(y, mask) if self.nb is not None else y))) * mask
 
 
 class PolicyV2(nn.Module):
@@ -152,11 +154,14 @@ class PolicyV2(nn.Module):
         return None
 
     def __init__(self, spec: dict[str, Any], channels: int = 64, blocks: int = 8, hidden: int = 256,
-                 action_hidden: int = 128, gpool_blocks: tuple[int, ...] = (2, 5)):
+                 action_hidden: int = 128, gpool_blocks: tuple[int, ...] = (2, 5), lean: bool = False):
         super().__init__()
         self.spec = spec
         self.hparams = dict(arch="v2", channels=channels, blocks=blocks, hidden=hidden,
-                            action_hidden=action_hidden, gpool_blocks=tuple(gpool_blocks))
+                            action_hidden=action_hidden, gpool_blocks=tuple(gpool_blocks), lean=lean)
+        # lean (new networks only; older checkpoints keep the exact path they trained with): no
+        # norms inside the residual blocks, and the tile embeddings folded into one one-hot GEMM.
+        self.lean = lean
         vocab = dict(spec["cat_planes"])
         table = torch.tensor(spec["unit_table"], dtype=torch.float32)
         self.register_buffer("unit_table", table, persistent=False)
@@ -171,7 +176,7 @@ class PolicyV2(nn.Module):
         g = spec["globals"]
         self.glob = nn.Sequential(nn.Linear(g, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU())
         self.glob_bias = nn.Linear(hidden, c)
-        self.blocks = nn.ModuleList(ResBlockV2(c, k in gpool_blocks) for k in range(blocks))
+        self.blocks = nn.ModuleList(ResBlockV2(c, k in gpool_blocks, norms=not lean) for k in range(blocks))
         self.final_norm = TileNorm(c)
         self.state = nn.Sequential(nn.Linear(3 * c + hidden, hidden), nn.ReLU())
         self.value = nn.Sequential(nn.Linear(hidden, hidden), nn.ReLU(), nn.Linear(hidden, 1))
@@ -204,8 +209,38 @@ class PolicyV2(nn.Module):
         """The value alone (no actions needed in `batch`): critic experiments, aokrl.value_lab."""
         return self.value(self.trunk(batch)[1]).squeeze(-1).float()
 
+    def _lean_input(self, batch, kinds):
+        """The first tile layer's pre-activation [B, H, W, 2c], the same function as the
+        embeddings + concatenation + Linear of `trunk`: each embedding table times its slice of
+        the layer's weight is one table of 2c-wide rows, so the four lookups become one one-hot
+        GEMM (the embeddings' sorting backward was a ninth of the learning pass)."""
+        cat, num = batch["cat"].long(), batch["num"]
+        B, _, H, W = num.shape
+        lin = self.tile[0]
+        wt = lin.weight
+        tabs = [self.terrain.weight, kinds, self.building_kind.weight, self.map_object.weight]
+        parts, col = [], 0
+        for tb in tabs:
+            parts.append(tb @ wt[:, col:col + tb.shape[1]].t())
+            col += tb.shape[1]
+        table = torch.cat(parts, 0)  # [sum of vocabularies, 2c]
+        offs = torch.tensor(np.cumsum([0] + [tb.shape[0] for tb in tabs[:-1]]), device=num.device)
+        idx = (cat + offs[None, :, None, None]).permute(0, 2, 3, 1).reshape(-1, len(tabs))
+        dt = torch.float16 if num.is_cuda else torch.float32
+        onehot = torch.zeros(idx.shape[0], table.shape[0], device=num.device, dtype=dt).scatter_(1, idx, 1.0)
+        n_num = len(self.spec["num_planes"])
+        w_num, w_y, w_x = wt[:, col:col + n_num], wt[:, col + n_num], wt[:, col + n_num + 1]
+        hw = batch["hw"].float()
+        ys = (torch.arange(H, device=num.device).float() + 0.5)[None, :, None] / hw[:, 0, None, None]
+        xs = (torch.arange(W, device=num.device).float() + 0.5)[None, None, :] / hw[:, 1, None, None]
+        numf = num.permute(0, 2, 3, 1).reshape(-1, n_num).to(dt) / 255.0
+        y = onehot @ table.to(dt) + numf @ w_num.t().to(dt)
+        return y.view(B, H, W, -1) + ys[..., None] * w_y + xs[..., None] * w_x + lin.bias
+
     def trunk(self, batch: dict[str, torch.Tensor]):
         """The board and globals -> (tile features h [B, C, H, W], state s [B, hidden], kinds, B, H, W)."""
+        if self.lean:
+            return self._lean_trunk(batch)
         cat, num = batch["cat"].long(), batch["num"].float() / 255.0
         B, _, H, W = num.shape
         mask = num[:, :1]  # on_map
@@ -224,6 +259,21 @@ class PolicyV2(nn.Module):
         for blk in self.blocks:
             x = blk(x, mask, area)
         h = F.relu(self.final_norm(x, mask))  # [B, C, H, W], zero off the map
+        s = self.state(torch.cat([masked_pool(h, mask, area).to(g.dtype), g], dim=1))
+        return h, s, kinds, B, H, W
+
+    def _lean_trunk(self, batch):
+        num = batch["num"]
+        B, _, H, W = num.shape
+        mask = num[:, :1].float() / 255.0  # on_map
+        area = mask.sum((1, 2, 3)).clamp(min=1.0)
+        kinds = self.kind_vectors()
+        g = self.glob(symlog(batch["globals"]))
+        y = F.relu(self._lean_input(batch, kinds))
+        x = (self.tile[2](y) + self.glob_bias(g)[:, None, None, :]).permute(0, 3, 1, 2) * mask
+        for blk in self.blocks:
+            x = blk(x, mask, area)
+        h = F.relu(self.final_norm(x, mask))
         s = self.state(torch.cat([masked_pool(h, mask, area).to(g.dtype), g], dim=1))
         return h, s, kinds, B, H, W
 

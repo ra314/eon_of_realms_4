@@ -148,6 +148,8 @@ def main(argv=None):
                    help="--gamma and --lam apply per game turn (at the agent's EndTurn), not per decision")
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--epochs", type=int, default=3)
+    p.add_argument("--profile-learn", action="store_true",
+                   help="time the learning pass's parts (synchronises the GPU between them; slower)")
     p.add_argument("--train-fraction", type=float, default=1.0,
                    help="learn from this random share of each update's decisions (more games per update "
                         "for the same learning cost: e.g. twice the --envs at 0.5)")
@@ -677,11 +679,24 @@ def main(argv=None):
                 "clipfrac": 0.0}
         count = nonfinite = 0
         warmup = update <= args.critic_warmup
+        lt = dict.fromkeys(("collate", "policy_fwd", "critic", "policy_bwd", "stats"), 0.0)
+
+        def mark(k, t_):
+            if not args.profile_learn:
+                return t_
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            now = time.perf_counter()
+            lt[k] += now - t_
+            return now
         for _ in range(args.epochs):
             if args.target_kl is not None and count and sums["kl"] / count > args.target_kl:
                 break
             for mb in size_buckets(batch, args.minibatch, rng):
+                tl_ = mark("stats", time.perf_counter())
                 b = M.collate([tr["obs"] for tr in mb], device)
+                cb = M.collate([cobs(tr["obs"]) for tr in mb], device) if critic is not None and args.critic_full else b
+                tl_ = mark("collate", tl_)
                 with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
                     logits, value = net(b)
                 logits, value = logits.float(), value.float()
@@ -698,9 +713,9 @@ def main(argv=None):
                 if critic is not None and replay is None:
                     # The separate critic learns the same returns; the policy's own value head is out of the loss.
                     critic.train()
+                    tl_ = mark("policy_fwd", tl_)
                     with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
-                        cv = critic.state_value(M.collate([cobs(tr["obs"]) for tr in mb], device)
-                                                if args.critic_full else b)
+                        cv = critic.state_value(cb)
                     cvl = F.mse_loss(cv.float(), ret)
                     if torch.isfinite(cvl):
                         sep_opt.zero_grad()
@@ -710,6 +725,7 @@ def main(argv=None):
                         sep_scaler.step(sep_opt)
                         sep_scaler.update()
                     vl = cvl.detach()
+                    tl_ = mark("critic", tl_)
                 loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent
                 exp_t = torch.tensor([tr["expert"] for tr in mb], device=device)
                 has = exp_t >= 0
@@ -743,6 +759,7 @@ def main(argv=None):
                     scaler.step(opt)
                 if not (warmup and critic is not None):
                     scaler.update()
+                tl_ = mark("policy_bwd", tl_)
                 with torch.no_grad():
                     sums["kl"] += (old - logp).mean().item()
                     sums["clipfrac"] += ((ratio - 1).abs() > args.clip).float().mean().item()
@@ -816,6 +833,7 @@ def main(argv=None):
                 "midgame_failures": env.start_failures} if args.midgame_share > 0 else {}),
             "collect_s": round(collect_s, 1),
             "collect_steps": steps_taken,
+            **({f"learn_{k}_s": round(v_, 2) for k, v_ in lt.items()} if args.profile_learn else {}),
             **{f"collect_{k}_s": round(v_, 2) for k, v_ in tm.items()},
             "update_s": round(time.time() - t0 - collect_s, 1),
         }

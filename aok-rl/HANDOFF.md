@@ -2,7 +2,7 @@
 
 **Next goal (2026-11-23): a superhuman model.** The plan is in `aok-rl/PLAN-superhuman.md`; read it before starting new RL work.
 
-**Paused (2026-11-25 07:35, at the user's request, Phase 2):** `runs/et1`, PPO on the distilled stem entity transformer (distillation in `runs/et-full`; student baseline 1923, update 25 quick Elo 1919 ± 23 against bar 2002). Stopped at update 29; `runs/et1/train/last.pt` holds update 25 or later. Resume (continues from `train/last.pt` with `--resume`): `cd runs && nohup ../.venv/bin/python -u drivers/driver.py 24 "$PWD/et1" >> et1/driver.log 2>&1 &`. Nothing is running.
+**Stopped (2026-11-25 13:10, at the user's request, Phase 2):** `runs/et1`, PPO on the distilled stem entity transformer (distillation in `runs/et-full`). Quick Elo against bar 2002: start 1923, u25 1919, u50 1911, u75 1893 (drifting down). Stopped at update 83; `runs/et1/train/last.pt` is update 80. Now 192 envs / `--steps 64`; rollout grouped by board size. Resume: `cd runs && nohup ../.venv/bin/python -u drivers/driver.py 24 "$PWD/et1" >> et1/driver.log 2>&1 &`. Suggested next: `--anchor-coef` > 0 (stay near the start policy); look into learning time rising 25 s to 40 s within each 25-update chunk. Nothing is running.
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
 

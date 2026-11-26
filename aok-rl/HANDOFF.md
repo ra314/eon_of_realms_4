@@ -37,6 +37,22 @@
 - **Next:** with scratch1 stopped after the u1850 rating, run `.venv/bin/python aok-rl/examples/bench_actors.py`. It resumes copies of `last.pt` with a single loop and with 1, 2, 3 and 4 actor threads, and logs decisions/s, learning time, lowest available RAM, GPU busy and CPU use to `runs/bench-actors/summary.jsonl`.
 - Then restart scratch1 with the best safe setting (add `--actors N --min-free-gb 3` to `train_args.json`) and check the kernel's page-fault count stays 0.
 
+**GPU benchmark (2026-11-26 20:35–21:10, `aok-rl/examples/bench_actors.py`, from u1850, 4 updates each; stopped before 3 and 4 actors finished because the user wanted to play):**
+
+| Setting | s/update | decisions/s | learn s | wait for games s | lowest RAM available |
+|---|---|---|---|---|---|
+| one loop (new settings) | 66.5 | 983 | 28 | 38 | 4.1 GB |
+| 1 actor thread | 76.4 | 857 | 30 | 49 | 19.1 GB |
+| 2 actor threads | 65.8 | 994 | 33 | 35 | 19.2 GB |
+
+- The recipe change did most of the work. One pass per batch and a pool of 9 took an update from about 155 s to 66 s, about 420 → 983 decisions/s, so 750M is about 9 days.
+- Thread actors barely overlap yet: learning and play contend for the GIL and the GPU in one process.
+- Actor mode compresses decisions, which freed about 15 GB of RAM.
+- 0 GPU page faults throughout.
+- Next speed work: find what holds the GIL during learning (collate and Python glue), or use CUDA streams per actor.
+
+**22:21: scratch1 restarted from u1850** with `--actors 2 --min-free-gb 3` added to `train_args.json`.
+
 **Compute budget (the user, 2026-11-26): about $50 of cloud, if worth it.**
 - Home power: the GPU measured 146 W while training, so the wall draw is about 260–280 W, 6.5 kWh a day. That is about $1–2 a day, or $10–50 per 1B decisions depending on speed and tariff. Home is about as cheap per decision as any cloud; renting buys speed.
 - Plan: keep training at home with the speedups. At about 150–200M decisions, look at the quick-Elo trend.

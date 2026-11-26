@@ -887,7 +887,7 @@ def main(argv=None):
 
         if selfplay and update % args.snapshot_every == 0:
             pool_states.append(copy.deepcopy(net.state_dict()))
-            if len(pool_states) > args.pool_size:
+            while len(pool_states) > args.pool_size:  # while: a smaller --pool-size on resume shrinks the pool
                 pool_states.pop(1 + len(args.pool_add))  # keep the first and --pool-add for variety
             pool[:] = [pool_model(k) for k in range(len(pool_states))]
             for i in range(n):

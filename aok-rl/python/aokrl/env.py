@@ -83,8 +83,8 @@ class MultiEnv:
     `i` of the whole is environment `i - offset` of its part. Every part must give the same
     observations (`spec`)."""
 
-    def __init__(self, parts: list[tuple[dict[str, Any], int]], seed: int = 0):
-        self.parts = [VecEnv(c, n, seed + 7919 * k) for k, (c, n) in enumerate(parts) if n > 0]
+    def __init__(self, parts: list[tuple[dict[str, Any], int]], seed: int = 0, threads: int | None = None):
+        self.parts = [VecEnv(c, n, seed + 7919 * k, threads) for k, (c, n) in enumerate(parts) if n > 0]
         self.spec = self.parts[0].spec
         if any(p.spec != self.spec for p in self.parts):
             raise ValueError("the parts give different observations")

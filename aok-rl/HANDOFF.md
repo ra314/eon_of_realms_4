@@ -4,6 +4,50 @@
 
 **Running (from 20:30; paused 20:55–21:30 for the user) (2026-11-25, the user's choice: from scratch on the Polytopia bot's recipe; aok-rl/PLAN-superhuman.md "From scratch"):** `runs/scratch1`. A random-init lean 2×64 net (`runs/scratch-speed/mk_init.py 2 64 lean`) and a random-init full-board critic; pure self-play (80% current, 20% of 10 snapshots taken every 25 updates), no scripted opponents in training; 192 envs × 64 steps (~12.3k decisions per update), lr and critic lr 3e-4, ent 0.01, `--turn-gae --gamma 0.997`, new `--cap-bootstrap` (a game at its round limit bootstraps from the critic instead of scoring a draw; `--draw-reward 0`). The driver gives a quick Elo reading against the scripted AIs every 200 updates (24 scenarios; bar 2002 in `references.json`, so the random start is not the reference). The user will buy compute if the trajectory looks good. Baseline (random start) 72 ± 482; quick readings u200 612 ± 104, u400 909 ± 47, u600 743 ± 72 (scripted AIs 1223–1514; from u425 the round-cap share rose again, 17% → 38%, games 127 → 139 rounds, attack rate 0.061 → 0.041: watch for a passive self-play equilibrium); u800 627 ± 99 (capped share back to 27%, so not passivity). **02:50 (2026-11-26): pool widened** (Claude's call): `--snapshot-every 50 --pool-size 20` (was 25 / 10). The old pool held only the last ~225 updates (~3M samples, about one of the Polytopia bot's updates), so past strategies were forgotten; resumed from u800. u1000 723 ± 76, u1200 936 ± 44 (new best), u1400 893 ± 49. **07:56: `--accum 16`** (new: gradients of 16 minibatches of 256 add up before each step, a 4,096-decision step; 9 optimizer steps per update instead of 144). The Polytopia bot used 16,384-decision minibatches and found more, smaller steps noisier and worse; ours took ~64× more steps per sample at the same lr 3e-4. Resumed from u1400. u1600 967 ± 41 (best so far; entropy still swings 2.2–3.7 between nearby updates, so not step noise). Updates slowed from ~17 s to ~25 s as games got richer; round-cap share fell 55% (u100) → 31% (u400). Paused at update 76; `train/last.pt` is update 75. **09:55: closer to the Polytopia recipe (the user: "as close to his recipe as possible")**: updates of ~65k decisions (`--steps 340`; his 262k, and he found 65k matched it per sample), optimizer steps of 16,384 (`--accum 64`, his minibatch), new `--adv-floor 0.01` (advantages over max(std, 0.01), his floor; raw std logged as `adv_std`), `--snapshot-every 10 --save-every 10` (the same ~650k decisions between snapshots), driver `eval_every` 50 (~3.3M decisions between readings, as before). An update now takes ~2 min. Resumed from u1625. u1650 958 ± 42, u1700 1024 ± 37 (best; entropy now steady 3.2–3.4, the swings gone with the big batches; kl ~0.001 per update). u1750 975 ± 41; entropy climbed 3.37 → 4.13 over u1700–1750 (at 16k-decision steps the policy gradient averages down but the entropy bonus does not), so **15:32: `--ent-coef 0.003`** (was 0.01; the write-up gives no value), resumed from u1750. **16:39: reverted to `--ent-coef 0.01`** (the user: not something Kevin did; be more patient). u1750–1770 trained at 0.003. No more mid-run tuning on single readings. u1800 1011 ± 38 (entropy 3.99–4.24 over u1760–1800 at 0.01). From u1850, onto his actual scratch config (repo `weights/scratch-overnight/final.json`): `--epochs 1`, `--latest-prob 0.9`, `--snapshot-every 200 --pool-size 9` (first + 8), turn `--gamma 0.99`. Capped games keep the critic bootstrap (his code default and article ablation). Launch / resume: `cd runs && nohup ../.venv/bin/python -u drivers/driver.py 2000 "$PWD/scratch1" >> scratch1/driver.log 2>&1 &`.
 
+### scratch1: recipe check, compute and parallel training (2026-11-26)
+
+**Kevin's actual from-scratch recipe** (his repo, cloned read-only with the user's permission to the session scratchpad and never run; the files are `weights/scratch-overnight/final.json`, `docs/scratch-check-2026-10-22.md`, `docs/scratch-continuations-2026-10-23.md` and `src/polytopia_bot/rl/distributed.py` LearnerConfig):
+- Settings: 262k decisions per update, 16,384-decision minibatch, **1 epoch**, lr 3e-4, **entropy_coef 0.01** (held entropy at 2.9–3.0, KL ~0.005), **turn γ 0.99, λ 0.95**, **historical_probability 0.1** (90% self-play), snapshots every 50 updates (20-minute check) or 250 (overnight run) with 8 kept, fresh critic, target_kl 0.03, actors with max_lag 6, no anchor.
+- Capped games: his scratch runs gave the score leader ±1 at the cap. His code default (`cap_score_reward 0`) and his article ablation favour bootstrapping from the critic (85% against 71% decisive), and so does the user's view. **Keep `--cap-bootstrap`.**
+- Timeline: decisive games went from 1% to 98% within 100 updates. He passed his earlier lineage's best at about 750M decisions (2.3 h on his machines); the champion (scratch-cont-2) trained beyond that.
+- At update 1800, scratch1 had played about 30M decisions.
+
+**From u1850, scratch1 is on his settings** (the user agreed 2026-11-26): `--epochs 1`, `--latest-prob 0.9`, `--snapshot-every 200 --pool-size 9` (the first snapshot plus 8), `--gamma 0.99`. A smaller `--pool-size` now trims the pool on resume. The entropy bonus stays 0.01; the 0.003 used for u1750–1770 was a mistake the user caught.
+
+**Where an update's time went** (u1830, old settings: 63 s play + 96 s learn on 3 epochs):
+- Play: 32 s snapshot-opponent moves (20 pool models, one small GPU call each), 10 s live policy, 6 s critic, 14 s Rust env.
+- During play the GPU was 60–65% busy and the trainer used about 1.5 of 12 CPU threads. During learning the GPU was 93% busy and one Python thread was pegged.
+- So more CPU cores do nothing for the old single loop.
+- Memory: each stored decision is about 105 KB (boards, actions, and the critic's full board), so a 65k-decision batch is about 7 GB of the trainer's 16.7 GB. Only about 6 GB of the machine's 31 GB is available, and 4 GB has gone to swap.
+- zlib level 1 shrinks a decision 27× (to about 4 KB) at 0.2 ms to pack and 0.08 ms to unpack.
+
+**Parallel training: `ppo --actors N`** (`aok-rl/python/aokrl/actors.py`, new):
+- Game playing moves to N actors with their own environments, model copies, critic and pool. Each plays `--steps` per environment, computes advantages with its critic, and hands the learner a compressed chunk. It then starts the next chunk straight away, so play overlaps learning.
+- Chunks from weights more than `--max-lag` (default 2) updates old are dropped.
+- The learner decompresses and stacks the next minibatches on two threads while the GPU works (this prefetch runs in both modes).
+- **Actors are threads of one process by default.** The one-GPU-process rule stands: never run `--actor-processes` on this machine. That flag is for cloud machines with several or NVIDIA GPUs (`--actor-devices cuda:0,cuda:1`).
+- Each actor saves its games under way to `OUT/actorN-games.pt` at each `--save-every`, and the checkpoint records `games_in: actors`. Resumes work in both directions between modes.
+- Not supported with `--dump-values`, `--midgame-share`, `--lr-arms` or `--critic-replay`.
+- **Compute and RAM limits** for the user's desktop:
+  - `--duty F`: each loop works at most F of the time and sleeps the rest.
+  - `--env-threads N`: Rust threads per env group.
+  - `--min-free-gb X`: actors wait before a chunk while less memory is available.
+- Log fields: `actor_chunks`, `actor_lag_max`, `actor_dropped`, `actor_play_s`, `actor_slept_s`, `actor_ram_wait_s`, `learner_slept_s`.
+- Status: CPU smoke tests pass (tiny net, 2–3 actors, resumes, process mode). **Not yet run on the GPU.**
+- **Next:** with scratch1 stopped after the u1850 rating, run `.venv/bin/python aok-rl/examples/bench_actors.py`. It resumes copies of `last.pt` with a single loop and with 1, 2, 3 and 4 actor threads, and logs decisions/s, learning time, lowest available RAM, GPU busy and CPU use to `runs/bench-actors/summary.jsonl`.
+- Then restart scratch1 with the best safe setting (add `--actors N --min-free-gb 3` to `train_args.json`) and check the kernel's page-fault count stays 0.
+
+**Compute budget (the user, 2026-11-26): about $50 of cloud, if worth it.**
+- Home power: the GPU measured 146 W while training, so the wall draw is about 260–280 W, 6.5 kWh a day. That is about $1–2 a day, or $10–50 per 1B decisions depending on speed and tariff. Home is about as cheap per decision as any cloud; renting buys speed.
+- Plan: keep training at home with the speedups. At about 150–200M decisions, look at the quick-Elo trend.
+  - Still climbing: $50 of cloud (about 1–2B decisions) buys the next stretch quickly.
+  - Flat well below 2000: fix the recipe first; compute won't help.
+- Another Claude instance researched the cloud prices (26 Nov 2026):
+  - Avoid GPU clouds that come with only 4–16 vCPUs.
+  - Candidates: Vast.ai (a 3090, 4090 or 5090 on a host with 32+ threads and 96–128 GB RAM, about $0.15–0.65/h), or GCP g4-standard-48 spot (48 Zen 5 vCPUs, RTX PRO 6000, about $1.74/h).
+  - Its speed model assumed play scales with cores. That holds only with actors, about 1.5 threads each; the actor benchmark decides whether a many-core host is worth it.
+  - Benchmark a host for about an hour before committing money.
+
 **Stopped (2026-11-25 13:10, at the user's request, Phase 2):** `runs/et1`, PPO on the distilled stem entity transformer (distillation in `runs/et-full`). Quick Elo against bar 2002: start 1923, u25 1919, u50 1911, u75 1893 (drifting down). Stopped at update 83; `runs/et1/train/last.pt` is update 80. Now 192 envs / `--steps 64`; rollout grouped by board size. Resume: `cd runs && nohup ../.venv/bin/python -u drivers/driver.py 24 "$PWD/et1" >> et1/driver.log 2>&1 &`. Suggested next: `--anchor-coef` > 0 (stay near the start policy); look into learning time rising 25 s to 40 s within each 25-update chunk. Nothing is running.
 
 For the next session continuing the RL work. Read this, then aok-rl/LEARNINGS.md (lessons from every run) and aok-rl/README.md "Plan (2026-10-28): three models". Everything below runs on the user's desktop (RX 7800 XT, 12 cores) from the repository root:
@@ -230,7 +274,7 @@ What to watch for (from the previous model 2 attempts, before resting existed): 
 
 ## Rules you must follow
 
-- **One process on the GPU at a time.** Several GPU processes crashed the machine twice (amdgpu firmware hang). The driver runs PPO and benchmarks in turn; never start a second training, benchmark of checkpoints, cloning or evaluation while a driver runs. The driver logs the kernel's GPU page-fault count; anything above 0 is a warning sign: stop and tell the user. Scripted-only benchmarks (no `--policies`) and Godot screenshots use no compute and are fine.
+- **One process on the GPU at a time.** Several GPU processes crashed the machine twice (amdgpu firmware hang). The driver runs PPO and benchmarks in turn; never start a second training, benchmark of checkpoints, cloning or evaluation while a driver runs. The driver logs the kernel's GPU page-fault count; anything above 0 is a warning sign: stop and tell the user. Scripted-only benchmarks (no `--policies`) and Godot screenshots use no compute and are fine. `ppo --actors N` keeps its actors as threads of the one process and is fine; `--actor-processes` is not (cloud only).
 - **No CPU inference** for checkpoints: the user wants the GPU used.
 - **Stopping a driver** (kill the driver first, then its child, or the child keeps running as a second GPU process later):
 

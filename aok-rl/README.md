@@ -102,6 +102,16 @@ python -m aokrl.ppo --init runs/ppo/last.pt --opponent self --out runs/selfplay
 
 Both seats are the network. The other seat is the current policy half the time (`--latest-prob`), and otherwise a snapshot from the pool. Against the current policy both seats learn; against a snapshot, only the learning seat, which is random each game. A snapshot is added every `--snapshot-every` updates and up to `--pool-size` are kept. The pool always keeps the starting policy. Measure progress with `aokrl.evaluate` against the scripted AIs: self-play win rates hover around 50% by design.
 
+**Playing while learning (`--actors N`, `aokrl/actors.py`).** Normally one loop plays `--steps` decisions per environment and then learns. With `--actors N`:
+- N actors (threads of the same process, sharing the one GPU) play the games with their own copies of the policy, critic and pool, and send the learner compressed chunks of decisions.
+- They play the next chunk while the learner trains on the last one. A chunk from weights more than `--max-lag` updates old is dropped.
+- `--actor-processes` makes the actors separate processes, for machines with several GPUs (`--actor-devices cuda:0,cuda:1`). Not on the AMD desktop: several GPU processes crashed its driver (LEARNINGS.md).
+
+Limits for running on a shared PC:
+- `--duty 0.5`: each loop works at most half the time.
+- `--env-threads 2`: Rust threads per actor.
+- `--min-free-gb 3`: actors pause while less memory is available.
+
 ### 6. Mixed opponents, maps and settings
 
 `--opponent` takes a comma-separated list, and the environments are split evenly between its entries. The log then also shows the win rate against each. Maps, ages, victory conditions, fog of war and the blackmap can be mixed per episode too:

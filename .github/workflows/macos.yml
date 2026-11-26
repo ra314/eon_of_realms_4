@@ -1,0 +1,91 @@
+# Builds the macOS (Apple Silicon) export on GitHub's M1 runners and uploads it as an artifact.
+#
+# The Rust extension (aok-gdext) is built natively for aarch64-apple-darwin; Godot's export signs
+# the app ad hoc (no Apple Developer ID). The first time it is opened, macOS says it cannot check
+# the developer: right-click the app → Open, or run `xattr -dr com.apple.quarantine "Eon of Realms.app"`.
+#
+# Runs when started by hand (Actions → macOS → Run workflow), when this file changes on main, and on
+# a version tag (v*), which also attaches the zip to a GitHub release for that tag.
+name: macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/macos.yml"]
+    tags: ["v*"]
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The editor version the project is made with (project.godot: config/features 4.7).
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  build:
+    runs-on: macos-14  # Apple Silicon (M1)
+    permissions:
+      contents: write  # the release on a tag
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+
+      - name: Build the extension for Apple Silicon
+        run: |
+          cargo build -p aok-gdext --release
+          file target/release/libaok_gdext.dylib
+
+      - name: Cache Godot and its macOS export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-macos
+
+      - name: Download Godot and its macOS export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot
+          curl -sSL -o godot.zip "$base/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          unzip -q godot.zip -d ~/godot
+          curl -sSL -o templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          # Only the macOS templates (the archive holds every platform's).
+          unzip -q templates.tpz 'templates/macos.zip' 'templates/version.txt'
+          dest="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          mv templates/* "$dest"
+          rm -rf godot.zip templates.tpz templates
+
+      - name: Export
+        run: |
+          godot=~/godot/Godot.app/Contents/MacOS/Godot
+          mkdir -p build/macos
+          touch build/.gdignore
+          "$godot" --headless --path . --import
+          "$godot" --headless --path . --export-release macOS "build/macos/Eon of Realms.zip"
+          cd build/macos
+          unzip -q "Eon of Realms.zip"
+          ls "Eon of Realms.app/Contents/Frameworks"
+          codesign --verify --deep --verbose=2 "Eon of Realms.app"
+          rm -rf "Eon of Realms.app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eon-of-realms-macos-arm64
+          path: build/macos/Eon of Realms.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/macos/Eon of Realms.zip

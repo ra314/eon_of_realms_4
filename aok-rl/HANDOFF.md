@@ -51,7 +51,7 @@
 - 0 GPU page faults throughout.
 - Next speed work: find what holds the GIL during learning (collate and Python glue), or use CUDA streams per actor.
 
-**22:21: scratch1 restarted from u1850** with `--actors 2 --min-free-gb 3` added to `train_args.json`. u1900 884 ± 50: the first reading on his settings, down from 982 (≈2σ). Entropy 4.21, training W 39% D 32%, ~63 s per update, 20 GB available, 0 GPU faults. One reading after a settings change (and the pool reset to 9); per the user, wait for more readings before acting. u1950 842 ± 56 (training W 26% D 33%, entropy 4.21, 0 faults): a second low reading. u2000 900 ± 48 (W 30% D 30%, entropy 4.13, 0 faults): back up a little; carrying on.
+**22:21: scratch1 restarted from u1850** with `--actors 2 --min-free-gb 3` added to `train_args.json`. u1900 884 ± 50: the first reading on his settings, down from 982 (≈2σ). Entropy 4.21, training W 39% D 32%, ~63 s per update, 20 GB available, 0 GPU faults. One reading after a settings change (and the pool reset to 9); per the user, wait for more readings before acting. u1950 842 ± 56 (training W 26% D 33%, entropy 4.21, 0 faults): a second low reading. u2000 900 ± 48 (W 30% D 30%, entropy 4.13, 0 faults): back up a little; carrying on. u2050 858 ± 54 (W 34% D 30%, entropy 4.10, 0 faults).
 
 **Compute budget (the user, 2026-11-26): about $50 of cloud, if worth it.**
 - Home power: the GPU measured 146 W while training, so the wall draw is about 260–280 W, 6.5 kWh a day. That is about $1–2 a day, or $10–50 per 1B decisions depending on speed and tariff. Home is about as cheap per decision as any cloud; renting buys speed.

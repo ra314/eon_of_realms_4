@@ -615,6 +615,14 @@ def act(model: nn.Module, obs: list[dict[str, Any]], device, greedy: bool = Fals
     with autocast(device):
         logits, value = model(collate(obs, device))
     logits, value = logits.float(), value.float()
+    # A row whose fp16 trunk overflowed (NaN scores; scratch1 u2690, a no-norm trunk whose
+    # activations reached 65,504) is recomputed in float32.
+    bad = (torch.isnan(logits).any(-1) | ~torch.isfinite(value)).nonzero().flatten().tolist()
+    if bad:
+        l32, v32 = model(collate([obs[j] for j in bad], device))
+        logits[bad] = float("-inf")
+        logits[bad, :l32.shape[1]], value[bad] = l32.float(), v32.float()
+        act.fp32_rows = getattr(act, "fp32_rows", 0) + len(bad)
     dist = torch.distributions.Categorical(logits=logits)
     action = logits.argmax(-1) if greedy else dist.sample()
     return (action.cpu().numpy(), dist.log_prob(action).cpu().numpy(), value.cpu().numpy())

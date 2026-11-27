@@ -474,7 +474,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("play", help="play the games not yet in --out")
     q.add_argument("--out", default="runs/benchmark/games.jsonl")
-    q.add_argument("--players", type=lambda s: s.split(","), default=DEFAULT_PLAYERS)
+    q.add_argument("--players", type=lambda s: [x for x in s.split(",") if x], default=DEFAULT_PLAYERS,
+                   help="scripted players (\"\": none, e.g. checkpoints against --rl-opponents only)")
     q.add_argument("--seeds", type=int, default=6, help="seeds per scenario and pair; 4 games each")
     q.add_argument("--seed", type=int, default=1000, help="the first seed")
     q.add_argument("--scenarios", default="",

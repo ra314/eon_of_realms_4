@@ -276,3 +276,19 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       -> Done: the view keeps the tile's own state and marks the unit; on Blackmap its
          actions, Defense and Sight wait for Keep Move (GameSession::keep_move); a pickup
          makes the move final.
+  [ ] Suggest research before ending the turn: when the player ends their turn
+      and could start a research now (one is offered and they have the food and
+      gold for it), the end-of-turn popup says so and offers to open Research
+      instead. Today the popup (frontend/game/hud.gd show_end_turn_confirm) only
+      shows for End Turn from the keyboard or controller and only counts units
+      that have not moved; the End Turn button ends the turn at once, so it
+      needs the popup too, at least when there is something to suggest.
+  [ ] Bug (reported from an online match): the remote player clicked the host's
+      Scout while the host was ending their turn and saw where it ended up,
+      through the fog. Find where another player's unit info comes from its
+      real position rather than what the viewer saw: likely the selection uses
+      a stale view (the unit's old tile) while GameEngine.get_unit_actions
+      answers from the live state, including the full-speed range flash around
+      its new tile (frontend.rs unit_actions, the "range" for other players'
+      units) and the side panel. A unit the viewer cannot see now must not be
+      selectable or reveal anything; check hotseat hand-off and replays too.

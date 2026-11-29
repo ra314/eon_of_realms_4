@@ -329,7 +329,7 @@ func _poll_net() -> void:
 		hud.set_status("Lost the connection to the host. Quit to the main menu and join again to carry on.")
 	if not r.events.is_empty():
 		_after(r.events)
-	elif r.resynced:
+	elif r.resynced or r.get("names") is Array:
 		refresh()
 	if not remote_running and not claude_running and Session.is_hosting():
 		_show_waiting(r.connected)
@@ -350,7 +350,7 @@ func _show_waiting(connected: Array) -> void:
 	var missing := []
 	for p in Session.online_seats:
 		if not connected.has(p) and not connected.has(float(p)):
-			missing.append("Player %d" % (int(p) + 1))
+			missing.append(Session.display_name(int(p)))
 	var text := ""
 	if not missing.is_empty():
 		text = "Hosting online, waiting for %s to join. %s" % [", ".join(missing), Session.join_hint()]
@@ -957,8 +957,8 @@ func player_name(p: int) -> String:
 			var who := ", AI" if pl.get("is_ai", false) else (", Claude" if Session.is_claude_seat(p) else "")
 			if who == "" and Session.is_online():
 				who = ", online" if Session.is_remote_seat(p) else ", you"
-			return "Player %d (%s%s)" % [p + 1, pl.civ_name, who]
-	return "Player %d" % (p + 1)
+			return "%s (%s%s)" % [Session.display_name(p), pl.civ_name, who]
+	return Session.display_name(p)
 
 
 func pretty(id: String) -> String:

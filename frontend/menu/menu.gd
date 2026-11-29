@@ -52,9 +52,10 @@ var random_roads: CheckBox
 ## The generated map, when "Random map" is chosen.
 var random_map := {}
 var random_seed := 0
-## Join Online Game: the host's address.
+## Join Online Game: the host's address, and this player's nickname.
 var join_row: HBoxContainer
 var join_address: LineEdit
+var join_name: LineEdit
 
 
 func _ready() -> void:
@@ -384,8 +385,10 @@ func _rebuild_players(keep_starts := true) -> void:
 	for row in player_rows.get_children():
 		old.append([row.get_child(1).selected, row.get_child(2).selected,
 			row.get_child(3).selected, row.get_child(4).selected, row.get_child(5).selected,
-			row.get_child(6).get_selected_metadata()])
+			row.get_child(6).get_selected_metadata(), row.get_child(7).text])
 		row.queue_free()
+	# The nicknames typed last time, by seat.
+	var last_names: Array = Session.profile.get("names", [])
 	for i in int(player_count.value):
 		var row := HBoxContainer.new()
 		var swatch := ColorRect.new()
@@ -427,6 +430,14 @@ func _rebuild_players(keep_starts := true) -> void:
 		controller.item_selected.connect(ai_only)
 		ai_only.call()
 		row.add_child(_start_option(i, old[i][5] if keep_starts and i < old.size() else null))
+		var nick := LineEdit.new()
+		nick.placeholder_text = "Player %d" % (i + 1)
+		nick.max_length = Session.MAX_NAME_CHARS
+		nick.custom_minimum_size = Vector2(150, 0)
+		nick.tooltip_text = LibraryView.wrap_text(
+			"This seat's nickname, shown instead of \"Player %d\". Leave it empty for the number. A person joining online names their own seat." % (i + 1))
+		nick.text = old[i][6] if i < old.size() else (str(last_names[i]) if i < last_names.size() else "")
+		row.add_child(nick)
 		player_rows.add_child(row)
 	spawn_markers.queue_redraw()
 
@@ -568,6 +579,15 @@ func _config() -> Dictionary:
 	return config
 
 
+## Each seat's nickname ("" for none), by player index.
+func _names() -> Array:
+	var out := []
+	for row in player_rows.get_children():
+		if not row.is_queued_for_deletion():
+			out.append(Session.clean_name(row.get_child(7).text))
+	return out
+
+
 ## The player indices of the seats Claude plays.
 func _claude_seats() -> Array:
 	var out := []
@@ -611,15 +631,18 @@ func _rl_seats() -> Array:
 
 
 func _on_start() -> void:
+	var names := _names()
+	Session.profile["names"] = names
+	Session.save_profile()
 	if _is_random():
 		if not random_map.get("ok", false):
 			error_label.text = "Choose another random map."
 			return
 		error_label.text = Session.start_match(_config(), random_map.id, random_map.text,
-			_claude_seats(), [], _online_seats())
+			_claude_seats(), [], _online_seats(), names)
 	else:
 		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1], "",
-			_claude_seats(), _rl_seats(), _online_seats())
+			_claude_seats(), _rl_seats(), _online_seats(), names)
 
 
 func _on_load_pressed(button: Button) -> void:
@@ -669,6 +692,14 @@ func _join_row() -> HBoxContainer:
 	join_address.custom_minimum_size = Vector2(220, 0)
 	join_address.text = str(Session.profile.get("online", {}).get("address", ""))
 	join_row.add_child(join_address)
+	join_row.add_child(Ui.label("Your name"))
+	join_name = LineEdit.new()
+	join_name.placeholder_text = "optional"
+	join_name.max_length = Session.MAX_NAME_CHARS
+	join_name.custom_minimum_size = Vector2(160, 0)
+	join_name.text = str(Session.profile.get("online", {}).get("name", ""))
+	join_row.add_child(join_name)
+	join_name.text_submitted.connect(func(_t): _on_join())
 	var go := Ui.button("Join")
 	go.tooltip_text = "Connects to port %d on the host" % Session.engine.net_port()
 	go.pressed.connect(_on_join)
@@ -682,10 +713,11 @@ func _on_join() -> void:
 	if address == "":
 		error_label.text = "Enter the host's address."
 		return
-	Session.profile["online"] = {"address": address}
+	var name := Session.clean_name(join_name.text)
+	Session.profile["online"] = {"address": address, "name": name}
 	Session.save_profile()
 	error_label.text = "Connecting to %s…" % address
 	# Let the line show before the connection attempt holds the screen.
 	await get_tree().process_frame
 	await get_tree().process_frame
-	error_label.text = Session.join_online(address)
+	error_label.text = Session.join_online(address, name)

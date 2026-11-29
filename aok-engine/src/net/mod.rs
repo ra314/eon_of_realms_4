@@ -66,6 +66,26 @@ pub enum ServerMessage {
     MatchOver {
         winner: Option<PlayerId>,
     },
+    /// Every player's nickname, by player index ("" for none): after each join.
+    Names {
+        names: Vec<String>,
+    },
+}
+
+/// The longest nickname kept, in characters.
+pub const MAX_NAME_CHARS: usize = 20;
+
+/// A nickname as kept: trimmed, without control characters, at most `MAX_NAME_CHARS`.
+pub fn clean_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_NAME_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +124,8 @@ pub struct MatchServer {
     /// Which players were defeated at the last broadcast.
     defeated: Vec<bool>,
     over: bool,
+    /// Each player's nickname, by player index ("" for none). Not part of the game state.
+    names: Vec<String>,
 }
 
 impl MatchServer {
@@ -119,6 +141,19 @@ impl MatchServer {
             sent: session.log.entries.len(),
             defeated: defeated(state),
             over: state.outcome.is_some(),
+            names: vec![String::new(); state.players.len()],
+        }
+    }
+
+    /// The players' nicknames, by player index ("" for none).
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Sets the nicknames the host chose (by player index); a joining player names its own seat.
+    pub fn set_names(&mut self, names: &[String]) {
+        for (i, n) in self.names.iter_mut().enumerate() {
+            *n = names.get(i).map_or(String::new(), |n| clean_name(n));
         }
     }
 
@@ -168,7 +203,10 @@ impl MatchServer {
             )
         };
         match message {
-            ClientMessage::JoinLobby { lobby_id, .. } => {
+            ClientMessage::JoinLobby {
+                lobby_id,
+                player_name,
+            } => {
                 if lobby_id != self.lobby_id {
                     return reply(ServerMessage::JoinRefused {
                         reason: JoinRefusal::WrongLobby,
@@ -187,12 +225,29 @@ impl MatchServer {
                     });
                 };
                 self.seats.insert(from, seat);
+                let name = clean_name(&player_name);
+                if !name.is_empty()
+                    && let Some(n) = self.names.get_mut(seat.index())
+                {
+                    *n = name;
+                }
                 let (state, next_sequence) = self.snapshot(session, data);
-                reply(ServerMessage::LobbyJoined {
-                    player_id: seat,
-                    state,
-                    next_sequence,
-                })
+                let joined = Outgoing {
+                    to: Recipient::One(from),
+                    message: ServerMessage::LobbyJoined {
+                        player_id: seat,
+                        state,
+                        next_sequence,
+                    },
+                };
+                // Everyone joined, the newcomer included, learns the names.
+                let names = Outgoing {
+                    to: Recipient::All,
+                    message: ServerMessage::Names {
+                        names: self.names.clone(),
+                    },
+                };
+                (vec![joined, names], Vec::new())
             }
             ClientMessage::RequestResync => {
                 let (state, next_sequence) = self.snapshot(session, data);
@@ -298,6 +353,8 @@ pub struct Received {
     pub events: Vec<GameEvent>,
     /// The whole state was replaced (a snapshot).
     pub resynced: bool,
+    /// The players' nicknames, when the host sent them.
+    pub names: Option<Vec<String>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -391,6 +448,9 @@ impl MatchClient {
                 *session = GameSession::new(decode(&state)?, None);
                 self.next_sequence = next_sequence;
                 got.resynced = true;
+            }
+            ServerMessage::Names { names } => {
+                got.names = Some(names.iter().map(|n| clean_name(n)).collect());
             }
             _ => {}
         }

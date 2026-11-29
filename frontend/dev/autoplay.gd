@@ -40,6 +40,7 @@ extends Node
 ##       [--keys=A,B,…]    press input actions in turn, as from a keyboard or controller (e.g.
 ##                         next_unit,map_select,map_right,research_menu,ui_down,ui_accept);
 ##                         ACTION*N presses it N times; prints what has focus after each
+##       [--names=A,B,…]   seat i's nickname (with --join: this player's)
 ##       [--shot=out.png]  screenshot at the end
 ##
 ## Exits with code 1 if any engine call failed.
@@ -112,6 +113,7 @@ func _run() -> void:
 	for o in args.get("options", "").split(",", false):
 		config[{"garrison": "garrison_bonus", "fire": "building_attacks", "walls": "tc_walls", "wrap": "wrap_map", "convert": "hero_conversion"}[o]] = true
 	var err := ""
+	var names: Array = Array(args.names.split(",")) if args.has("names") else []
 	if args.has("load"):
 		var r: Dictionary = JSON.parse_string(Session.engine.load_match(FileAccess.get_file_as_bytes(args.load)))
 		if r.ok:
@@ -140,13 +142,13 @@ func _run() -> void:
 		config.map_seed = config.seed
 		err = Session.start_match(config, m.id, m.text)
 	elif args.has("join"):
-		err = Session.join_online(args.join)
+		err = Session.join_online(args.join, names[0] if names.size() > 0 else "")
 	elif args.has("online"):
-		err = Session.start_match(config, config.map_id, "", [], [], [1])
+		err = Session.start_match(config, config.map_id, "", [], [], [1], names)
 		if err == "":
 			print("HOSTING")
 	elif not args.has("load") and not args.has("lesson"):
-		err = Session.start_match(config, config.map_id)
+		err = Session.start_match(config, config.map_id, "", [], [], [], names)
 	if err != "":
 		_fail("start_match: " + err)
 		_finish()

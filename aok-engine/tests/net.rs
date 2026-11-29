@@ -53,8 +53,20 @@ impl Net {
             player_name: format!("p{}", id.0),
         };
         let mut out = self.handle(id, join);
-        assert_eq!(out.len(), 1);
         let msg = out.remove(0).message;
+        // A join is followed by the names, to everyone joined.
+        match &msg {
+            ServerMessage::LobbyJoined { .. } => {
+                assert!(matches!(
+                    out[..],
+                    [Outgoing {
+                        to: Recipient::All,
+                        message: ServerMessage::Names { .. }
+                    }]
+                ));
+            }
+            _ => assert!(out.is_empty()),
+        }
         if matches!(msg, ServerMessage::LobbyJoined { .. }) {
             self.clients
                 .insert(id, MatchClient::join(msg.clone()).unwrap());
@@ -298,4 +310,42 @@ fn a_join_during_a_move_the_host_can_take_back_gets_the_logged_state() {
             .any(|m| matches!(m, ServerMessage::StateSnapshot { .. }))
     );
     net.assert_in_sync();
+}
+
+#[test]
+fn joining_players_name_their_seats_and_everyone_learns_the_names() {
+    let mut net = Net::new();
+    net.server.set_names(&["  Host  ".into(), "ignored".into()]);
+    let n = net.session.state.players.len();
+    let out = net.handle(
+        ClientId(0),
+        ClientMessage::JoinLobby {
+            lobby_id: LOBBY.into(),
+            player_name: "  A very long nickname indeed\n".into(),
+        },
+    );
+    let ServerMessage::Names { names } = &out[1].message else {
+        panic!("no names after the join");
+    };
+    assert_eq!(names.len(), n);
+    assert_eq!(names[0], "Host");
+    // The joiner takes seat 1 and its name replaces the host's.
+    assert_eq!(names[1], "A very long nickname");
+    assert_eq!(names[1].chars().count(), aok_engine::net::MAX_NAME_CHARS);
+    // An empty name keeps the host's.
+    net.server
+        .set_names(&[String::new(), String::new(), "Third".into()]);
+    if n > 2 {
+        let out = net.handle(
+            ClientId(1),
+            ClientMessage::JoinLobby {
+                lobby_id: LOBBY.into(),
+                player_name: "   ".into(),
+            },
+        );
+        let ServerMessage::Names { names } = &out[1].message else {
+            panic!("no names after the join");
+        };
+        assert_eq!(names[2], "Third");
+    }
 }

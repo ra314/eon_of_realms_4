@@ -44,6 +44,11 @@ var rl_models: Array = []
 ## The seats RL checkpoints play: [{player, model, max_rounds}] (`model` indexes `rl_models`;
 ## `max_rounds` is the model's round limit on this match's map). A save keeps them beside it.
 var rl_seats: Array = []
+## Each player's nickname, by player index ("" or missing for none). Not part of the game
+## state: a save keeps them beside it (`.names.json`), and online the host shares them.
+var player_names: Array = []
+## The longest nickname kept (as `aok_engine::net::MAX_NAME_CHARS`).
+const MAX_NAME_CHARS := 20
 ## The tutorial lesson being played (an entry of `engine.lessons()`, plus "advisor": bool), or
 ## empty. Design Docs/TUTORIAL.md.
 var lesson := {}
@@ -120,7 +125,7 @@ func map_text(id: String) -> String:
 ## `Maps/` when empty; `claude` lists the seats Claude plays, `rl` the seats checkpoints play
 ## ([{player, model}]). Returns "" or the error.
 func start_match(config: Dictionary, id: String, text := "", claude := [], rl := [],
-		online := []) -> String:
+		online := [], names := []) -> String:
 	if text == "":
 		text = map_text(id)
 	var r: Dictionary = JSON.parse_string(engine.new_match(JSON.stringify(config), id, text))
@@ -131,6 +136,7 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	rl_seats = rl.duplicate(true)
 	_clear_online()
 	online_seats = online.duplicate()
+	player_names = names.map(clean_name)
 	lesson = {}
 	morning = {}
 	autosave_slot = _new_autosave_slot()
@@ -229,6 +235,7 @@ func start_lesson(id: String, advisor := true) -> String:
 	claude_seats = []
 	rl_seats = []
 	_clear_online()
+	player_names = []
 	autosave_slot = ""
 	lesson = found.duplicate()
 	lesson.advisor = advisor
@@ -402,6 +409,8 @@ func _write_save(dir: String, slot: String) -> String:
 		if c != null:
 			c.store_string(JSON.stringify(claude_seats))
 	_write_seats("%s/%s.online.json" % [dir, slot], online_seats)
+	_write_seats("%s/%s.names.json" % [dir, slot],
+		player_names if player_names.any(func(n): return n != "") else [])
 	var rl_path := "%s/%s.rl.json" % [dir, slot]
 	if rl_seats.is_empty():
 		if FileAccess.file_exists(rl_path):
@@ -455,6 +464,28 @@ func _claude_seats_of(base: String) -> Array:
 	return _seats_beside(base, ".claude.json")
 
 
+## The nicknames kept beside the save at `base` (by player index), if any.
+func names_beside(base: String) -> Array:
+	var path := base + ".names.json"
+	if not FileAccess.file_exists(path):
+		return []
+	var names = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return names.map(func(n): return clean_name(str(n))) if names is Array else []
+
+
+## A nickname as kept: one line, trimmed, at most MAX_NAME_CHARS characters.
+static func clean_name(name) -> String:
+	var n := str(name).replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges()
+	return n.left(MAX_NAME_CHARS).strip_edges()
+
+
+## How player `p` is called: their nickname, or "Player N".
+func display_name(p: int, names := player_names) -> String:
+	if p >= 0 and p < names.size() and str(names[p]) != "":
+		return str(names[p])
+	return "Player %d" % (p + 1)
+
+
 ## Player indices kept in the file `base` + `suffix`, if there is one.
 func _seats_beside(base: String, suffix: String) -> Array:
 	var out := []
@@ -503,6 +534,7 @@ func _load_bytes(bytes: PackedByteArray, base: String, map: String) -> String:
 	rl_seats = _rl_seats_of(base).seats
 	_clear_online()
 	online_seats = _seats_beside(base, ".online.json")
+	player_names = names_beside(base)
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
@@ -544,7 +576,7 @@ func open_replay(path: String) -> String:
 	for p in _seats_beside(base, ".online.json"):
 		seats[int(p)] = "Online"
 	replay = {"path": path, "base": base, "name": path.get_file().get_basename(),
-		"length": int(r.length), "turns": r.turns, "seats": seats,
+		"length": int(r.length), "turns": r.turns, "seats": seats, "names": names_beside(base),
 		"saved": int(r.saved), "stopped": r.stopped}
 	get_tree().change_scene_to_file(REPLAY_SCENE)
 	return ""
@@ -572,6 +604,7 @@ func goto_menu() -> void:
 	claude_seats = []
 	rl_seats = []
 	_clear_online()
+	player_names = []
 	lesson = {}
 	morning = {}
 	autosave_slot = ""
@@ -599,15 +632,17 @@ func _clear_online() -> void:
 func _host_online() -> String:
 	if online_seats.is_empty():
 		return ""
-	var r: Dictionary = JSON.parse_string(engine.net_host(PackedInt64Array(online_seats)))
+	var r: Dictionary = JSON.parse_string(engine.net_host(PackedInt64Array(online_seats),
+		PackedStringArray(player_names.map(str))))
 	if not r.ok:
 		return "Cannot host the online game: %s" % r.error
 	return ""
 
 
-## Joins the match hosted at `address`, and opens it. Returns "" or the error.
-func join_online(address: String) -> String:
-	var r: Dictionary = JSON.parse_string(engine.net_join(address))
+## Joins the match hosted at `address` as `name` ("" for none), and opens it. Returns "" or the
+## error. The host sends every player's nickname once joined (`net_poll`'s `names`).
+func join_online(address: String, name := "") -> String:
+	var r: Dictionary = JSON.parse_string(engine.net_join(address, clean_name(name)))
 	if not r.ok:
 		return "Cannot join: %s" % r.error
 	map_id = ""
@@ -615,6 +650,7 @@ func join_online(address: String) -> String:
 	rl_seats = []
 	_clear_online()
 	net_player = int(r.player)
+	player_names = []
 	lesson = {}
 	morning = {}
 	# The host keeps the match's save.
@@ -643,7 +679,10 @@ func is_remote_seat(player: int) -> bool:
 ## Serves the other machines; once per frame on the match screen: {events, log, connected,
 ## resynced, lost}.
 func net_poll() -> Dictionary:
-	return JSON.parse_string(engine.net_poll())
+	var r: Dictionary = JSON.parse_string(engine.net_poll())
+	if r.get("names") is Array:
+		player_names = r.names.map(clean_name)
+	return r
 
 
 ## How to join this hosted match, in words.

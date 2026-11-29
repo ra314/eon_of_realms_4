@@ -238,16 +238,21 @@ func _seat_name(p: int) -> String:
 	var pl: Dictionary = view.players[p]
 	if who == "":
 		who = "AI" if pl.is_ai else "Human"
-	return "Player %d · %s · %s" % [p + 1, pl.civ_name, who]
+	return "%s · %s · %s" % [_name(p), pl.civ_name, who]
+
+
+## Player `p`'s nickname from the save, or "Player N".
+func _name(p: int) -> String:
+	return Session.display_name(p, Session.replay.get("names", []))
 
 
 func _show_top() -> void:
 	var active := int(view.active_player)
 	var day := "Day %d" % int(view.round)
 	if view.outcome != null:
-		day += " · Player %d wins" % (int(view.outcome.winner) + 1)
+		day += " · %s wins" % _name(int(view.outcome.winner))
 	else:
-		day += " · Player %d to play" % (active + 1)
+		day += " · %s to play" % _name(active)
 	top_day.text = day
 	for i in player_rows.size():
 		var row: Dictionary = player_rows[i]

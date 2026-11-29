@@ -118,6 +118,8 @@ pub struct Polled {
     pub resynced: bool,
     /// Client only: the connection to the host is gone.
     pub lost: bool,
+    /// The players' nicknames (by player index), when they changed: a player joined.
+    pub names: Option<Vec<String>>,
 }
 
 /// The host: the listening socket, a connection per remote player and the seats.
@@ -130,14 +132,21 @@ pub struct Host {
 
 impl Host {
     /// Listens on every interface at `PORT` for the players of `remote_seats`.
-    pub fn listen(session: &GameSession, remote_seats: Vec<PlayerId>) -> std::io::Result<Self> {
+    /// `names`: the nicknames the host chose, by player index.
+    pub fn listen(
+        session: &GameSession,
+        remote_seats: Vec<PlayerId>,
+        names: &[String],
+    ) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("0.0.0.0", PORT))?;
         listener.set_nonblocking(true)?;
+        let mut server = MatchServer::new(session, LOBBY.into(), remote_seats);
+        server.set_names(names);
         Ok(Self {
             listener,
             conns: BTreeMap::new(),
             next_id: 0,
-            server: MatchServer::new(session, LOBBY.into(), remote_seats),
+            server,
         })
     }
 
@@ -195,7 +204,12 @@ impl Host {
                 let joining = matches!(m, ClientMessage::JoinLobby { .. });
                 let (out, events) = self.server.handle(session, data, id, m);
                 if joining && let Some(seat) = self.server.seat_of(id) {
-                    polled.log.push(format!("Player {} joined", seat.0 + 1));
+                    let name = self.server.names().get(seat.index()).cloned();
+                    polled.log.push(match name.filter(|n| !n.is_empty()) {
+                        Some(n) => format!("Player {} ({n}) joined", seat.0 + 1),
+                        None => format!("Player {} joined", seat.0 + 1),
+                    });
+                    polled.names = Some(self.server.names().to_vec());
                 }
                 // A refused join is answered, then the connection closed.
                 if out
@@ -255,7 +269,8 @@ pub struct Client {
 impl Client {
     /// Connects to `address` (a host name or IP, at `PORT` unless it names a port) and joins its
     /// match: the link and the match as the host has it.
-    pub fn join(address: &str) -> Result<(Self, GameSession), String> {
+    /// `name`: this player's nickname ("" for none).
+    pub fn join(address: &str, name: &str) -> Result<(Self, GameSession), String> {
         let address = address.trim();
         if address.is_empty() {
             return Err("enter the host's address".into());
@@ -281,7 +296,7 @@ impl Client {
         let mut conn = Conn::new(stream).map_err(|e| e.to_string())?;
         conn.queue(&ClientMessage::JoinLobby {
             lobby_id: LOBBY.into(),
-            player_name: String::new(),
+            player_name: name.to_string(),
         });
         let deadline = Instant::now() + JOIN_TIMEOUT;
         loop {
@@ -398,6 +413,9 @@ impl Client {
                 }
                 polled.events.extend(got.events);
                 polled.resynced |= got.resynced;
+                if got.names.is_some() {
+                    polled.names = got.names;
+                }
             }
             Err(e) => {
                 polled.log.push(e.to_string());

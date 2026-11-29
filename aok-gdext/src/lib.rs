@@ -389,10 +389,11 @@ impl GameEngine {
     }
 
     /// Hosts the match online (ARCHITECTURE.md §12): players on other machines join the human
-    /// seats `seats` (player indices) at this machine's address and `net_port()`.
+    /// seats `seats` (player indices) at this machine's address and `net_port()`. `names`: the
+    /// players' nicknames by player index ("" for none); a joining player names its own seat.
     /// Returns `{"ok": bool, "error": String}`.
     #[func]
-    fn net_host(&mut self, seats: PackedInt64Array) -> GString {
+    fn net_host(&mut self, seats: PackedInt64Array, names: PackedStringArray) -> GString {
         let Some(f) = self.inner.as_mut() else {
             return err_json("no match");
         };
@@ -403,25 +404,27 @@ impl GameEngine {
                 .iter()
                 .map(|p| PlayerId((*p).clamp(0, 255) as u8))
                 .collect();
-            match f.host_online(&seats) {
+            let names: Vec<String> = names.as_slice().iter().map(|n| n.to_string()).collect();
+            match f.host_online(&seats, &names) {
                 Ok(()) => ok_json(Value::Array(Vec::new())),
                 Err(e) => err_json(&e),
             }
         }
         #[cfg(target_family = "wasm")]
         {
-            let _ = (f, seats);
+            let _ = (f, seats, names);
             err_json("online play needs the desktop build")
         }
     }
 
-    /// Joins the match hosted at `address` (at `net_port()`); on success it is the live match, this machine playing the seat `player`. Returns `{"ok": bool, "error":
-    /// String, "player": int}`.
+    /// Joins the match hosted at `address` (at `net_port()`) under the nickname `name` ("" for
+    /// none); on success it is the live match, this machine playing the seat `player`. Returns
+    /// `{"ok": bool, "error": String, "player": int}`.
     #[func]
-    fn net_join(&mut self, address: GString) -> GString {
+    fn net_join(&mut self, address: GString, name: GString) -> GString {
         #[cfg(not(target_family = "wasm"))]
         {
-            match Frontend::join_online(DATA.clone(), &address.to_string()) {
+            match Frontend::join_online(DATA.clone(), &address.to_string(), &name.to_string()) {
                 Ok(f) => {
                     let player = self.net_player_of(&f);
                     self.inner = Some(f);
@@ -432,16 +435,17 @@ impl GameEngine {
         }
         #[cfg(target_family = "wasm")]
         {
-            let _ = address;
+            let _ = (address, name);
             err_json("online play needs the desktop build")
         }
     }
 
     /// Online: serves the other machines; call once per frame while the match screen runs.
     /// Returns `{"events": [...], "log": [String], "connected": [int], "resynced": bool,
-    /// "lost": bool}`: what remote commands (or, on a client, the host's broadcasts) did, lines
-    /// for the screen, the remote seats with a player connected (host), whether the state was
-    /// replaced by the host's, and whether the connection to the host is gone (client).
+    /// "lost": bool, "names": [String] or null}`: what remote commands (or, on a client, the
+    /// host's broadcasts) did, lines for the screen, the remote seats with a player connected
+    /// (host), whether the state was replaced by the host's, whether the connection to the host
+    /// is gone (client), and the players' nicknames when a player joined.
     #[func]
     fn net_poll(&mut self) -> GString {
         #[cfg(not(target_family = "wasm"))]
@@ -459,9 +463,13 @@ impl GameEngine {
                 "connected": connected,
                 "resynced": p.resynced,
                 "lost": p.lost,
+                "names": p.names,
             }));
         }
-        gstr(json!({"events": [], "log": [], "connected": [], "resynced": false, "lost": false}))
+        gstr(
+            json!({"events": [], "log": [], "connected": [], "resynced": false, "lost": false,
+            "names": null}),
+        )
     }
 
     /// Stops hosting or leaves the hosted match (leaving the match screen).

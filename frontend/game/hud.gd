@@ -196,12 +196,12 @@ func _build_top_bar() -> void:
 ## The hold-out rule in words, e.g. "Player 2 wins if still standing at the end of day 100."
 static func hold_out_text(view: Dictionary) -> String:
 	var hold: Dictionary = view.hold_out
-	return "Player %d wins if still standing at the end of day %d." % [int(hold.player) + 1, int(hold.rounds)]
+	return "%s wins if still standing at the end of day %d." % [Session.display_name(int(hold.player)), int(hold.rounds)]
 
 
 func update_top(view: Dictionary, actions: Dictionary) -> void:
 	var me: Dictionary = view.players[int(view.viewer)]
-	top_player.text = "Player %d — %s" % [int(me.id) + 1, me.civ_name]
+	top_player.text = "%s — %s" % [Session.display_name(int(me.id)), me.civ_name]
 	top_player.add_theme_color_override("font_color", Art.player_color(int(me.id)).lightened(0.3))
 	top_player.tooltip_text = LibraryView.wrap_text(LibraryView.civ_bonuses(me.civ))
 	top_day.text = "Day %d" % int(view.round)

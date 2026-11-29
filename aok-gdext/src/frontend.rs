@@ -346,7 +346,7 @@ impl Frontend {
     /// Hosts this match online at `online::PORT` for the human seats `seats`, which players on
     /// other machines join with this machine's address.
     #[cfg(not(target_family = "wasm"))]
-    pub fn host_online(&mut self, seats: &[PlayerId]) -> Result<(), String> {
+    pub fn host_online(&mut self, seats: &[PlayerId], names: &[String]) -> Result<(), String> {
         let s = &self.session.state;
         for p in seats {
             match s.config.player_configs.get(p.index()) {
@@ -358,7 +358,7 @@ impl Frontend {
                 return Err(format!("Claude plays Player {}", p.0 + 1));
             }
         }
-        let host = crate::online::Host::listen(&self.session, seats.to_vec())
+        let host = crate::online::Host::listen(&self.session, seats.to_vec(), names)
             .map_err(|e| format!("cannot listen on port {}: {e}", crate::online::PORT))?;
         self.net = Some(crate::online::Net::Host(host));
         Ok(())
@@ -367,8 +367,8 @@ impl Frontend {
     /// Joins the match hosted at `address` as a remote seat: this machine's copy of it. The AI
     /// and any Claude or RL seats play on the host.
     #[cfg(not(target_family = "wasm"))]
-    pub fn join_online(data: Arc<GameData>, address: &str) -> Result<Self, String> {
-        let (client, session) = crate::online::Client::join(address)?;
+    pub fn join_online(data: Arc<GameData>, address: &str, name: &str) -> Result<Self, String> {
+        let (client, session) = crate::online::Client::join(address, name)?;
         Ok(Self {
             data,
             session,
@@ -476,7 +476,11 @@ impl Frontend {
             .collect();
         // A move not yet kept reveals nothing, not even its own tile: the unit is marked, so
         // the frontend draws it over the fog.
-        let unseen_mover = if all { None } else { self.unseen_mover().map(|m| m.0) };
+        let unseen_mover = if all {
+            None
+        } else {
+            self.unseen_mover().map(|m| m.0)
+        };
         let players: Vec<Value> = s
             .players
             .iter()
@@ -1783,7 +1787,7 @@ while line := f.readline():
         let mut host = Frontend::new_match(data.clone(), config(), "arabia", &text)
             .unwrap()
             .0;
-        host.host_online(&[PlayerId(1)]).unwrap();
+        host.host_online(&[PlayerId(1)], &["Host".into()]).unwrap();
         // Some legal commands of the active player, then EndTurn.
         fn turn(f: &Frontend, k: usize) -> Vec<Command> {
             let mut cmds: Vec<Command> = legal_commands(&f.session.state, &f.data)
@@ -1797,11 +1801,14 @@ while line := f.readline():
         }
         let client = std::thread::spawn(move || {
             let data = Arc::new(GameData::load_test());
-            let mut f = Frontend::join_online(data, "127.0.0.1").unwrap();
+            let mut f = Frontend::join_online(data, "127.0.0.1", "Guest").unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let mut names = None;
             while f.session.state.round_number <= LAST {
                 assert!(std::time::Instant::now() < deadline, "timed out");
-                f.net_poll();
+                if let Some(n) = f.net_poll().and_then(|p| p.names) {
+                    names = Some(n);
+                }
                 if f.is_remote_turn() {
                     std::thread::sleep(std::time::Duration::from_millis(1));
                     continue;
@@ -1810,12 +1817,15 @@ while line := f.readline():
                     f.submit(c).unwrap();
                 }
             }
-            state_hash(&f.session.state)
+            (state_hash(&f.session.state), names)
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut names = None;
         while !client.is_finished() {
             assert!(std::time::Instant::now() < deadline, "timed out");
-            host.net_poll();
+            if let Some(n) = host.net_poll().and_then(|p| p.names) {
+                names = Some(n);
+            }
             if host.is_remote_turn() || host.session.state.round_number > LAST {
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 continue;
@@ -1830,7 +1840,12 @@ while line := f.readline():
             }
             assert!(host.submit(Command::EndTurn).is_err());
         }
-        assert_eq!(client.join().unwrap(), state_hash(&host.session.state));
+        let (hash, client_names) = client.join().unwrap();
+        assert_eq!(hash, state_hash(&host.session.state));
+        // Both sides know the host's name for seat 0 and the guest's for seat 1.
+        let want = vec!["Host".to_string(), "Guest".to_string()];
+        assert_eq!(names.as_ref().map(|n| &n[..2]), Some(&want[..]));
+        assert_eq!(client_names.as_ref().map(|n| &n[..2]), Some(&want[..]));
         assert!(host.session.log.entries.len() > 2 * LAST as usize);
     }
 
@@ -2133,7 +2148,9 @@ while line := f.readline():
         assert_eq!(acts["info"]["def"], Value::Null);
         assert_eq!(acts["can_undo"], true);
         assert!(acts["confirm"].is_object());
-        for key in ["attacks", "builds", "others", "powers", "heals", "converts", "merges"] {
+        for key in [
+            "attacks", "builds", "others", "powers", "heals", "converts", "merges",
+        ] {
             assert!(acts[key].as_array().unwrap().is_empty(), "{key}");
         }
 
@@ -2144,11 +2161,13 @@ while line := f.readline():
         assert_eq!(acts["unseen_tile"], true);
         assert!(acts["info"]["def"].is_number());
         assert_eq!(acts["can_undo"], true);
-        assert!(acts["others"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|o| o["label"] != "Take Relic"));
+        assert!(
+            acts["others"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["label"] != "Take Relic")
+        );
 
         // Kept: the tile is seen, the move is final, and the unit can still act.
         f.keep_move();

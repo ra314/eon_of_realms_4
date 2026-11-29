@@ -268,3 +268,11 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       map when it ends. Keep it cheap and quiet (no sounds) so the menu stays
       responsive, and fall back to the panorama on the web build if it is too
       slow there.
+  [ ] Unconfirmed moves reveal nothing (REQUIREMENTS.md §7.8): while a move can
+      still be taken back (GameSession::submit_move keeps it pending), the
+      destination tile must not show its terrain type, nor any unit, building,
+      relic or ruin on it, if the player could not already see it. Show it only
+      once the move is confirmed (the next command keeps it). Otherwise a player
+      can move onto a blackmapped tile, look, and undo for free. Check what the
+      view (aok-gdext frontend.rs view_as, the terrain layer, the side panel's
+      tile info) shows of a tile that is now only under the unit.

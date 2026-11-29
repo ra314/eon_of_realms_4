@@ -345,7 +345,13 @@ func _stats(pairs: Array) -> void:
 	g.columns = 3
 	g.add_theme_constant_override("h_separation", 14)
 	for p in pairs:
-		g.add_child(Ui.icon_label(Art.icon(p[0]), str(p[1]), 16))
+		var cell := Ui.icon_label(Art.icon(p[0]), str(p[1]), 16)
+		# An optional third entry: hover text.
+		if p.size() > 2 and p[2] != "":
+			cell.mouse_filter = Control.MOUSE_FILTER_STOP
+			cell.mouse_default_cursor_shape = Control.CURSOR_HELP
+			cell.tooltip_text = LibraryView.wrap_text(p[2])
+		g.add_child(cell)
 	side_box.add_child(g)
 
 
@@ -468,7 +474,9 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 	_side_header(Art.unit_texture(u.kind, u.civ), u.name, int(u.owner), state)
 	_stats([
 		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", _stat_or_unknown(u.def)],
-		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", _stat_or_unknown(u.sight)],
+		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", _stat_or_unknown(u.sight),
+			"Sight: how far the unit sees. Each tile it looks into costs sight points by its terrain (forests, swamps and mountains block more), so the area is not a circle; hills and mountains under the unit add to it."
+			+ ("\n\nThe dashed outline on the map marks the tiles it sees from here." if u.get("vision") is Array else "")],
 	])
 	if int(u.ribbons) > 0 or int(u.get("battles", 0)) > 0:
 		_ribbons(u)

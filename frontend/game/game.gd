@@ -782,6 +782,7 @@ func _show_targets() -> void:
 				var k := Board.key(tile[0], tile[1])
 				targets[k] = ["fire", a]
 				h[k] = ATTACK_COLOR
+	board.set_vision(actions.get("info", {}).get("vision") if selection.has("unit") else null)
 	board.set_highlights(h)
 
 
@@ -791,6 +792,7 @@ func _clear_selection() -> void:
 	build_choice = null
 	targets.clear()
 	board.selected_tile = Vector2i(-1, -1)
+	board.set_vision(null)
 	board.set_highlights({})
 	hud.clear_side()
 
@@ -816,6 +818,7 @@ func _do_move(m: Dictionary) -> void:
 		hud.show_toast(str(r.error), true)
 		refresh()
 		return
+	board.set_vision(null)
 	board.set_highlights({})
 	var u = _view_unit(int(selection.unit))
 	ui_event.emit("moved", {"kind": u.kind if u else "", "to": [int(m.x), int(m.y)]})

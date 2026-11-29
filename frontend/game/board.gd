@@ -14,6 +14,9 @@ var building_at := {}
 var unit_nodes := {}
 ## "x,y" → Color, for the selected unit's or builder's options.
 var highlights := {}
+## "x,y" → true: the tiles the selected unit sees; its outline is drawn.
+var vision := {}
+const VISION_COLOR := Color(1.0, 0.93, 0.55)
 var selected_tile := Vector2i(-1, -1)
 var hover_tile := Vector2i(-1, -1)
 ## The keyboard / controller cursor; drawn while `cursor_active` (the mouse hides it).
@@ -82,6 +85,31 @@ func set_highlights(h: Dictionary) -> void:
 	queue_redraw()
 
 
+## The selected unit's vision ([x, y] tiles), or [] for none.
+func set_vision(tiles) -> void:
+	vision.clear()
+	if tiles is Array:
+		for t in tiles:
+			vision[key(t[0], t[1])] = true
+	queue_redraw()
+
+
+## The outline of `vision`: a dashed line along every edge between a seen and an unseen tile.
+func _draw_vision() -> void:
+	for k in vision:
+		var xy: PackedStringArray = k.split(",")
+		var x := int(xy[0])
+		var y := int(xy[1])
+		var o := Vector2(x, y) * T
+		for side in [[Vector2i(0, -1), Vector2(0, 0), Vector2(T, 0)],
+				[Vector2i(0, 1), Vector2(0, T), Vector2(T, T)],
+				[Vector2i(-1, 0), Vector2(0, 0), Vector2(0, T)],
+				[Vector2i(1, 0), Vector2(T, 0), Vector2(T, T)]]:
+			if not vision.has(key(x + side[0].x, y + side[0].y)):
+				overlay.draw_line(o + side[1], o + side[2], Color(0, 0, 0, 0.6), 6.0)
+				overlay.draw_dashed_line(o + side[1], o + side[2], VISION_COLOR, 3.0, 10.0)
+
+
 func flash(tiles: Array, color: Color) -> void:
 	if _flash_tween:
 		_flash_tween.kill()
@@ -124,6 +152,7 @@ func _draw_overlay() -> void:
 			var r := Rect2(int(t[0]) * T, int(t[1]) * T, T, T).grow(-2)
 			overlay.draw_rect(r, Color(flash_color, 0.3 * flash_alpha))
 			overlay.draw_rect(r, Color(flash_color, 0.8 * flash_alpha), false, 2.0)
+	_draw_vision()
 	if hover_tile.x >= 0:
 		overlay.draw_rect(Rect2(hover_tile * T, Vector2(T, T)), Color(1, 1, 1, 0.5), false, 2.0)
 	if selected_tile.x >= 0:

@@ -35,7 +35,7 @@ use aok_engine::systems::monk::{can_convert, can_heal};
 use aok_engine::systems::movement::{can_move, effective_speed, move_range, reachable_paths};
 use aok_engine::systems::research::{can_advance, techs_of_current_age};
 use aok_engine::systems::target_tiles;
-use aok_engine::systems::vision::unit_sight;
+use aok_engine::systems::vision::{sight_tiles, unit_sight};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -678,6 +678,19 @@ impl Frontend {
             return Value::Null;
         };
         let rec = &d.units[&u.kind];
+        // The tiles the unit sees from where it stands, for its own team (the player whose turn
+        // it is) only: its sight spreads by terrain, so for anyone else it would show terrain
+        // they have not seen. Not from a pending move, which reveals nothing until kept.
+        let vision = u
+            .pos
+            .filter(|_| s.team_of(u.owner) == s.team_of(s.active_player))
+            .filter(|_| self.session.undoable_move() != Some(id))
+            .map(|p| {
+                let seen: Vec<TilePos> = sight_tiles(s, d, p, unit_sight(s, d, u, true))
+                    .into_iter()
+                    .collect();
+                tiles_json(&seen)
+            });
         let info = json!({
             "id": id.0,
             "kind": u.kind.as_str(),
@@ -692,6 +705,7 @@ impl Frontend {
             "sight": unit_sight(s, d, u, true),
             "ribbons": ribbons(u, rec),
             "battles": u.battles_entered,
+            "vision": vision,
             "category": rec.category,
             "abilities": rec.abilities.iter().map(|a| enum_str(&a)).collect::<Vec<_>>(),
             "has_moved": u.has_moved,

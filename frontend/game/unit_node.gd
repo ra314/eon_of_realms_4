@@ -154,8 +154,9 @@ func _draw() -> void:
 	draw_rect(box, Color(color.darkened(0.4), 0.9))
 	draw_string(font, box.position + Vector2(1, 13), hp, HORIZONTAL_ALIGNMENT_CENTER, box.size.x - 2, 13, Color.WHITE)
 	# Ribbons, bottom-left.
+	var ribbon := Art.ribbon_texture()
 	for i in int(unit.ribbons):
-		draw_rect(Rect2(Vector2(3 + i * 7, T - 14), Vector2(5, 11)), Color("f2c037"))
+		draw_texture_rect(ribbon, Rect2(Vector2(1 + i * 11, T - 22), Vector2(15, 21)), false)
 	if unit.relic:
 		draw_texture_rect(Art.feature_texture("Relic"), Rect2(Vector2(T - 24, 0), Vector2(22, 22)), false)
 	if unit.is_hero:

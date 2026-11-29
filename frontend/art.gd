@@ -113,6 +113,11 @@ static func icon(name: String) -> Texture2D:
 	return tex("res://Assets/UI/Icon_%s.png" % name)
 
 
+## A veteran ribbon (REQUIREMENTS.md §7.7).
+static func ribbon_texture() -> Texture2D:
+	return tex("res://Assets/UI/Unit_Ribbon.png")
+
+
 ## The part of a texture that is not transparent, so sprites with wide margins can be fitted to
 ## a tile by their figure.
 static func used_rect(t: Texture2D) -> Rect2:

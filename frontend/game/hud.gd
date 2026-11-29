@@ -410,6 +410,44 @@ func _abilities(ids: Array) -> void:
 	side_box.add_child(flow)
 
 
+## The unit's veteran ribbons (REQUIREMENTS.md §7.7): earned and still to earn, with what they
+## give and how far the next one is on hover.
+func _ribbons(u: Dictionary) -> void:
+	const MAX := 3
+	var have := int(u.ribbons)
+	var battles := int(u.get("battles", 0))
+	var per := 2 if u.abilities.has("SEASONED_VETERAN") else 3
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.mouse_default_cursor_shape = Control.CURSOR_HELP
+	for i in MAX:
+		var t := TextureRect.new()
+		t.texture = Art.ribbon_texture()
+		t.custom_minimum_size = Vector2(20, 28)
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if i >= have:
+			t.modulate = Color(1, 1, 1, 0.2)
+		row.add_child(t)
+	var l := Ui.label(" Veteran" if have > 0 else " Not yet a veteran", 13)
+	l.add_theme_color_override("font_color", Ui.TEXT_DIM)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(l)
+	var text := "Veteran ribbons: %d of %d. Each ribbon gives +15%% Attack and +15%% Defense" % [have, MAX]
+	text += (" (now +%d%% each).\n\n" % (15 * have)) if have > 0 else ".\n\n"
+	text += "A unit earns a ribbon for every %d battles it fights, attacking or defending%s. " % [
+		per, " (Seasoned Veteran: 2 instead of 3)" if per == 2 else ""]
+	if have >= MAX:
+		text += "This unit has all three."
+	else:
+		var left := per * (have + 1) - battles
+		text += "Battles fought: %d; the next ribbon after %d more." % [battles, left]
+	row.tooltip_text = LibraryView.wrap_text(text)
+	side_box.add_child(row)
+
+
 func _hint(text: String) -> void:
 	var l := Ui.label(text, 13)
 	l.add_theme_color_override("font_color", Ui.TEXT_DIM)
@@ -432,9 +470,9 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", _stat_or_unknown(u.def)],
 		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", _stat_or_unknown(u.sight)],
 	])
+	if int(u.ribbons) > 0 or int(u.get("battles", 0)) > 0:
+		_ribbons(u)
 	var extra := PackedStringArray()
-	if int(u.ribbons) > 0:
-		extra.append("%d ribbon%s" % [int(u.ribbons), "s" if int(u.ribbons) > 1 else ""])
 	extra.append(str(u.category) if terrain == "" else "%s on %s" % [str(u.category), game.pretty(terrain)])
 	_hint(", ".join(extra))
 	if not u.abilities.is_empty():

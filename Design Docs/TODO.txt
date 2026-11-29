@@ -258,13 +258,17 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       balance from what they get stuck on.
   [ ] Tutorial: a portrait for the advisor (the box borrows a Frankish
       Longswordsman) and a short sound per advisor line.
-  [ ] Main menu background: a live game instead of the static panorama
+  [x] Main menu background: a live game instead of the static panorama
       (frontend/menu/menu.gd draws Assets/Textures/Menu_Panorama.PNG). Play an
       AI-vs-AI match (scripted AIs, or an RL model once one is good enough)
       behind the menu, with the camera drifting over the action; start a new
       map when it ends. Keep it cheap and quiet (no sounds) so the menu stays
       responsive, and fall back to the panorama on the web build if it is too
       slow there.
+      -> Done: frontend/menu/menu_background.gd. Hard scripted AIs (Ave, Turtle or
+         Attila at random) on the menu's map and player count, 3 commands a second;
+         Dark Age, Conquest, no heroes, no Blackmap or Fog. The web build keeps the
+         panorama.
   [x] Unconfirmed moves reveal nothing (REQUIREMENTS.md §7.8): while a move can
       still be taken back (GameSession::submit_move keeps it pending), the
       destination tile must not show its terrain type, nor any unit, building,

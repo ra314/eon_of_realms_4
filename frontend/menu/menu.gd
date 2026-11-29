@@ -5,6 +5,7 @@ extends Control
 ## Game (ARCHITECTURE.md §12).
 
 const TutorialMenu := preload("res://frontend/tutorial/tutorial_menu.gd")
+const MenuBackground := preload("res://frontend/menu/menu_background.gd")
 const AGES := ["Dark", "Feudal", "Castle", "Imperial"]
 ## [label, config value, library setting key]
 const VICTORIES := [
@@ -56,6 +57,10 @@ var random_seed := 0
 var join_row: HBoxContainer
 var join_address: LineEdit
 var join_name: LineEdit
+## The AIs playing behind the menu (null on the web build, which keeps the panorama).
+var background: SubViewportContainer
+## Restarts the background a moment after the map or player count last changed.
+var _background_timer: Timer
 
 
 func _ready() -> void:
@@ -65,6 +70,14 @@ func _ready() -> void:
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	if not OS.has_feature("web"):
+		background = MenuBackground.new()
+		add_child(background)
+		_background_timer = Timer.new()
+		_background_timer.one_shot = true
+		_background_timer.wait_time = 0.4
+		_background_timer.timeout.connect(_play_background)
+		add_child(_background_timer)
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -439,6 +452,8 @@ func _rebuild_players(keep_starts := true) -> void:
 		row.add_child(nick)
 		player_rows.add_child(row)
 	spawn_markers.queue_redraw()
+	if _background_timer != null:
+		_background_timer.start()
 
 
 ## Seat `seat`'s start position choice: drawn at random, or one of the map's positions, numbered
@@ -627,6 +642,17 @@ func _rl_seats() -> Array:
 				"max_rounds": Session.rl_max_rounds(m, maps[map_option.selected - 1])})
 		i += 1
 	return out
+
+
+## The background match on the map and player count chosen now.
+func _play_background() -> void:
+	var players := int(player_count.value)
+	if _is_random():
+		if random_map.get("ok", false):
+			background.play(random_map.id, random_map.text, random_seed, players, true)
+	elif map_option.selected > 0:
+		var id := maps[map_option.selected - 1]
+		background.play(id, Session.map_text(id), 0, players, false)
 
 
 func _on_start() -> void:

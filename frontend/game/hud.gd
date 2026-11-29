@@ -183,7 +183,7 @@ func _build_top_bar() -> void:
 	controls.next_unit = next_unit_button
 	end_turn_button = Ui.button("  End Turn  ")
 	end_turn_button.tooltip_text = "End your turn (End or Shift+Enter / Start asks first)"
-	end_turn_button.pressed.connect(func(): game.end_turn())
+	end_turn_button.pressed.connect(request_end_turn)
 	h.add_child(end_turn_button)
 	controls.end_turn = end_turn_button
 	# Clicked with the mouse, these must not keep the focus: the arrow keys would then move along
@@ -1141,6 +1141,46 @@ func _overlay_action(parent: Control, text: String, action: Dictionary, tooltip 
 	return b
 
 
+## What the player's own buildings offer now, by tech: each with its command, `error` (null
+## when it can be started now) and the `building` that offers it.
+func _offered_research() -> Dictionary:
+	var offered := {}
+	for b in game.view.buildings:
+		if int(b.owner) != int(game.view.viewer) or not b.complete:
+			continue
+		var ba: Dictionary = Session.building_actions(int(b.id), game.viewer)
+		for r in ba.get("research", []):
+			if not offered.has(r.tech):
+				var entry: Dictionary = r.duplicate()
+				entry.building = ba.info.name
+				offered[r.tech] = entry
+	return offered
+
+
+## What the player could research right now (affordable, nothing being researched today):
+## Age Up first, then the techs, by name.
+func research_suggestions() -> PackedStringArray:
+	var out := PackedStringArray()
+	var me: Dictionary = game.view.players[int(game.view.viewer)]
+	var age_up = game.player_actions.get("age_up")
+	if age_up is Dictionary and age_up.get("cost") and age_up.get("error") == null:
+		out.append("Age Up to %s" % _next_age(me.age))
+	var techs := _offered_research().values().filter(func(r): return r.get("error") == null)
+	techs.sort_custom(func(a, b): return str(a.name) < str(b.name))
+	for r in techs:
+		out.append(str(r.name))
+	return out
+
+
+## The End Turn button: ends the turn, unless the player could still research something; then
+## it asks first, suggesting that.
+func request_end_turn() -> void:
+	if research_suggestions().is_empty():
+		game.end_turn()
+	else:
+		show_end_turn_confirm()
+
+
 ## The research menu (MANUAL.md, Research and Technologies): every technology in the game by
 ## age, each with the building that offers it (or that it still needs), researched ones
 ## included, plus Age Up and cancelling the day's research. One research a day, as at the buildings themselves.
@@ -1164,17 +1204,7 @@ func show_research() -> void:
 		var what: String = Ui.cost_text(age_up.cost) if age_up.cost else str(age_up.error)
 		_overlay_action(list, "Age Up to %s — %s" % [_next_age(me.age), what], age_up,
 			"Advance to %s (%d techs this age)" % [_next_age(me.age), int(me.techs_this_age)])
-	# What the player's own buildings offer now, with the command to research each.
-	var offered := {}
-	for b in game.view.buildings:
-		if int(b.owner) != int(game.view.viewer) or not b.complete:
-			continue
-		var ba: Dictionary = Session.building_actions(int(b.id), game.viewer)
-		for r in ba.get("research", []):
-			if not offered.has(r.tech):
-				var entry: Dictionary = r.duplicate()
-				entry.building = ba.info.name
-				offered[r.tech] = entry
+	var offered := _offered_research()
 	# Every tech in the game: the offered ones, plus those whose building is not built yet.
 	var techs := []
 	for tech in acts.get("techs", []):
@@ -1321,13 +1351,27 @@ func show_empire_review() -> void:
 	close.grab_focus.call_deferred()
 
 
-## End Turn from the keyboard or controller asks first, saying how many units have not moved.
+## Asks before ending the turn (End Turn from the keyboard or controller, or the button when
+## something could still be researched): how many units have not moved, and what the player
+## could research today, with a button to open Research instead.
 func show_end_turn_confirm() -> void:
 	var v := _overlay(0.35, true, "end_turn")
 	var n: int = game.ready_units().size()
 	var q := Ui.label("End your turn?" + ("" if n == 0 else "\n%d unit%s ha%s not moved." % [n, "" if n == 1 else "s", "s" if n == 1 else "ve"]), 18)
 	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(q)
+	var can := research_suggestions()
+	if not can.is_empty():
+		const SHOWN := 3
+		var names := ", ".join(can.slice(0, SHOWN))
+		if can.size() > SHOWN:
+			names += " and %d more" % (can.size() - SHOWN)
+		var tip := Ui.label("You can still research today: %s." % names, 15)
+		tip.add_theme_color_override("font_color", Color("ffe7a0"))
+		tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tip.custom_minimum_size = Vector2(420, 0)
+		v.add_child(tip)
 	var h := HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 16)
@@ -1336,6 +1380,12 @@ func show_end_turn_confirm() -> void:
 		close_overlay()
 		game.end_turn())
 	h.add_child(go)
+	if not can.is_empty():
+		var research := Ui.button("  Research  ")
+		research.pressed.connect(func():
+			close_overlay()
+			show_research())
+		h.add_child(research)
 	var no := Ui.button("  Cancel  ")
 	no.pressed.connect(close_overlay)
 	h.add_child(no)

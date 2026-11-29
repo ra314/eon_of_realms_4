@@ -257,7 +257,7 @@ func _fire(game) -> void:
 	for b in game.view.buildings:
 		if int(b.owner) != game.viewer:
 			continue
-		var acts := Session.building_actions(int(b.id))
+		var acts := Session.building_actions(int(b.id), game.viewer)
 		if acts.get("fires", []).is_empty():
 			continue
 		game._select({"building": int(b.id)}, Vector2i(int(b.x), int(b.y)))
@@ -275,7 +275,7 @@ func _preview(game) -> void:
 	for u in game.view.units:
 		if int(u.owner) != game.viewer:
 			continue
-		var acts := Session.unit_actions(int(u.id))
+		var acts := Session.unit_actions(int(u.id), game.viewer)
 		if not acts.get("attacks", []).is_empty():
 			game._select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
 			game.camera.focus(Vector2(u.x, u.y) * Art.TILE)
@@ -324,7 +324,7 @@ func _play_turn(game) -> void:
 	for b in game.view.buildings.duplicate():
 		if int(b.owner) != me:
 			continue
-		var acts := Session.building_actions(int(b.id))
+		var acts := Session.building_actions(int(b.id), game.viewer)
 		for t in acts.get("train", []):
 			if t.error == null:
 				if not game.submit_action(t):

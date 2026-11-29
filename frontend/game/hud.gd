@@ -1169,7 +1169,7 @@ func show_research() -> void:
 	for b in game.view.buildings:
 		if int(b.owner) != int(game.view.viewer) or not b.complete:
 			continue
-		var ba: Dictionary = Session.building_actions(int(b.id))
+		var ba: Dictionary = Session.building_actions(int(b.id), game.viewer)
 		for r in ba.get("research", []):
 			if not offered.has(r.tech):
 				var entry: Dictionary = r.duplicate()

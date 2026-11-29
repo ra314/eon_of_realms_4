@@ -34,8 +34,8 @@ use aok_engine::systems::income::calculate_turn_income;
 use aok_engine::systems::monk::{can_convert, can_heal};
 use aok_engine::systems::movement::{can_move, effective_speed, move_range, reachable_paths};
 use aok_engine::systems::research::{can_advance, techs_of_current_age};
-use aok_engine::systems::target_tiles;
 use aok_engine::systems::vision::{sight_tiles, unit_sight};
+use aok_engine::systems::{target_tiles, visible_to};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -670,20 +670,26 @@ impl Frontend {
         })
     }
 
-    /// A unit's stats, and when it is the active player's, everything it can do now.
-    pub fn unit_actions(&self, id: UnitId) -> Value {
+    /// A unit's stats as `viewer` may know them, and when it is `viewer`'s own unit on their
+    /// turn, everything it can do now. Null for a unit of another team that `viewer` does not
+    /// see now: what the live state knows of it (where it is, how far it reaches) is hidden.
+    pub fn unit_actions(&self, id: UnitId, viewer: PlayerId) -> Value {
         let s = self.state();
         let d = &*self.data;
         let Some(u) = s.units.get(&id) else {
             return Value::Null;
         };
+        let own_team = s.team_of(u.owner) == s.team_of(viewer);
+        if !own_team && !u.pos.is_some_and(|p| visible_to(s, viewer, p)) {
+            return Value::Null;
+        }
         let rec = &d.units[&u.kind];
-        // The tiles the unit sees from where it stands, for its own team (the player whose turn
-        // it is) only: its sight spreads by terrain, so for anyone else it would show terrain
-        // they have not seen. Not from a pending move, which reveals nothing until kept.
+        // The tiles the unit sees from where it stands, for the viewer's own team only: its
+        // sight spreads by terrain, so for anyone else it would show terrain they have not seen.
+        // Not from a pending move, which reveals nothing until kept.
         let vision = u
             .pos
-            .filter(|_| s.team_of(u.owner) == s.team_of(s.active_player))
+            .filter(|_| own_team)
             .filter(|_| self.session.undoable_move() != Some(id))
             .map(|p| {
                 let seen: Vec<TilePos> = sight_tiles(s, d, p, unit_sight(s, d, u, true))
@@ -714,7 +720,7 @@ impl Frontend {
         });
         let Some(pos) = u
             .pos
-            .filter(|_| u.owner == s.active_player && s.outcome.is_none())
+            .filter(|_| u.owner == s.active_player && u.owner == viewer && s.outcome.is_none())
         else {
             // Another player's unit (or the match is over): how far it reaches at full speed,
             // shown for a moment when selected.
@@ -1002,14 +1008,25 @@ impl Frontend {
         })
     }
 
-    /// A building's state, and when it is the active player's, what it trains and researches.
-    pub fn building_actions(&self, id: BuildingId) -> Value {
+    /// A building's state as `viewer` may know it (null for another team's building out of
+    /// sight), and when it is `viewer`'s own on their turn, what it trains and researches.
+    pub fn building_actions(&self, id: BuildingId, viewer: PlayerId) -> Value {
         let s = self.state();
         let d = &*self.data;
         let Some(b) = s.buildings.get(&id) else {
             return Value::Null;
         };
         let rec = &d.buildings[&b.kind];
+        // Another team's building out of sight (as in the view): nothing of its live state.
+        if s.team_of(b.owner) != s.team_of(viewer)
+            && !s
+                .map
+                .footprint(b.pos, rec.footprint)
+                .iter()
+                .any(|t| visible_to(s, viewer, *t))
+        {
+            return Value::Null;
+        }
         let info = json!({
             "id": id.0,
             "kind": kind_str(b.kind),
@@ -1030,7 +1047,7 @@ impl Frontend {
             "attack_range": rec.attack_range,
             "has_fired": b.has_fired,
         });
-        if b.owner != s.active_player || s.outcome.is_some() {
+        if b.owner != s.active_player || b.owner != viewer || s.outcome.is_some() {
             return json!({"info": info});
         }
         let train: Vec<Value> = query::train_options(s, d, id)
@@ -1951,25 +1968,28 @@ while line := f.readline():
         s.set_unit_tile(spot, Some(enemy));
         s.unit_mut(enemy).unwrap().pos = Some(spot);
 
-        let acts = f.building_actions(tower);
+        let acts = f.building_actions(tower, f.session.state.active_player);
         assert_eq!(acts["info"]["attack"], 100);
         let fires = acts["fires"].as_array().unwrap();
         assert_eq!(fires.len(), 1);
         let cmd = parse_command(&fires[0]["command"].to_string()).unwrap();
         f.submit(cmd).unwrap();
         assert!(
-            f.building_actions(tower)["fires"]
+            f.building_actions(tower, f.session.state.active_player)["fires"]
                 .as_array()
                 .unwrap()
                 .is_empty()
         );
 
-        let walls = &f.building_actions(tc)["others"][0];
+        let walls = &f.building_actions(tc, f.session.state.active_player)["others"][0];
         assert!(walls["error"].is_null(), "{walls}");
         assert_eq!(walls["label"], "Build Walls");
         let cmd = parse_command(&walls["command"].to_string()).unwrap();
         f.submit(cmd).unwrap();
-        assert_eq!(f.building_actions(tc)["info"]["walls"], 1);
+        assert_eq!(
+            f.building_actions(tc, f.session.state.active_player)["info"]["walls"],
+            1
+        );
         assert_eq!(
             f.view(PlayerId(0))["buildings"]
                 .as_array()
@@ -2034,7 +2054,7 @@ while line := f.readline():
             .unwrap()
             .id;
         let tc = |f: &Frontend| {
-            let acts = f.unit_actions(villager);
+            let acts = f.unit_actions(villager, f.session.state.active_player);
             let builds = acts["builds"].as_array().unwrap().clone();
             builds
                 .into_iter()
@@ -2044,7 +2064,7 @@ while line := f.readline():
         let b = tc(&f);
         assert_eq!(b["placeable"], true, "{b}");
         assert!(b["error"].is_null(), "{b}");
-        let acts = f.unit_actions(villager);
+        let acts = f.unit_actions(villager, f.session.state.active_player);
         for b in acts["builds"].as_array().unwrap() {
             if b["kind"] != "TOWN_CENTER" {
                 assert_eq!(b["placeable"], false, "{b}");
@@ -2063,9 +2083,38 @@ while line := f.readline():
             .find(|u| u.owner != PlayerId(0) && u.pos.is_some())
             .unwrap()
             .id;
-        let acts = f.unit_actions(enemy);
+        // Out of sight, another team's unit tells nothing, not even that it is there.
+        let team = f.session.state.team_of(PlayerId(0));
+        let pos = f.session.state.units[&enemy].pos.unwrap();
+        let tile = f.session.state.map.index(pos);
+        f.session.state.visibility.get_mut(&team).unwrap().tiles[tile] = VisibilityState::FogOfWar;
+        assert_eq!(f.unit_actions(enemy, PlayerId(0)), Value::Null);
+        // In sight: its stats and how far it reaches, but no orders and no vision.
+        f.session.state.visibility.get_mut(&team).unwrap().tiles[tile] = VisibilityState::Visible;
+        let acts = f.unit_actions(enemy, PlayerId(0));
         assert!(!acts["range"].as_array().unwrap().is_empty(), "{acts}");
         assert!(acts.get("moves").is_none());
+        assert_eq!(acts["info"]["vision"], Value::Null);
+        // The active player's own unit, looked at by another player: no orders, no vision.
+        let own = f
+            .session
+            .state
+            .units
+            .values()
+            .find(|u| u.owner == PlayerId(0) && u.pos.is_some())
+            .unwrap()
+            .id;
+        let mine = f.unit_actions(own, PlayerId(0));
+        assert!(
+            mine.get("moves").is_some() && mine["info"]["vision"].is_array(),
+            "{mine}"
+        );
+        let other = f.session.state.units[&enemy].owner;
+        let theirs = f.unit_actions(own, other);
+        if theirs != Value::Null {
+            assert!(theirs.get("moves").is_none(), "{theirs}");
+            assert_eq!(theirs["info"]["vision"], Value::Null);
+        }
     }
 
     /// Every offered action is accepted, and the view only shows what the viewer may see.
@@ -2095,7 +2144,7 @@ while line := f.readline():
             assert_eq!(&vis[i..=i], "V");
         }
         for id in own {
-            let acts = f.unit_actions(UnitId(id as u32));
+            let acts = f.unit_actions(UnitId(id as u32), f.session.state.active_player);
             for key in [
                 "moves", "attacks", "heals", "converts", "merges", "others", "powers",
             ] {
@@ -2123,7 +2172,7 @@ while line := f.readline():
             .find(|u| u.owner == PlayerId(0))
             .unwrap()
             .id;
-        let acts = f.unit_actions(mover);
+        let acts = f.unit_actions(mover, f.session.state.active_player);
         let mv = &acts["moves"][0]["command"];
         let cmd = parse_command(&mv.to_string()).unwrap();
         f.submit(cmd).unwrap();
@@ -2144,7 +2193,7 @@ while line := f.readline():
             .find(|u| u.owner == PlayerId(0))
             .unwrap()
             .id;
-        let acts = f.unit_actions(mover);
+        let acts = f.unit_actions(mover, f.session.state.active_player);
         let mv = parse_command(&acts["moves"][0]["command"].to_string()).unwrap();
         f.submit_move(mv).unwrap();
         assert_eq!(f.session.undoable_move(), Some(mover));
@@ -2164,7 +2213,7 @@ while line := f.readline():
             .find(|u| u["id"] == mover.0)
             .unwrap();
         assert_eq!(u["unseen_tile"], true);
-        let acts = f.unit_actions(mover);
+        let acts = f.unit_actions(mover, f.session.state.active_player);
         assert_eq!(acts["unseen_tile"], true);
         assert_eq!(acts["info"]["def"], Value::Null);
         assert_eq!(acts["can_undo"], true);
@@ -2178,7 +2227,7 @@ while line := f.readline():
         // In Fog the terrain is known: the stats show, the move can still be kept or undone.
         let s = &mut f.session.state;
         s.visibility.get_mut(&team).unwrap().tiles[i] = VisibilityState::FogOfWar;
-        let acts = f.unit_actions(mover);
+        let acts = f.unit_actions(mover, f.session.state.active_player);
         assert_eq!(acts["unseen_tile"], true);
         assert!(acts["info"]["def"].is_number());
         assert_eq!(acts["can_undo"], true);
@@ -2195,7 +2244,7 @@ while line := f.readline():
         assert_eq!(f.session.undoable_move(), None);
         let view = f.view(PlayerId(0));
         assert_eq!(&view["visibility"].as_str().unwrap()[i..=i], "V");
-        let acts = f.unit_actions(mover);
+        let acts = f.unit_actions(mover, f.session.state.active_player);
         assert_eq!(acts["unseen_tile"], false);
         assert!(acts["info"]["def"].is_number());
         assert!(acts["confirm"].is_object());
@@ -2225,7 +2274,7 @@ while line := f.readline():
             .values()
             .find(|b| b.owner == PlayerId(0) && b.kind == BuildingKind::TownCenter);
         if let Some(tc) = tc {
-            let acts = f.building_actions(tc.id);
+            let acts = f.building_actions(tc.id, f.session.state.active_player);
             assert!(!acts["train"].as_array().unwrap().is_empty());
         }
         let p = f.player_actions();

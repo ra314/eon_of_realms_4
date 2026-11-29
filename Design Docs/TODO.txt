@@ -283,7 +283,7 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       shows for End Turn from the keyboard or controller and only counts units
       that have not moved; the End Turn button ends the turn at once, so it
       needs the popup too, at least when there is something to suggest.
-  [ ] Bug (reported from an online match): the remote player clicked the host's
+  [x] Bug (reported from an online match): the remote player clicked the host's
       Scout while the host was ending their turn and saw where it ended up,
       through the fog. Find where another player's unit info comes from its
       real position rather than what the viewer saw: likely the selection uses
@@ -292,3 +292,8 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       its new tile (frontend.rs unit_actions, the "range" for other players'
       units) and the side panel. A unit the viewer cannot see now must not be
       selectable or reveal anything; check hotseat hand-off and replays too.
+      -> Done: unit_actions / building_actions take the viewer. Another team's unit
+         or building out of the viewer's sight is null (not selectable); orders show
+         only for the viewer's own on their turn; the vision outline only for their
+         team. The full-speed range flash was the leak: it was drawn from the unit's
+         live tile over fogged tiles.

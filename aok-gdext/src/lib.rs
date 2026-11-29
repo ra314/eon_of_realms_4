@@ -513,13 +513,18 @@ impl GameEngine {
     }
 
     #[func]
-    fn get_unit_actions(&self, unit_id: i64) -> GString {
-        self.json(|f| f.unit_actions(UnitId(unit_id as u32)))
+    fn get_unit_actions(&self, unit_id: i64, viewer: i64) -> GString {
+        self.json(|f| f.unit_actions(UnitId(unit_id as u32), PlayerId(viewer.clamp(0, 255) as u8)))
     }
 
     #[func]
-    fn get_building_actions(&self, building_id: i64) -> GString {
-        self.json(|f| f.building_actions(BuildingId(building_id as u32)))
+    fn get_building_actions(&self, building_id: i64, viewer: i64) -> GString {
+        self.json(|f| {
+            f.building_actions(
+                BuildingId(building_id as u32),
+                PlayerId(viewer.clamp(0, 255) as u8),
+            )
+        })
     }
 
     #[func]

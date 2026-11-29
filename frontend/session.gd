@@ -367,13 +367,16 @@ func terrain() -> Dictionary:
 	return JSON.parse_string(engine.get_terrain())
 
 
-func unit_actions(id: int) -> Dictionary:
-	var r = JSON.parse_string(engine.get_unit_actions(id))
+## A unit as `viewer` may know it, and what it can do when it is theirs on their turn; empty
+## for another team's unit out of their sight.
+func unit_actions(id: int, viewer: int) -> Dictionary:
+	var r = JSON.parse_string(engine.get_unit_actions(id, viewer))
 	return r if r is Dictionary else {}
 
 
-func building_actions(id: int) -> Dictionary:
-	var r = JSON.parse_string(engine.get_building_actions(id))
+## A building as `viewer` may know it, as `unit_actions`.
+func building_actions(id: int, viewer: int) -> Dictionary:
+	var r = JSON.parse_string(engine.get_building_actions(id, viewer))
 	return r if r is Dictionary else {}
 
 

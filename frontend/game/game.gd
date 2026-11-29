@@ -722,7 +722,7 @@ func undo_move() -> void:
 
 func _reselect() -> void:
 	if selection.has("unit"):
-		actions = Session.unit_actions(selection.unit)
+		actions = Session.unit_actions(selection.unit, viewer)
 		if actions.is_empty():
 			_clear_selection()
 			return
@@ -734,7 +734,7 @@ func _reselect() -> void:
 		hud.show_unit(actions, _seen_terrain(board.selected_tile))
 		ui_event.emit("selected", {"unit": u, "actions": actions})
 	else:
-		actions = Session.building_actions(selection.building)
+		actions = Session.building_actions(selection.building, viewer)
 		if actions.is_empty():
 			_clear_selection()
 			return

@@ -649,13 +649,24 @@ func net_poll() -> Dictionary:
 	return JSON.parse_string(engine.net_poll())
 
 
-## This machine's addresses on the local network, for the players joining a hosted match.
+## Interfaces no other machine joins through: loopback, and the bridges of containers and
+## virtual machines.
+const VIRTUAL_INTERFACES := ["lo", "docker", "br-", "veth", "virbr", "vmnet", "vboxnet"]
+
+
+## This machine's IPv4 addresses on its networks, for the players joining a hosted match: home
+## network (192.168.*) first.
 func local_addresses() -> Array:
 	var out := []
-	for a in IP.get_local_addresses():
-		if a.contains(".") and not a.begins_with("127.") and not a.begins_with("169.254."):
-			out.append(a)
-	out.sort()
+	for iface in IP.get_local_interfaces():
+		var name: String = iface.get("name", "")
+		if VIRTUAL_INTERFACES.any(func(v): return name.begins_with(v)):
+			continue
+		for a in iface.get("addresses", []):
+			if a.contains(".") and not a.begins_with("127.") and not a.begins_with("169.254.") \
+					and not out.has(a):
+				out.append(a)
+	out.sort_custom(func(x, y): return [not x.begins_with("192.168."), x] < [not y.begins_with("192.168."), y])
 	return out
 
 

@@ -331,6 +331,8 @@ func _poll_net() -> void:
 		_after(r.events)
 	elif r.resynced:
 		refresh()
+	if not remote_running and not claude_running and Session.lobby_code != "":
+		_show_waiting(r.connected)
 	if not remote_running or _net_lost:
 		return
 	if Session.engine.is_remote_turn():
@@ -339,6 +341,22 @@ func _poll_net() -> void:
 		remote_running = false
 		hud.set_status("")
 		_turn_passed()
+
+
+## Hosting, on the host's own turns: how to join stays on the status line until every online
+## seat has a player.
+var _waiting_status := ""
+func _show_waiting(connected: Array) -> void:
+	var missing := []
+	for p in Session.online_seats:
+		if not connected.has(p) and not connected.has(float(p)):
+			missing.append("Player %d" % (int(p) + 1))
+	var text := ""
+	if not missing.is_empty():
+		text = "Hosting online, waiting for %s. %s" % [", ".join(missing), Session.join_hint()]
+	if text != _waiting_status:
+		_waiting_status = text
+		hud.set_status(text)
 
 
 ## The status line while a seat on another machine has its turn. `connected` (hosting): the

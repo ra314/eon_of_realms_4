@@ -574,13 +574,20 @@ impl Frontend {
                 .map(|p| [p.x, p.y])
                 .collect()
         };
-        let pickups: Vec<Value> = s
-            .map
-            .pickups
+        // Goats, Coins and Ruins: in Fog as the team last saw them (taken ones stay until seen).
+        let (pickups, ruins) = if all {
+            (
+                s.map.pickups.iter().map(|(p, k)| (*p, *k)).collect(),
+                s.map.ruins.iter().copied().collect(),
+            )
+        } else {
+            (s.known_pickups(team), s.known_ruins(team))
+        };
+        let pickups: Vec<Value> = pickups
             .iter()
-            .filter(|(p, _)| at(**p) == VisibilityState::Visible)
             .map(|(p, k)| json!({"x": p.x, "y": p.y, "kind": k}))
             .collect();
+        let ruins: Vec<[u16; 2]> = ruins.iter().map(|p| [p.x, p.y]).collect();
         let resources: Vec<Value> = s
             .map
             .resource_tiles
@@ -613,7 +620,7 @@ impl Frontend {
             "units": units,
             "buildings": buildings,
             "relics": visible_tiles(s.map.relics.iter().copied().collect()),
-            "ruins": visible_tiles(s.map.ruins.iter().copied().collect()),
+            "ruins": ruins,
             "pickups": pickups,
             "resources": resources,
             "white_flags": flags(&s.map.white_flag_tiles),
@@ -2152,6 +2159,17 @@ while line := f.readline():
         assert_eq!(acts["unseen_tile"], false);
         assert!(acts["info"]["def"].is_number());
         assert!(acts["confirm"].is_object());
+    }
+
+    /// A save from before `MapState::taken_unseen` (arabia, after one End Turn) still loads.
+    #[test]
+    fn saves_from_before_fog_memory_load() {
+        let data = Arc::new(GameData::load_test());
+        let bytes = std::fs::read("testdata/save_before_taken_unseen.sav").unwrap();
+        let f = Frontend::load(data, &bytes).unwrap();
+        assert!(f.session.state.map.taken_unseen.is_empty());
+        assert_eq!(f.session.state.active_player, PlayerId(1));
+        assert!(!f.session.state.map.pickups.is_empty() || !f.session.state.map.ruins.is_empty());
     }
 
     fn view_width(f: &Frontend) -> usize {

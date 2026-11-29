@@ -212,6 +212,7 @@ pub fn refresh_visibility(state: &mut GameState, data: &GameData, events: &mut V
         }
         state.visibility.insert(team, vis);
     }
+    state.forget_seen_taken();
 }
 
 /// Moves `index` from its sources to `sources`, updating `vis`; true if a tile changed state.

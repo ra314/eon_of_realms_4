@@ -287,10 +287,11 @@ pub fn tile_glyph(belief: &GameState, data: &GameData, player: PlayerId, p: Tile
     if visible && m.relics.contains(&p) {
         return '!';
     }
-    if visible && m.ruins.contains(&p) {
+    let team = belief.team_of(player);
+    if belief.known_ruin_at(team, p) {
         return '*';
     }
-    if visible && m.pickups.contains_key(&p) {
+    if belief.known_pickup_at(team, p).is_some() {
         return '@';
     }
     match m.resource_tiles.get(&p) {

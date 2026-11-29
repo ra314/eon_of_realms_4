@@ -183,7 +183,7 @@ Source: `terrain.csv`, in ROM id order. Speed — = no land unit may enter. Buil
 
 ### 4.3 Visibility
 - **Blackmap:** Never-seen tiles; terrain and units both hidden.
-- **Fog of War:** Previously-seen tiles; terrain visible, units/buildings hidden.
+- **Fog of War:** Previously-seen tiles; terrain visible, units/buildings hidden. Goats, Coins and Ruins show as the team last saw them: one taken out of the team's sight still shows until the team sees its tile again. Relics show only in sight (Monks carry them).
 
 Sight is computed via each unit's `sight` stat and tile `sight_cost`. Recomputed at the start of each player's turn and after every action that moves, adds, or removes a friendly unit or building. Both blackmap and fog of war are independently togglable per scenario. Movement treats only visible enemies as obstacles (§7.8).
 

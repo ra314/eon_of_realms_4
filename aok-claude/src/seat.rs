@@ -630,8 +630,10 @@ impl Seat {
             set.filter(|t| visible_to(b, p, *t)).collect()
         };
         let relics = in_sight(&mut b.map.relics.iter().copied());
-        let ruins = in_sight(&mut b.map.ruins.iter().copied());
-        let pickups = in_sight(&mut b.map.pickups.keys().copied());
+        // Ruins and Goats/Coins: also those seen earlier, in Fog as last seen.
+        let team = b.team_of(p);
+        let ruins = b.known_ruins(team);
+        let pickups: Vec<TilePos> = b.known_pickups(team).into_iter().map(|(t, _)| t).collect();
         if !relics.is_empty() {
             let _ = writeln!(
                 o,
@@ -642,14 +644,14 @@ impl Seat {
         if !ruins.is_empty() {
             let _ = writeln!(
                 o,
-                "  Ruins in sight (any unit may explore; random result): {}",
+                "  Ruins known (any unit may explore; random result; in fog as last seen): {}",
                 list(&ruins)
             );
         }
         if !pickups.is_empty() {
             let _ = writeln!(
                 o,
-                "  Goats/coins in sight (+100 food/gold to the unit that stops there): {}",
+                "  Goats/coins known (+100 food/gold to the unit that stops there; in fog as last seen): {}",
                 list(&pickups)
             );
         }
@@ -1479,15 +1481,14 @@ fn inspect_tile(b: &GameState, d: &GameData, t: TilePos, p: PlayerId) -> String 
             }
         );
     }
-    if vis == VisibilityState::Visible {
-        if b.map.relics.contains(&t) {
-            o.push_str(", a relic");
-        }
-        if b.map.ruins.contains(&t) {
-            o.push_str(", a Ruin");
-        }
-    } else {
-        o.push_str(" (in fog: not in sight now)");
+    if vis == VisibilityState::Visible && b.map.relics.contains(&t) {
+        o.push_str(", a relic");
+    }
+    if b.known_ruin_at(b.team_of(p), t) {
+        o.push_str(", a Ruin");
+    }
+    if vis != VisibilityState::Visible {
+        o.push_str(" (in fog: not in sight now; as last seen)");
     }
     if let Some(u) = b.unit_at(t) {
         let _ = write!(o, "\nUnit: {}", unit_line(b, d, u, u.owner == p));

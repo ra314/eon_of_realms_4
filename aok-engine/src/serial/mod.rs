@@ -25,22 +25,47 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, SaveError> {
     if found != FORMAT_VERSION {
         return Err(SaveError::Version { found });
     }
-    match bincode::deserialize::<(u32, T)>(bytes) {
-        Ok((_, value)) => Ok(value),
-        // Format 5 before players could choose their start (2026-11-21): no `start_position`
-        // in `PlayerConfig`. Read as written, every player drawing a start, as they did.
-        Err(e) => {
-            NO_START_POSITION.set(true);
-            let old = bincode::deserialize::<(u32, T)>(bytes);
-            NO_START_POSITION.set(false);
-            old.map(|(_, v)| v).map_err(|_| SaveError::Decode(e))
+    // Older shapes of format 5, newest first:
+    // - before Fog remembered taken Goats, Coins and Ruins (2026-11-29): no
+    //   `MapState::taken_unseen`; read as empty;
+    // - before players could choose their start (2026-11-21): no `start_position` in
+    //   `PlayerConfig`; read as None, every player drawing a start, as they did.
+    let mut first = None;
+    for (no_taken, no_start) in [(false, false), (true, false), (true, true)] {
+        NO_TAKEN_UNSEEN.set(no_taken);
+        NO_START_POSITION.set(no_start);
+        let r = bincode::deserialize::<(u32, T)>(bytes);
+        NO_TAKEN_UNSEEN.set(false);
+        NO_START_POSITION.set(false);
+        match r {
+            Ok((_, value)) => return Ok(value),
+            Err(e) => {
+                first.get_or_insert(e);
+            }
         }
     }
+    Err(SaveError::Decode(first.expect("tried")))
 }
 
 thread_local! {
     /// Set while `decode` reads a save from before `PlayerConfig::start_position`.
     static NO_START_POSITION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set while `decode` reads a save from before `MapState::taken_unseen`.
+    static NO_TAKEN_UNSEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `MapState::taken_unseen`: empty in saves from before it.
+pub(crate) fn taken_unseen<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<
+    std::collections::BTreeMap<crate::data::map::TilePos, crate::state::map_state::TakenUnseen>,
+    D::Error,
+> {
+    use serde::Deserialize;
+    if NO_TAKEN_UNSEEN.get() {
+        return Ok(Default::default());
+    }
+    Deserialize::deserialize(d)
 }
 
 /// `PlayerConfig::start_position`: absent (None, nothing read) in saves from before it.

@@ -11,7 +11,7 @@ use aok_engine::data::{CivId, TechId, UnitKind};
 use aok_engine::mutation::{apply_command, setup_match, validate_command};
 use aok_engine::replay::{GameSession, replay_to};
 use aok_engine::serial;
-use aok_engine::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId};
+use aok_engine::state::{AttackTarget, GameState, PlayerId, StatMod, UnitId, VisibilityState};
 use aok_engine::systems::movement::MoveError;
 use common::*;
 
@@ -516,6 +516,43 @@ fn a_move_that_takes_a_pickup_is_kept_at_once() {
     assert_eq!(s.undoable_move(), None);
     assert!(s.state.players[0].food > food);
     assert_eq!(s.log.entries.len(), 1);
+}
+
+#[test]
+fn fog_remembers_a_goat_taken_out_of_sight_until_the_tile_is_seen() {
+    let mut f = Fixture::new(&["PPPPPPPPPPPPPPPPPPPP", "PPPPPPPPPPPPPPPPPPPP"]);
+    f.unit(UnitKind::Militia, P0, 0, 0);
+    let e = f.unit(UnitKind::Militia, P1, 19, 0);
+    let goat = TilePos::new(17, 0);
+    f.state.map.pickups.insert(goat, PickupKind::Goat);
+    let mut s = session(f);
+    let (t0, t1) = (s.state.team_of(P0), s.state.team_of(P1));
+    let i = s.state.map.index(goat);
+    // Player 1 once saw the goat's tile; it is in Fog now.
+    s.state.visibility.get_mut(&t0).unwrap().tiles[i] = VisibilityState::FogOfWar;
+    assert_eq!(s.state.known_pickups(t0), [(goat, PickupKind::Goat)]);
+    s.submit(data(), Command::EndTurn).unwrap();
+    let take = Command::MoveUnit {
+        unit_id: e,
+        path: vec![TilePos::new(18, 0), goat],
+    };
+    // The AI's search takes it and puts it back without a trace.
+    let before = s.state.clone();
+    let (_, u) = aok_engine::mutation::apply_command_undoable(&mut s.state, data(), &take).unwrap();
+    aok_engine::mutation::undo(&mut s.state, u);
+    assert_eq!(s.state, before);
+    s.submit_move(data(), take).unwrap();
+    assert!(s.state.map.pickups.is_empty());
+    // Player 1 did not see it go: it is still there in their Fog, not for the taker.
+    assert_eq!(s.state.known_pickups(t0), [(goat, PickupKind::Goat)]);
+    assert_eq!(s.state.known_pickup_at(t0, goat), Some(PickupKind::Goat));
+    assert!(s.state.known_pickups(t1).is_empty());
+    // Once Player 1 sees the tile, it is gone for good, also back in Fog.
+    s.state.visibility.get_mut(&t0).unwrap().tiles[i] = VisibilityState::Visible;
+    aok_engine::mutation::reveal(&mut s.state, data());
+    assert!(s.state.map.taken_unseen.is_empty());
+    s.state.visibility.get_mut(&t0).unwrap().tiles[i] = VisibilityState::FogOfWar;
+    assert!(s.state.known_pickups(t0).is_empty());
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! the state (units, buildings, tile grids, map features, visibility) logs the value it replaced,
 //! so `mutation::undo` can put them back without a copy of the state.
 
-use super::map_state::{SightSources, VisibilityMap, VisibilityState};
+use super::map_state::{SightSources, TakenUnseen, VisibilityMap, VisibilityState};
 use super::{BuildingId, BuildingInstance, TeamId, UnitId, UnitInstance};
 use crate::data::map::{PickupKind, TilePos};
 
@@ -19,6 +19,8 @@ pub enum Change {
     Relic(TilePos, bool),
     Ruin(TilePos, bool),
     Pickup(TilePos, Option<PickupKind>),
+    /// The tile's entry in `MapState::taken_unseen` before.
+    TakenUnseen(TilePos, Option<TakenUnseen>),
     /// A tile's previous visibility, by index into the team's map.
     VisibilityTile(TeamId, u32, VisibilityState),
     /// A tile's previous sighting count.

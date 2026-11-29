@@ -1,4 +1,4 @@
-use super::{BuildingId, UnitId};
+use super::{BuildingId, TeamId, UnitId};
 use crate::data::TerrainType;
 use crate::data::map::{MapFile, PickupKind, ResourceTileKind, TilePos};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,23 @@ pub struct MapState {
     /// The map wraps east–west (`MatchConfig::wrap_map`, REQUIREMENTS.md §4.5): column 0 and
     /// column `width - 1` are neighbours. All distances and neighbours below follow it.
     pub wrap_x: bool,
+    /// Goats, Coins and Ruins taken while some teams did not see their tile: those teams still
+    /// see them in Fog of War until they see the tile again (`GameState::known_pickups`).
+    #[serde(default, deserialize_with = "crate::serial::taken_unseen")]
+    pub taken_unseen: BTreeMap<TilePos, TakenUnseen>,
+}
+
+/// A map feature that is gone, and the teams that have not seen it go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenUnseen {
+    pub what: Taken,
+    pub teams: BTreeSet<TeamId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Taken {
+    Pickup(PickupKind),
+    Ruin,
 }
 
 impl MapState {
@@ -51,6 +68,7 @@ impl MapState {
             white_flag_tiles: BTreeMap::new(),
             mill_flag_tiles: BTreeMap::new(),
             wrap_x: false,
+            taken_unseen: BTreeMap::new(),
         }
     }
 

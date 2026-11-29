@@ -1,5 +1,5 @@
 use super::journal::{Change, Journal};
-use super::map_state::{MapState, VisibilityMap, VisibilityState};
+use super::map_state::{MapState, Taken, TakenUnseen, VisibilityMap, VisibilityState};
 use super::player_state::{PlayerState, Score};
 use super::unit_state::UnitInstance;
 use super::{BuildingId, BuildingInstance, PlayerId, TeamId, UnitId};
@@ -457,13 +457,156 @@ impl GameState {
     pub fn take_ruin(&mut self, pos: TilePos) -> bool {
         let was = self.map.ruins.remove(&pos);
         self.journal.record(|| Change::Ruin(pos, was));
+        if was {
+            self.note_taken(pos, Taken::Ruin);
+        }
         was
     }
 
     pub fn take_pickup(&mut self, pos: TilePos) -> Option<PickupKind> {
         let old = self.map.pickups.remove(&pos);
         self.journal.record(|| Change::Pickup(pos, old));
+        if let Some(k) = old {
+            self.note_taken(pos, Taken::Pickup(k));
+        }
         old
+    }
+
+    /// Every team that does not see `pos` now keeps seeing `what` there in Fog until it does.
+    /// The taker's own team is dropped by the next `refresh_visibility`.
+    fn note_taken(&mut self, pos: TilePos, what: Taken) {
+        let teams: BTreeSet<TeamId> = self
+            .visibility
+            .iter()
+            .filter(|(_, v)| v.get(&self.map, pos) != VisibilityState::Visible)
+            .map(|(t, _)| *t)
+            .collect();
+        if teams.is_empty() {
+            return;
+        }
+        let old = self.map.taken_unseen.insert(pos, TakenUnseen { what, teams });
+        self.journal.record(|| Change::TakenUnseen(pos, old));
+    }
+
+    /// After sight changes: a team that now sees the tile of something taken knows it is gone.
+    pub(crate) fn forget_seen_taken(&mut self) {
+        if self.map.taken_unseen.is_empty() {
+            return;
+        }
+        let tiles: Vec<TilePos> = self.map.taken_unseen.keys().copied().collect();
+        for pos in tiles {
+            let entry = &self.map.taken_unseen[&pos];
+            let teams: BTreeSet<TeamId> = entry
+                .teams
+                .iter()
+                .copied()
+                .filter(|t| {
+                    self.visibility
+                        .get(t)
+                        .is_some_and(|v| v.get(&self.map, pos) != VisibilityState::Visible)
+                })
+                .collect();
+            if teams.len() == entry.teams.len() {
+                continue;
+            }
+            let old = if teams.is_empty() {
+                self.map.taken_unseen.remove(&pos)
+            } else {
+                let what = entry.what;
+                self.map.taken_unseen.insert(pos, TakenUnseen { what, teams })
+            };
+            self.journal.record(|| Change::TakenUnseen(pos, old));
+        }
+    }
+
+    /// The Goats and Coins `team` knows of: on tiles it sees, those there; in Fog of War, those
+    /// there when it last saw the tile (REQUIREMENTS.md §4.3).
+    pub fn known_pickups(&self, team: TeamId) -> Vec<(TilePos, PickupKind)> {
+        let Some(vis) = self.visibility.get(&team) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(TilePos, PickupKind)> = self
+            .map
+            .pickups
+            .iter()
+            .filter(|(p, _)| vis.get(&self.map, **p) != VisibilityState::Blackmap)
+            .map(|(p, k)| (*p, *k))
+            .collect();
+        out.extend(self.remembered(team, vis).filter_map(|(p, w)| match w {
+            Taken::Pickup(k) => Some((p, k)),
+            Taken::Ruin => None,
+        }));
+        out.sort_by_key(|(p, _)| *p);
+        out
+    }
+
+    /// The Ruins `team` knows of, as `known_pickups`.
+    pub fn known_ruins(&self, team: TeamId) -> Vec<TilePos> {
+        let Some(vis) = self.visibility.get(&team) else {
+            return Vec::new();
+        };
+        let mut out: Vec<TilePos> = self
+            .map
+            .ruins
+            .iter()
+            .copied()
+            .filter(|p| vis.get(&self.map, *p) != VisibilityState::Blackmap)
+            .collect();
+        out.extend(
+            self.remembered(team, vis)
+                .filter(|(_, w)| *w == Taken::Ruin)
+                .map(|(p, _)| p),
+        );
+        out.sort();
+        out
+    }
+
+    /// The Goat or Coin `team` knows of on `pos` (`known_pickups`, for one tile).
+    pub fn known_pickup_at(&self, team: TeamId, pos: TilePos) -> Option<PickupKind> {
+        let vis = self.visibility.get(&team)?.get(&self.map, pos);
+        if vis == VisibilityState::Blackmap {
+            return None;
+        }
+        self.map.pickups.get(&pos).copied().or_else(|| {
+            match self.map.taken_unseen.get(&pos) {
+                Some(t) if vis == VisibilityState::FogOfWar && t.teams.contains(&team) => {
+                    match t.what {
+                        Taken::Pickup(k) => Some(k),
+                        Taken::Ruin => None,
+                    }
+                }
+                _ => None,
+            }
+        })
+    }
+
+    /// Whether `team` knows of a Ruin on `pos` (`known_ruins`, for one tile).
+    pub fn known_ruin_at(&self, team: TeamId, pos: TilePos) -> bool {
+        let Some(vis) = self.visibility.get(&team).map(|v| v.get(&self.map, pos)) else {
+            return false;
+        };
+        vis != VisibilityState::Blackmap
+            && (self.map.ruins.contains(&pos)
+                || self.map.taken_unseen.get(&pos).is_some_and(|t| {
+                    vis == VisibilityState::FogOfWar
+                        && t.what == Taken::Ruin
+                        && t.teams.contains(&team)
+                }))
+    }
+
+    /// What `team` still believes lies on Fog tiles, though it was taken.
+    fn remembered<'a>(
+        &'a self,
+        team: TeamId,
+        vis: &'a VisibilityMap,
+    ) -> impl Iterator<Item = (TilePos, Taken)> + 'a {
+        self.map
+            .taken_unseen
+            .iter()
+            .filter(move |(p, t)| {
+                t.teams.contains(&team) && vis.get(&self.map, **p) == VisibilityState::FogOfWar
+            })
+            .map(|(p, t)| (*p, t.what))
     }
 
     pub fn unit_at(&self, pos: crate::data::map::TilePos) -> Option<&UnitInstance> {

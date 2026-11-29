@@ -197,6 +197,14 @@ pub fn undo(state: &mut GameState, undo: Undo) {
                     state.map.pickups.remove(&pos);
                 }
             },
+            Change::TakenUnseen(pos, old) => match old {
+                Some(t) => {
+                    state.map.taken_unseen.insert(pos, t);
+                }
+                None => {
+                    state.map.taken_unseen.remove(&pos);
+                }
+            },
             Change::VisibilityTile(team, i, old) => {
                 let vis = state.visibility.get_mut(&team).expect("team");
                 vis.tiles[i as usize] = old;

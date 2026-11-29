@@ -64,12 +64,19 @@ To train a neural-network policy that plays the whole game (imitation of the scr
 
 **In a browser:** every push to `main` builds the HTML5 export and publishes it on GitHub Pages (`.github/workflows/web.yml`; it needs Settings → Pages → Source set to "GitHub Actions" once). The web build is single-threaded and keeps saves in the browser's storage.
 
+**On Windows, without building:** each `v*` tag attaches `Eon of Realms-windows-x86_64.zip` to its GitHub release (`.github/workflows/windows.yml`; it can also be run by hand from Actions → Windows → Run workflow). Unzip it, keep `aok_gdext.dll` next to `Eon of Realms.exe`, and run the exe. The exe is unsigned, so SmartScreen may warn the first time: More info → Run anyway.
+
 **Locally:**
 
-
-1. Install [Godot 4.6](https://godotengine.org/download) (4.5 or later) and a Rust toolchain (1.94 or later).
+1. Install [Godot 4.7.2](https://godotengine.org/download) (the standard build, not .NET; the extension needs 4.5 or later) and a Rust toolchain (1.94 or later).
 2. Build the extension: `cargo build -p aok-gdext` (or `--release`; `aok.gdextension` lists both).
 3. Open `project.godot` in Godot and press Play, or run `godot --path .` from the repository root.
+
+**Windows notes for building locally:**
+
+- Install Rust with [rustup](https://rustup.rs) and keep its default MSVC toolchain (`x86_64-pc-windows-msvc`). Its linker comes from the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload.
+- The build writes `target\debug\aok_gdext.dll` (or `target\release\`), the path `aok.gdextension` gives for Windows.
+- Windows locks the DLL while Godot has it loaded, so close the editor or game before running `cargo build` again.
 
 New players can start with **Tutorial** in the menu: seven short lessons and a first match against an easy AI, with an advisor whose dialogue can be skipped, and a one-page summary for players who know the genre ([`Design Docs/TUTORIAL.md`](Design%20Docs/TUTORIAL.md)).
 

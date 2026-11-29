@@ -3,6 +3,9 @@
 
 # Godot
 .godot/
+# Import settings: every asset uses Godot's defaults, so the editor (or `godot --import`)
+# regenerates them.
+*.import
 # Local symlink to the Godot editor binary (lives outside the repo)
 /Link to Godot_v4.7.2-stable_linux.x86_64
 

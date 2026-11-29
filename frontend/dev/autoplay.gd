@@ -7,7 +7,7 @@ extends Node
 ##       [--starts=A,B,…]  with --menu: seat i chooses start position A, B, … (1-based; 0 random)
 ##       [--tutorial]      with --menu: open the Tutorial screen ([--glance]: Rules at a glance)
 ##       [--wait=SECONDS]  with --menu: wait first (the AIs play behind the menu); with
-##                         [--players=N] the menu's player count
+##                         [--players=N] the menu's player count, [--no_heroes] Heroes off
 ##       [--lesson=ID]     play tutorial lesson ID (e.g. 01_road) instead; [--silent] without
 ##                         the advisor; [--next=N] read N advisor lines first; [--pan] pan the
 ##                         camera as a player would; [--results=won|lost] show the lesson's end card
@@ -97,12 +97,14 @@ func _run() -> void:
 		if args.has("players"):
 			var menu = get_tree().current_scene
 			menu.player_count.value = int(args.players)
+		if args.has("no_heroes"):
+			get_tree().current_scene.checks.heroes_enabled.button_pressed = false
 		if args.has("wait"):
 			await get_tree().create_timer(float(args.wait)).timeout
 			var bg = get_tree().current_scene.background
 			if bg != null and not bg.view.is_empty():
-				print("BACKGROUND day %d, %d units, %d players" % [int(bg.view.round),
-					bg.view.units.size(), bg.view.players.size()])
+				print("BACKGROUND civs %s; day %d, %d units, %d players, heroes %s" % [bg.view.players.map(func(p): return p.civ_name), int(bg.view.round),
+					bg.view.units.size(), bg.view.players.size(), bg._config.heroes_enabled])
 		await _frames(5)
 		_finish()
 		return

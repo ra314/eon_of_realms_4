@@ -265,10 +265,11 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       map when it ends. Keep it cheap and quiet (no sounds) so the menu stays
       responsive, and fall back to the panorama on the web build if it is too
       slow there.
-      -> Done: frontend/menu/menu_background.gd. Hard scripted AIs (Ave, Turtle or
-         Attila at random) on the menu's map and player count, 3 commands a second;
-         Dark Age, Conquest, no heroes, no Blackmap or Fog. The web build keeps the
-         panorama.
+      -> Done: frontend/menu/menu_background.gd. It plays what the menu has selected
+         (map, players, civs, teams, starts, age, victory, options), every seat a Hard
+         scripted AI (Ave, Turtle or Attila at random), 3 commands a second, never
+         Blackmap or Fog; it starts over when the selection changes. The web build
+         keeps the panorama.
   [x] Unconfirmed moves reveal nothing (REQUIREMENTS.md §7.8): while a move can
       still be taken back (GameSession::submit_move keeps it pending), the
       destination tile must not show its terrain type, nor any unit, building,

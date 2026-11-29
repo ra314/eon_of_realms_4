@@ -1,9 +1,10 @@
 extends SubViewportContainer
-## Behind the main menu: a live match of scripted AIs on the map and number of players chosen in
-## the menu, at three commands a second, with the camera drifting slowly over the map. Every
-## seat is a Hard AI with a random personality (Ave, Turtle or Attila) and civilization; Dark
-## Age, Conquest, no heroes, no Blackmap or Fog of War. A new match starts when one ends (or
-## runs past MAX_ROUNDS) and whenever the menu's map or player count changes.
+## Behind the main menu: a live match of scripted AIs with what the menu has selected (map,
+## players, civilizations, teams, starts, age, victory and options), at three commands a
+## second, with the camera drifting slowly over the map. Every seat is a Hard AI with a random
+## personality (Ave, Turtle or Attila), without cheats; Blackmap and Fog of War are always off,
+## so the whole match shows. A new match starts when one ends (or runs past MAX_ROUNDS) and
+## whenever the menu's selection changes.
 ##
 ## It has its own GameEngine, apart from Session.engine, and a SubViewport of its own, so its
 ## camera leaves the menu alone. The panorama behind it shows if a match cannot be set up.
@@ -31,8 +32,11 @@ var board: Node2D
 var camera: Camera2D
 var view: Dictionary = {}
 var map_size := Vector2.ZERO
-## The match being shown: [map id, map file text, map seed, players]; empty for none.
-var setup: Array = []
+## What the menu had selected for the match shown: its config without the seeds, and the map.
+var setup := ""
+var _config: Dictionary = {}
+var _map_id := ""
+var _map_text := ""
 var _clock := 0.0
 var _end_clock := 0.0
 var _drift := 0.0
@@ -52,13 +56,19 @@ func _ready() -> void:
 	viewport.add_child(camera)
 
 
-## Plays `players` AIs on the map `map_id` (its file `text`; `map_seed` for a generated map,
-## whose id is not a file in Maps/). A no-op when the same setup is already playing.
-func play(map_id: String, text: String, map_seed: int, players: int, generated: bool) -> void:
-	var next := [map_id, text, map_seed, players, generated]
+## Plays the menu's `config` (a MatchConfig, as for Session.start_match) on the map `map_id`,
+## whose file is `text`. A no-op while the same selection is already playing.
+func play(config: Dictionary, map_id: String, text: String) -> void:
+	var key := config.duplicate(true)
+	key.erase("match_id")
+	key.erase("seed")
+	var next := JSON.stringify([key, map_id])
 	if next == setup and not view.is_empty():
 		return
 	setup = next
+	_config = config
+	_map_id = map_id
+	_map_text = text
 	_start()
 
 
@@ -66,25 +76,19 @@ func _start() -> void:
 	view = {}
 	_end_clock = 0.0
 	_clock = 0.0
-	var civs: Array = Session.catalog.civs
-	var seats := []
-	for i in int(setup[3]):
-		var ai: Array = AIS.pick_random()
-		seats.append({
-			"civ": civs.pick_random().id, "is_ai": true, "personality": ai[0],
-			"difficulty": ai[1], "ai_cheats": {"income_bonus": 0, "unit_cap_bonus": 0},
-			"team": 0, "start_position": null,
-		})
+	var config := _config.duplicate(true)
 	var seed := randi()
-	var config := {
-		"match_id": seed, "seed": seed, "mode": "Hotseat",
-		"map_id": null if setup[4] else setup[0], "map_seed": setup[2] if setup[4] else 0,
-		"player_configs": seats, "starting_age": "Dark", "victory_condition": "Conquest",
-		"blackmap": false, "fog_of_war": false, "heroes_enabled": false,
-		"civ_specials": true, "random_events": true, "bonus_units": false,
-		"garrison_bonus": false, "experiments": [],
-	}
-	var r = JSON.parse_string(engine.new_match(JSON.stringify(config), setup[0], setup[1]))
+	config.match_id = seed
+	config.seed = seed
+	config.blackmap = false
+	config.fog_of_war = false
+	for p in config.player_configs:
+		var ai: Array = AIS.pick_random()
+		p.is_ai = true
+		p.personality = ai[0]
+		p.difficulty = ai[1]
+		p.ai_cheats = {"income_bonus": 0, "unit_cap_bonus": 0}
+	var r = JSON.parse_string(engine.new_match(JSON.stringify(config), _map_id, _map_text))
 	if not r is Dictionary or not r.ok:
 		push_warning("menu background: %s" % (r.error if r is Dictionary else "no answer"))
 		visible = false

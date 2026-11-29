@@ -59,8 +59,8 @@ var join_address: LineEdit
 var join_name: LineEdit
 ## The AIs playing behind the menu (null on the web build, which keeps the panorama).
 var background: SubViewportContainer
-## Restarts the background a moment after the map or player count last changed.
-var _background_timer: Timer
+## Seconds until the menu's settings are next compared with the background's.
+var _background_check := 0.0
 
 
 func _ready() -> void:
@@ -73,11 +73,6 @@ func _ready() -> void:
 	if not OS.has_feature("web"):
 		background = MenuBackground.new()
 		add_child(background)
-		_background_timer = Timer.new()
-		_background_timer.one_shot = true
-		_background_timer.wait_time = 0.4
-		_background_timer.timeout.connect(_play_background)
-		add_child(_background_timer)
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -452,8 +447,6 @@ func _rebuild_players(keep_starts := true) -> void:
 		row.add_child(nick)
 		player_rows.add_child(row)
 	spawn_markers.queue_redraw()
-	if _background_timer != null:
-		_background_timer.start()
 
 
 ## Seat `seat`'s start position choice: drawn at random, or one of the map's positions, numbered
@@ -644,15 +637,21 @@ func _rl_seats() -> Array:
 	return out
 
 
-## The background match on the map and player count chosen now.
-func _play_background() -> void:
-	var players := int(player_count.value)
+## Twice a second: the background plays what the menu has selected (it starts over when that
+## changes).
+func _process(delta: float) -> void:
+	if background == null:
+		return
+	_background_check -= delta
+	if _background_check > 0.0:
+		return
+	_background_check = 0.5
 	if _is_random():
 		if random_map.get("ok", false):
-			background.play(random_map.id, random_map.text, random_seed, players, true)
+			background.play(_config(), random_map.id, random_map.text)
 	elif map_option.selected > 0:
 		var id := maps[map_option.selected - 1]
-		background.play(id, Session.map_text(id), 0, players, false)
+		background.play(_config(), id, Session.map_text(id))
 
 
 func _on_start() -> void:

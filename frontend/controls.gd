@@ -30,22 +30,25 @@ const BINDINGS := [
 	["empire_review", [KEY_E], [JOY_BUTTON_Y], []],
 	["end_turn", [KEY_END, [KEY_ENTER, true]], [JOY_BUTTON_START], []],
 	["game_menu", [], [JOY_BUTTON_BACK], []],
+	["controls_help", [KEY_F1], [], []],
 ]
 
 ## What each control does, for the Controls screen: [what, keyboard, controller].
 const HELP := [
-	["Move the cursor", "Arrow keys", "D-pad / left stick"],
-	["Select, or act on the cursor tile", "Enter / Space", "A (Cross)"],
+	["Move the cursor", "Arrow keys / mouse", "D-pad / left stick"],
+	["Select, or act on the cursor tile", "Enter / Space / left click", "A (Cross)"],
 	["Open the selection's actions", "Enter on the selection", "A on the selection"],
 	["Back / deselect / undo a move", "Esc", "B (Circle)"],
+	["Close a menu", "Esc", "B (Circle)"],
 	["Cursor to the next unit that hasn't moved", "Tab", "RB (R1)"],
 	["Unit → building → terrain on the tile", "Q", "LB (L1)"],
 	["Research", "R", "X (Square)"],
 	["Empire Review", "E", "Y (Triangle)"],
 	["End Turn", "End / Shift+Enter", "Start"],
 	["Game menu", "Esc (nothing selected)", "Back / Select"],
-	["Pan the map", "W A S D", "Right stick"],
-	["Zoom", "- / =", "LT / RT (L2 / R2)"],
+	["Pan the map", "W A S D / right or middle drag", "Right stick"],
+	["Zoom", "- / = / mouse wheel", "LT / RT (L2 / R2)"],
+	["This list of controls", "F1", "Back, then Controls"],
 ]
 
 

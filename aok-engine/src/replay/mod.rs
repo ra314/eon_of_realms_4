@@ -78,10 +78,10 @@ impl GameSession {
     }
 
     /// Applies a player's `MoveUnit` so that they can take it back with `undo_move` until their
-    /// next command, which keeps it. Until then the map does not show what the unit sees from
-    /// its new tile (REQUIREMENTS.md §7.8). A move that met an ambush or drew a random roll (a
-    /// Ruin) is kept and revealed at once: taking it back would let the player try again knowing
-    /// the outcome.
+    /// next command (or `keep_move`), which keeps it. Until then the map does not show what the
+    /// unit sees from its new tile (REQUIREMENTS.md §7.8). A move that met an ambush, drew a
+    /// random roll (a Ruin) or took a Goat or Coin is kept and revealed at once: taking it back
+    /// would let the player try again knowing the outcome, or learn what lay on an unseen tile.
     pub fn submit_move(
         &mut self,
         data: &GameData,
@@ -92,8 +92,10 @@ impl GameSession {
         }
         let mut events = self.commit_pending(data);
         let entry = self.entry(command);
+        let pickups = self.state.map.pickups.len();
         let (moved, undo) = apply_move_unseen(&mut self.state, data, &entry.command)?;
         let final_now = self.state.prng != entry.prng_snapshot
+            || self.state.map.pickups.len() != pickups
             || moved
                 .iter()
                 .any(|e| matches!(e, GameEvent::AmbushStop { .. }));
@@ -124,6 +126,12 @@ impl GameSession {
             }
             None => false,
         }
+    }
+
+    /// Keeps the pending move without ending the unit's turn, as its player's next command
+    /// would: logs it and reveals what it uncovered. Empty when no move is pending.
+    pub fn keep_move(&mut self, data: &GameData) -> Vec<GameEvent> {
+        self.commit_pending(data)
     }
 
     fn entry(&self, command: Command) -> ActionEntry {

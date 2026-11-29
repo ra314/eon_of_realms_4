@@ -502,6 +502,42 @@ fn a_move_that_explores_a_ruin_is_kept_at_once() {
 }
 
 #[test]
+fn a_move_that_takes_a_pickup_is_kept_at_once() {
+    let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 4, 1);
+    f.state
+        .map
+        .pickups
+        .insert(TilePos::new(1, 0), PickupKind::Goat);
+    let mut s = session(f);
+    let food = s.state.players[0].food;
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    assert_eq!(s.undoable_move(), None);
+    assert!(s.state.players[0].food > food);
+    assert_eq!(s.log.entries.len(), 1);
+}
+
+#[test]
+fn keep_move_reveals_and_leaves_the_unit_free_to_act() {
+    let mut f = Fixture::new(&["PPPPPPPPPPPP", "PPPPPPPPPPPP"]);
+    let m = f.unit(UnitKind::Militia, P0, 0, 0);
+    f.unit(UnitKind::Militia, P1, 11, 1);
+    let mut s = session(f);
+    s.submit(data(), Command::EndTurn).unwrap();
+    s.submit(data(), Command::EndTurn).unwrap();
+    let seen = s.state.visibility.clone();
+    s.submit_move(data(), step_to(m, 3)).unwrap();
+    assert!(!s.keep_move(data()).is_empty());
+    assert_ne!(s.state.visibility, seen);
+    assert_eq!(s.undoable_move(), None);
+    assert!(!s.state.units[&m].has_acted);
+    assert!(s.keep_move(data()).is_empty());
+    s.submit(data(), Command::Wait { unit_id: m }).unwrap();
+    assert_eq!(replay_to(&s.log, data(), s.log.entries.len()), s.state);
+}
+
+#[test]
 fn a_done_unit_still_shows_its_full_move_range() {
     let (mut s, m, _) = pending_move_fixture();
     let fresh = aok_engine::systems::movement::move_range(&s.state, data(), m);

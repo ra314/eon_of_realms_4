@@ -408,6 +408,24 @@ impl Frontend {
         self.session.undo_move()
     }
 
+    /// Keeps the pending move without ending the unit's turn (`GameSession::keep_move`), so
+    /// that its player sees around its new tile and can act from there.
+    pub fn keep_move(&mut self) -> Vec<GameEvent> {
+        let events = self.session.keep_move(&self.data);
+        self.broadcast();
+        events
+    }
+
+    /// The unit of the pending move and how its team sees its new tile, when not `Visible`: the
+    /// view and its actions then give nothing of that tile away (REQUIREMENTS.md §7.8).
+    fn unseen_mover(&self) -> Option<(UnitId, VisibilityState)> {
+        let s = self.state();
+        let id = self.session.undoable_move()?;
+        let u = s.units.get(&id)?;
+        let seen = s.visibility[&s.team_of(u.owner)].get(&s.map, u.pos?);
+        (seen != VisibilityState::Visible).then_some((id, seen))
+    }
+
     fn state(&self) -> &GameState {
         &self.session.state
     }
@@ -446,7 +464,7 @@ impl Frontend {
         let seen = |p: TilePos| at(p) != VisibilityState::Blackmap;
         let friendly = |owner: PlayerId| all || s.are_friendly(owner, viewer);
 
-        let mut visibility: Vec<char> = vis
+        let visibility: String = vis
             .tiles
             .iter()
             .map(|v| match v {
@@ -456,12 +474,9 @@ impl Frontend {
                 VisibilityState::Visible => 'V',
             })
             .collect();
-        // A move not yet confirmed reveals nothing, but its unit is seen where it stands.
-        let mover = self.session.undoable_move().and_then(|id| s.units.get(&id));
-        if let Some(p) = mover.filter(|u| friendly(u.owner)).and_then(|u| u.pos) {
-            visibility[s.map.index(p)] = 'V';
-        }
-        let visibility: String = visibility.into_iter().collect();
+        // A move not yet kept reveals nothing, not even its own tile: the unit is marked, so
+        // the frontend draws it over the fog.
+        let unseen_mover = if all { None } else { self.unseen_mover().map(|m| m.0) };
         let players: Vec<Value> = s
             .players
             .iter()
@@ -522,6 +537,7 @@ impl Frontend {
                         "ribbons": ribbons(u, rec),
                         "is_hero": rec.is_hero,
                         "powered": u.stat_mod.is_some(),
+                        "unseen_tile": unseen_mover == Some(u.id),
                     })
                 })
             })
@@ -687,6 +703,26 @@ impl Frontend {
         // Confirm ends a unit's turn once it has moved; until then the move can be undone.
         let wait = Command::Wait { unit_id: id };
         let confirm = (u.has_moved && ok(&wait)).then(|| cmd_json(&wait));
+        // Moved onto a tile its team does not see: its player may confirm the move, take it
+        // back, or keep it to see and act (`keep_move`). On Blackmap, what it could do there and
+        // its Defense and Sight (terrain bonuses) would show the tile, so they wait; in Fog the
+        // terrain is known and only a relic lying there is hidden.
+        let unseen = self.unseen_mover().filter(|m| m.0 == id).map(|m| m.1);
+        if unseen == Some(VisibilityState::Blackmap) {
+            let mut info = info;
+            info["def"] = Value::Null;
+            info["sight"] = Value::Null;
+            return json!({
+                "info": info,
+                "moves": [], "attacks": [], "heals": [], "converts": [], "merges": [],
+                "builds": [], "others": [], "powers": [],
+                "confirm": confirm,
+                "stay": null,
+                "can_undo": true,
+                "unseen_tile": true,
+                "range": [],
+            });
+        }
         // A unit that has not moved may stay where it is: the same `Wait`, kept apart from
         // `confirm` because deselecting a unit sends `confirm` and must not end this one's turn.
         let stay = (!u.has_moved && can_move(s, id).is_ok() && ok(&wait)).then(|| cmd_json(&wait));
@@ -839,13 +875,15 @@ impl Frontend {
             "Finish Building",
             Command::FinishBuilding { builder_id: id },
         );
-        other(
-            "Take Relic",
-            Command::CaptureRelic {
-                monk_id: id,
-                from: RelicSource::Tile,
-            },
-        );
+        if unseen.is_none() {
+            other(
+                "Take Relic",
+                Command::CaptureRelic {
+                    monk_id: id,
+                    from: RelicSource::Tile,
+                },
+            );
+        }
         if let Some(&b) = s.map.buildings.get(&pos) {
             let cost = repair_cost(s, d, u.owner, b);
             other(
@@ -934,6 +972,7 @@ impl Frontend {
             "confirm": confirm,
             "stay": stay,
             "can_undo": can_undo,
+            "unseen_tile": unseen.is_some(),
             "range": range,
         })
     }
@@ -2049,6 +2088,70 @@ while line := f.readline():
         let loaded = Frontend::load(f.data.clone(), &f.save()).unwrap();
         assert_eq!(loaded.session.state, f.session.state);
         assert_eq!(f.view(PlayerId(1))["active_player"], 1);
+    }
+
+    #[test]
+    fn a_pending_move_onto_an_unseen_tile_gives_it_away_nowhere() {
+        let mut f = match_on("arabia");
+        let mover = f
+            .session
+            .state
+            .units
+            .values()
+            .find(|u| u.owner == PlayerId(0))
+            .unwrap()
+            .id;
+        let acts = f.unit_actions(mover);
+        let mv = parse_command(&acts["moves"][0]["command"].to_string()).unwrap();
+        f.submit_move(mv).unwrap();
+        assert_eq!(f.session.undoable_move(), Some(mover));
+        // As if the new tile were one the team has never seen.
+        let s = &mut f.session.state;
+        let pos = s.units[&mover].pos.unwrap();
+        let i = s.map.index(pos);
+        let team = s.team_of(PlayerId(0));
+        s.visibility.get_mut(&team).unwrap().tiles[i] = VisibilityState::Blackmap;
+
+        let view = f.view(PlayerId(0));
+        assert_eq!(&view["visibility"].as_str().unwrap()[i..=i], "B");
+        let u = view["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["id"] == mover.0)
+            .unwrap();
+        assert_eq!(u["unseen_tile"], true);
+        let acts = f.unit_actions(mover);
+        assert_eq!(acts["unseen_tile"], true);
+        assert_eq!(acts["info"]["def"], Value::Null);
+        assert_eq!(acts["can_undo"], true);
+        assert!(acts["confirm"].is_object());
+        for key in ["attacks", "builds", "others", "powers", "heals", "converts", "merges"] {
+            assert!(acts[key].as_array().unwrap().is_empty(), "{key}");
+        }
+
+        // In Fog the terrain is known: the stats show, the move can still be kept or undone.
+        let s = &mut f.session.state;
+        s.visibility.get_mut(&team).unwrap().tiles[i] = VisibilityState::FogOfWar;
+        let acts = f.unit_actions(mover);
+        assert_eq!(acts["unseen_tile"], true);
+        assert!(acts["info"]["def"].is_number());
+        assert_eq!(acts["can_undo"], true);
+        assert!(acts["others"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|o| o["label"] != "Take Relic"));
+
+        // Kept: the tile is seen, the move is final, and the unit can still act.
+        f.keep_move();
+        assert_eq!(f.session.undoable_move(), None);
+        let view = f.view(PlayerId(0));
+        assert_eq!(&view["visibility"].as_str().unwrap()[i..=i], "V");
+        let acts = f.unit_actions(mover);
+        assert_eq!(acts["unseen_tile"], false);
+        assert!(acts["info"]["def"].is_number());
+        assert!(acts["confirm"].is_object());
     }
 
     fn view_width(f: &Frontend) -> usize {

@@ -327,6 +327,11 @@ func submit_move(command) -> Dictionary:
 	return JSON.parse_string(engine.submit_move(JSON.stringify(command)))
 
 
+## Keeps the pending move without ending the unit's turn: {ok, error, events}.
+func keep_move() -> Dictionary:
+	return JSON.parse_string(engine.keep_move())
+
+
 ## Takes back the pending move; false if there was none.
 func undo_move() -> bool:
 	return engine.undo_move()

@@ -476,6 +476,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.show_empire_review()
 	elif event.is_action_pressed("game_menu"):
 		hud.show_game_menu()
+	elif event.is_action_pressed("controls_help"):
+		hud.show_controls()
 	else:
 		handled = false
 	if handled:
@@ -698,6 +700,18 @@ func stay_unit() -> void:
 		_clear_selection()
 
 
+## Keep Move: a move onto a tile the player does not see keeps it (no undo) and shows what
+## the unit sees from there, leaving it free to act (REQUIREMENTS.md §7.8).
+func keep_move() -> void:
+	if busy or ai_running or claude_running or remote_running:
+		return
+	var r := Session.keep_move()
+	if not r.ok:
+		hud.show_toast(str(r.error), true)
+	_after(r.events)
+	refresh()
+
+
 ## The Undo button: takes the selected unit's move back, so it can move again.
 func undo_move() -> void:
 	if busy or ai_running or claude_running or remote_running or not Session.undo_move():
@@ -717,16 +731,23 @@ func _reselect() -> void:
 			_clear_selection()
 			return
 		board.selected_tile = Vector2i(int(u.x), int(u.y))
-		hud.show_unit(actions, terrain_layer.terrain_at(board.selected_tile))
+		hud.show_unit(actions, _seen_terrain(board.selected_tile))
 		ui_event.emit("selected", {"unit": u, "actions": actions})
 	else:
 		actions = Session.building_actions(selection.building)
 		if actions.is_empty():
 			_clear_selection()
 			return
-		hud.show_building(actions, terrain_layer.terrain_at(board.selected_tile))
+		hud.show_building(actions, _seen_terrain(board.selected_tile))
 		ui_event.emit("selected", {"building": actions.info, "actions": actions})
 	_show_targets()
+
+
+## The terrain at `t`, or "" on a tile the player has never seen (one a pending move stands on).
+func _seen_terrain(t: Vector2i) -> String:
+	if view.visibility[t.y * int(terrain.width) + t.x] == "B":
+		return ""
+	return terrain_layer.terrain_at(t)
 
 
 func _view_unit(id: int):

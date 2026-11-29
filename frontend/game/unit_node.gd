@@ -34,6 +34,9 @@ func _init() -> void:
 
 func set_unit(u: Dictionary) -> void:
 	unit = u
+	# Moved onto a tile its player does not see, and not yet kept: drawn over the fog, which
+	# still hides the tile itself.
+	z_index = 1 if u.get("unseen_tile", false) else 0
 	sprite.texture = Art.unit_texture(u.kind, u.civ)
 	if sprite.texture:
 		token = Art.is_opaque(sprite.texture)

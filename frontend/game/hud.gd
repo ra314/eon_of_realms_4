@@ -429,13 +429,13 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 		state = "Has moved this turn"
 	_side_header(Art.unit_texture(u.kind, u.civ), u.name, int(u.owner), state)
 	_stats([
-		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", int(u.def)],
-		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", int(u.sight)],
+		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", _stat_or_unknown(u.def)],
+		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", _stat_or_unknown(u.sight)],
 	])
 	var extra := PackedStringArray()
 	if int(u.ribbons) > 0:
 		extra.append("%d ribbon%s" % [int(u.ribbons), "s" if int(u.ribbons) > 1 else ""])
-	extra.append("%s on %s" % [str(u.category), game.pretty(terrain)])
+	extra.append(str(u.category) if terrain == "" else "%s on %s" % [str(u.category), game.pretty(terrain)])
 	_hint(", ".join(extra))
 	if not u.abilities.is_empty():
 		_abilities(u.abilities)
@@ -459,6 +459,13 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 			ok.pressed.connect(func(): game.stay_unit())
 			ok.set_meta("fallback", true)
 			row.add_child(ok)
+		if acts.get("unseen_tile", false):
+			var keep := Ui.button("Keep Move")
+			keep.tooltip_text = "Keep the move without ending the unit's turn: see what it sees from here, then act (no undo)"
+			keep.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			keep.pressed.connect(func(): game.keep_move())
+			keep.set_meta("fallback", true)
+			row.add_child(keep)
 		if acts.can_undo:
 			var undo := Ui.button("Undo Move")
 			undo.tooltip_text = "Take the move back; the unit can move again"
@@ -467,6 +474,8 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 			undo.set_meta("fallback", true)
 			row.add_child(undo)
 		side_box.add_child(row)
+	if acts.get("unseen_tile", false):
+		_hint("Unexplored ground: Keep Move to see what is here and act, or Undo Move to take it back.")
 	var hints := PackedStringArray()
 	if not acts.moves.is_empty():
 		hints.append("blue: move")
@@ -505,6 +514,12 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 			for c in btn.pressed.get_connections():
 				btn.pressed.disconnect(c.callable)
 			btn.pressed.connect(func(): game.choose_build(b))
+
+
+## A stat the player may not see yet (null): Defense and Sight on an unseen tile hold its
+## terrain bonuses.
+static func _stat_or_unknown(v) -> String:
+	return "?" if v == null else str(int(v))
 
 
 func show_building(acts: Dictionary, terrain: String) -> void:
@@ -1034,7 +1049,7 @@ func show_game_menu() -> void:
 	var library := Ui.button("Great Library")
 	library.pressed.connect(show_library.bind(""))
 	v.add_child(library)
-	var keys := Ui.button("Controls")
+	var keys := Ui.button("Controls (F1)")
 	keys.pressed.connect(show_controls)
 	v.add_child(keys)
 	if game.director != null:
@@ -1288,9 +1303,9 @@ func show_end_turn_confirm() -> void:
 	go.grab_focus.call_deferred()
 
 
-## Every key and controller button (Controls.HELP).
+## Every key and controller button (Controls.HELP). F1 opens it during a match and closes it again.
 func show_controls() -> void:
-	var v := _overlay(0.6)
+	var v := _overlay(0.6, true, "controls_help")
 	v.add_child(Ui.heading("Controls"))
 	var g := GridContainer.new()
 	g.columns = 3

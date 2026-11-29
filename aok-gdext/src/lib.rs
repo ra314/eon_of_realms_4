@@ -229,6 +229,19 @@ impl GameEngine {
         self.inner.as_mut().is_some_and(Frontend::undo_move)
     }
 
+    /// Keeps the pending move without ending the unit's turn: the map shows what it uncovered.
+    /// Returns what `submit_command` does.
+    #[func]
+    fn keep_move(&mut self) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        let events = f.keep_move();
+        let out = ok_json(events_json(&events));
+        self.emit(&events);
+        out
+    }
+
     /// Whether an AI seat is to act now (ARCHITECTURE.md §14.2).
     #[func]
     fn is_ai_turn(&self) -> bool {

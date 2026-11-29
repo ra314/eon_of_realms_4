@@ -11,10 +11,8 @@ const REPLAY_SCENE := "res://frontend/replay/replay.tscn"
 const MAPS_DIR := "res://Maps"
 ## One folder per game: `game.json` ({map, started, from}), LATEST (the whole log, rewritten each
 ## time a turn passes), `day_DDD_pP` (kept at the end of each turn: day DDD, player P) and the
-## player's own saves, `saved_dayDDD_<time>`. Each save has its seat files beside it. Saves from
-## before the folders, flat in SAVES_DIR and AUTOSAVES_DIR, are listed as "Older saves".
+## player's own saves, `saved_dayDDD_<time>`. Each save has its seat files beside it.
 const SAVES_DIR := "user://saves"
-const AUTOSAVES_DIR := "user://autosaves"
 const LATEST := "latest"
 const PROFILE_PATH := "user://profile.json"
 const LESSONS_DIR := "res://frontend/tutorial/lessons"
@@ -501,9 +499,8 @@ func _write_seats(path: String, seats: Array) -> void:
 		f.store_string(JSON.stringify(seats))
 
 
-## Every game with saves, newest first, then the older flat saves:
-## [{dir, title, map, time, saves: [{slot, path, label, time}]}]; each game's saves newest first,
-## LATEST at the top. `dir` is "" for the older saves.
+## Every game with saves, newest first: [{dir, title, map, time, saves: [{slot, path, label,
+## time}]}]; each game's saves newest first, LATEST at the top.
 func list_games() -> Array:
 	var out := []
 	for d in DirAccess.get_directories_at(SAVES_DIR):
@@ -512,7 +509,7 @@ func list_games() -> Array:
 		if saves.is_empty():
 			continue
 		var meta := _game_meta(dir)
-		var map: String = str(meta.get("map", _map_of(d)))
+		var map: String = str(meta.get("map", ""))
 		var title := "%s · %s" % [map.capitalize() if map != "" else "Game",
 			str(meta.get("started", "")).left(16)]
 		if meta.has("from"):
@@ -520,15 +517,6 @@ func list_games() -> Array:
 		out.append({"dir": dir, "title": title, "map": map, "saves": saves,
 			"time": saves.map(func(x): return x.time).max()})
 	out.sort_custom(func(a, b): return a.time > b.time)
-	var older := []
-	for dir in [SAVES_DIR, AUTOSAVES_DIR]:
-		for x in _saves_in(dir):
-			x.label = ("Autosave: " if dir == AUTOSAVES_DIR else "") + x.slot
-			older.append(x)
-	older.sort_custom(func(a, b): return a.time > b.time)
-	if not older.is_empty():
-		out.append({"dir": "", "title": "Older saves", "map": "", "saves": older,
-			"time": older[0].time})
 	return out
 
 
@@ -581,17 +569,16 @@ func load_save(game: Dictionary, save: Dictionary) -> String:
 	if bytes.is_empty():
 		return "cannot read %s" % save.path
 	var base: String = save.path.trim_suffix(".aok")
-	var map: String = game.map if game.dir != "" else _map_of(save.slot)
+	var map: String = game.map
 	var dir: String = game.dir
-	if dir == "" or save.slot != LATEST:
-		dir = _new_game_dir(map, game.title if game.dir != "" else "")
-		if game.dir != "":
-			for x in game.saves:
-				# Turn saves sort by name; within one second the times cannot tell them apart.
-				var before: bool = x.slot <= save.slot if save.slot.begins_with("day_") \
-					else x.time <= save.time
-				if x.slot.begins_with("day_") and before:
-					_copy_save(x.path.trim_suffix(".aok"), dir)
+	if save.slot != LATEST:
+		dir = _new_game_dir(map, game.title)
+		for x in game.saves:
+			# Turn saves sort by name; within one second the times cannot tell them apart.
+			var before: bool = x.slot <= save.slot if save.slot.begins_with("day_") \
+				else x.time <= save.time
+			if x.slot.begins_with("day_") and before:
+				_copy_save(x.path.trim_suffix(".aok"), dir)
 	return _load_bytes(bytes, base, map, dir)
 
 
@@ -604,16 +591,9 @@ func _copy_save(base: String, dir: String) -> void:
 			DirAccess.copy_absolute(from + "/" + f, dir + "/" + f)
 
 
-## Older saves were named <map>_day<N>_<time>, autosaves <map>_<date>T<time>: the map.
-func _map_of(slot: String) -> String:
-	var re := RegEx.create_from_string("(_day\\d+.*|_\\d{4}-\\d\\d-\\d\\dT.*)$")
-	return re.sub(slot, "")
-
-
-## The map of the save at `path`: from its game's game.json, or its name.
+## The map of the save at `path`, from its game's game.json ("" if it has none).
 func _map_for_file(path: String) -> String:
-	var meta := _game_meta(path.get_base_dir())
-	return str(meta.map) if meta.has("map") else _map_of(path.get_file().get_basename())
+	return str(_game_meta(path.get_base_dir()).get("map", ""))
 
 
 ## The Claude seats (player indices) kept beside the save at `base` (its path without .aok).
@@ -706,15 +686,11 @@ func _load_bytes(bytes: PackedByteArray, base: String, map: String, dir: String)
 
 
 ## What Watch Replay offers, newest first: [{name, path}]. A game's LATEST holds its whole log,
-## so each game is one entry; the older flat saves are listed one by one.
+## so each game is one entry.
 func list_replays() -> Array:
 	var out := []
 	for g in list_games():
-		if g.dir != "":
-			out.append({"name": g.title, "path": g.saves[0].path})
-		else:
-			for x in g.saves:
-				out.append({"name": "Older: " + x.label, "path": x.path})
+		out.append({"name": g.title, "path": g.saves[0].path})
 	return out
 
 

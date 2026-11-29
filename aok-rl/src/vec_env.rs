@@ -169,7 +169,13 @@ impl VecEnv {
     fn run(&mut self, actions: &[Option<i64>]) -> Result<Vec<Step>, String> {
         let n = self.envs.len() as u64;
         let seed = self.seed;
-        type Job<'a> = (usize, &'a mut Env, &'a mut u64, Option<i64>, &'a mut Option<Snapshot>);
+        type Job<'a> = (
+            usize,
+            &'a mut Env,
+            &'a mut u64,
+            Option<i64>,
+            &'a mut Option<Snapshot>,
+        );
         let mut jobs: Vec<Job> = self
             .envs
             .iter_mut()

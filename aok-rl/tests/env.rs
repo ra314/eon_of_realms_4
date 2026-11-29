@@ -105,7 +105,11 @@ fn a_hybrid_seat_switches_to_decisions_after_its_rounds() {
             hybrid_decisions += 1;
         }
         let n = o.num_actions as u32;
-        let a = if pick.roll_percent(25) { n - 1 } else { pick.pick_one(n) };
+        let a = if pick.roll_percent(25) {
+            n - 1
+        } else {
+            pick.pick_one(n)
+        };
         o = e.step(i64::from(a)).unwrap();
     }
     assert!(hybrid_decisions > 0, "the hybrid seat never decided");
@@ -857,7 +861,11 @@ fn a_queued_start_replays_a_position_after_the_episode_ends() {
     let mut pick = PrngState::from_seed(4);
     let mut act = |s: &Step| {
         let n = s.obs.num_actions as u32;
-        i64::from(if pick.roll_percent(30) { n - 1 } else { pick.pick_one(n) })
+        i64::from(if pick.roll_percent(30) {
+            n - 1
+        } else {
+            pick.pick_one(n)
+        })
     };
     // Play into the game and take a snapshot.
     for _ in 0..40 {
@@ -879,6 +887,9 @@ fn a_queued_start_replays_a_position_after_the_episode_ends() {
     assert!(!v.has_start(0), "used once");
     assert_eq!(v.start_failures, 0);
     let now = v.env(0).unwrap().snapshot().unwrap();
-    assert_eq!(now.check, snap.check, "the new episode is the snapshot's position");
+    assert_eq!(
+        now.check, snap.check,
+        "the new episode is the snapshot's position"
+    );
     assert_eq!(v.env(0).unwrap().state().unwrap().round_number, round);
 }

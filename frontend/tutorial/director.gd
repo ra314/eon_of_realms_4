@@ -327,7 +327,7 @@ func _plain(s: String) -> String:
 
 func _my_turn() -> bool:
 	var v: Dictionary = game.view
-	return (int(v.active_player) == game.viewer and not game.ai_running and not game.claude_running) \
+	return (int(v.active_player) == game.viewer and not game.ai_running and not game.claude_running and not game.remote_running) \
 		or v.outcome != null
 
 

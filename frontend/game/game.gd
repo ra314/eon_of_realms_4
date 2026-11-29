@@ -2,7 +2,8 @@ extends Node
 ## The match screen: renders the engine's view for the player whose turn it is, turns clicks into
 ## the commands the engine offers, and passes the turn between hotseat players. AI seats play
 ## their turns one command per frame, seen through the last human player's eyes; Claude seats
-## play theirs through Claude Code, whose requests are served every frame.
+## play theirs through Claude Code, whose requests are served every frame. Online, seats played on
+## other machines are waited for in the same way, and their commands arrive every frame.
 
 const TerrainLayer := preload("res://frontend/game/terrain_layer.gd")
 const Board := preload("res://frontend/game/board.gd")
@@ -43,6 +44,10 @@ var busy := false
 var ai_running := false
 ## True while a Claude seat plays its turn (ARCHITECTURE.md §14.13).
 var claude_running := false
+## True while a seat played on another machine has its turn (ARCHITECTURE.md §12).
+var remote_running := false
+## Online, as a client: the connection to the host is gone.
+var _net_lost := false
 ## The match's end has been autosaved (a win mid-turn ends it before any turn passes).
 var _end_saved := false
 
@@ -99,15 +104,18 @@ func _ready() -> void:
 	refresh()
 	_start_director()
 	var humans := _humans()
-	if Session.engine.is_ai_turn() or Session.engine.is_claude_turn():
+	if Session.engine.is_ai_turn() or Session.engine.is_claude_turn() \
+			or Session.engine.is_remote_turn():
 		if not humans.is_empty():
 			viewer = humans[0]
 		refresh()
 		_focus_on_own()
 		if Session.engine.is_ai_turn():
 			_start_ai()
-		else:
+		elif Session.engine.is_claude_turn():
 			_start_claude()
+		else:
+			_start_remote()
 	elif humans.size() > 1:
 		_focus_on_own()
 		fog.set_hidden(true)
@@ -118,6 +126,8 @@ func _ready() -> void:
 	# keeps showing it.
 	if view.get("hold_out") != null and int(view.round) == 1:
 		hud.show_toast(hud.hold_out_text(view))
+	if Session.lobby_code != "":
+		hud.show_toast("Hosting online. " + Session.join_hint())
 
 
 ## The advisor: a lesson's script, or the advisor tips in an ordinary game.
@@ -170,7 +180,7 @@ func refresh() -> void:
 
 ## Sends an action's `command` (from the engine) and redraws.
 func submit_action(action: Dictionary) -> bool:
-	if busy or ai_running or claude_running or action.get("command") == null:
+	if busy or ai_running or claude_running or remote_running or action.get("command") == null:
 		return false
 	var r := Session.submit(action.command)
 	if not r.ok:
@@ -211,7 +221,7 @@ func _after(events: Array) -> void:
 
 
 func end_turn() -> void:
-	if busy or ai_running or claude_running:
+	if busy or ai_running or claude_running or remote_running:
 		return
 	_clear_selection()
 	ui_event.emit("end_turn", {})
@@ -235,6 +245,9 @@ func _turn_passed() -> void:
 		return
 	if Session.engine.is_claude_turn():
 		_start_claude()
+		return
+	if Session.engine.is_remote_turn():
+		_start_remote()
 		return
 	var next := Session.engine.active_player()
 	if next != viewer and _humans().size() > 1:
@@ -260,12 +273,21 @@ func _start_claude() -> void:
 	hud.set_status(_claude_status([]))
 
 
+func _start_remote() -> void:
+	remote_running = true
+	_clear_selection()
+	refresh()
+	hud.set_status(_remote_status([]))
+
+
 ## One AI command per frame, so the screen follows its turn. Claude Code is served every frame:
 ## it may ask about the match at any time, and on its turn its orders play out here.
 func _process(delta: float) -> void:
 	_cursor_held(delta)
 	if not Session.claude_seats.is_empty() and not busy:
 		_poll_claude()
+	if Session.is_online() and not busy:
+		_poll_net()
 	if not ai_running or busy:
 		return
 	var r := Session.ai_step()
@@ -297,6 +319,37 @@ func _poll_claude() -> void:
 		_turn_passed()
 
 
+## Online: what the other machines sent. A remote turn ends when their EndTurn arrives.
+func _poll_net() -> void:
+	var r := Session.net_poll()
+	for line in r.log:
+		hud.show_toast(str(line), r.lost)
+	if r.lost and not _net_lost:
+		_net_lost = true
+		hud.set_status("Lost the connection to the host. Quit to the main menu and join again to carry on.")
+	if not r.events.is_empty():
+		_after(r.events)
+	elif r.resynced:
+		refresh()
+	if not remote_running or _net_lost:
+		return
+	if Session.engine.is_remote_turn():
+		hud.set_status(_remote_status(r.connected))
+	else:
+		remote_running = false
+		hud.set_status("")
+		_turn_passed()
+
+
+## The status line while a seat on another machine has its turn. `connected` (hosting): the
+## remote seats with a player connected.
+func _remote_status(connected: Array) -> String:
+	var p := Session.engine.active_player()
+	if Session.net_player >= 0 or connected.has(p) or connected.has(float(p)):
+		return "%s is playing…" % player_name(p)
+	return "Waiting for %s to join. %s" % [player_name(p), Session.join_hint()]
+
+
 ## The status line for a Claude seat's turn. `connected`: the seats Claude Code is connected to.
 func _claude_status(connected: Array) -> String:
 	var p := Session.engine.active_player()
@@ -308,7 +361,7 @@ func _claude_status(connected: Array) -> String:
 
 ## Whether the person at the screen may act now.
 func my_turn() -> bool:
-	return int(view.active_player) == viewer and view.outcome == null and not ai_running and not claude_running
+	return int(view.active_player) == viewer and view.outcome == null and not ai_running and not claude_running and not remote_running
 
 
 ## Own units that have neither moved nor acted this turn (and can: not newly trained).
@@ -320,7 +373,8 @@ func ready_units() -> Array:
 func _humans() -> Array:
 	var out := []
 	for p in view.get("players", []):
-		if not p.get("is_ai", false) and not Session.is_claude_seat(int(p.id)):
+		if not p.get("is_ai", false) and not Session.is_claude_seat(int(p.id)) \
+				and not Session.is_remote_seat(int(p.id)):
 			out.append(int(p.id))
 	return out
 
@@ -378,7 +432,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.show_end_turn_confirm()
 	elif event.is_action_pressed("ui_cancel"):
 		# Just after a move, Back takes it back (the Undo Move button), rather than confirming it.
-		if actions.get("can_undo", false) and not busy and not ai_running and not claude_running:
+		if actions.get("can_undo", false) and not busy and not ai_running and not claude_running and not remote_running:
 			_unfocus()
 			undo_move()
 		elif get_viewport().gui_get_focus_owner() != null:
@@ -601,7 +655,7 @@ func _select(sel: Dictionary, t: Vector2i) -> void:
 ## (REQUIREMENTS.md §7.8), so it cannot come back to act later.
 func _leave_unit() -> void:
 	var confirm = actions.get("confirm")
-	if confirm == null or busy or ai_running or claude_running:
+	if confirm == null or busy or ai_running or claude_running or remote_running:
 		return
 	selection = {}
 	actions = {}
@@ -628,7 +682,7 @@ func stay_unit() -> void:
 
 ## The Undo button: takes the selected unit's move back, so it can move again.
 func undo_move() -> void:
-	if busy or ai_running or claude_running or not Session.undo_move():
+	if busy or ai_running or claude_running or remote_running or not Session.undo_move():
 		return
 	refresh()
 	_unfocus()
@@ -842,7 +896,7 @@ func cursor_next_ready_unit() -> void:
 
 ## The Next Unit button: selects the next own unit that has neither moved nor acted.
 func select_next_ready_unit() -> void:
-	if busy or ai_running or claude_running or hud.overlay != null:
+	if busy or ai_running or claude_running or remote_running or hud.overlay != null:
 		return
 	var own: Array = ready_units()
 	if own.is_empty():
@@ -862,6 +916,8 @@ func player_name(p: int) -> String:
 	for pl in view.get("players", []):
 		if int(pl.id) == p:
 			var who := ", AI" if pl.get("is_ai", false) else (", Claude" if Session.is_claude_seat(p) else "")
+			if who == "" and Session.is_online():
+				who = ", online" if Session.is_remote_seat(p) else ", you"
 			return "Player %d (%s%s)" % [p + 1, pl.civ_name, who]
 	return "Player %d" % (p + 1)
 

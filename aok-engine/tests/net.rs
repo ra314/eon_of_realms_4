@@ -7,8 +7,8 @@ use aok_engine::command::{Command, CommandError};
 use aok_engine::data::CivId;
 use aok_engine::mutation::setup_match;
 use aok_engine::net::{
-    ClientAction, ClientId, ClientMessage, JoinRefusal, MatchClient, MatchServer, Outgoing,
-    Recipient, ServerMessage, state_hash,
+    ClientId, ClientMessage, JoinRefusal, MatchClient, MatchServer, Outgoing, Recipient,
+    ServerMessage, state_hash,
 };
 use aok_engine::prng::PrngState;
 use aok_engine::query::legal_commands;
@@ -21,8 +21,9 @@ const LOBBY: &str = "lobby-1";
 
 /// The host plays P0; remote humans take P1 and P2.
 struct Net {
+    session: GameSession,
     server: MatchServer,
-    clients: BTreeMap<ClientId, MatchClient>,
+    clients: BTreeMap<ClientId, (MatchClient, GameSession)>,
 }
 
 impl Net {
@@ -34,9 +35,16 @@ impl Net {
         let session = GameSession::new(state, None);
         let seats = (1..civs.len() as u8).map(PlayerId).collect();
         Self {
-            server: MatchServer::new(session, LOBBY.into(), seats),
+            server: MatchServer::new(&session, LOBBY.into(), seats),
+            session,
             clients: BTreeMap::new(),
         }
+    }
+
+    fn handle(&mut self, from: ClientId, message: ClientMessage) -> Vec<Outgoing> {
+        self.server
+            .handle(&mut self.session, data(), from, message)
+            .0
     }
 
     fn join(&mut self, id: ClientId) -> ServerMessage {
@@ -44,7 +52,7 @@ impl Net {
             lobby_id: LOBBY.into(),
             player_name: format!("p{}", id.0),
         };
-        let mut out = self.server.handle(data(), id, join);
+        let mut out = self.handle(id, join);
         assert_eq!(out.len(), 1);
         let msg = out.remove(0).message;
         if matches!(msg, ServerMessage::LobbyJoined { .. }) {
@@ -66,12 +74,12 @@ impl Net {
                 };
                 for c in to {
                     seen.entry(c).or_default().push(o.message.clone());
-                    let Some(client) = self.clients.get_mut(&c) else {
+                    let Some((client, session)) = self.clients.get_mut(&c) else {
                         continue;
                     };
-                    if let ClientAction::Send(m) = client.handle(data(), o.message.clone()).unwrap()
-                    {
-                        next.extend(self.server.handle(data(), c, m));
+                    let got = client.handle(session, data(), o.message.clone()).unwrap();
+                    if let Some(m) = got.reply {
+                        next.extend(self.handle(c, m));
                     }
                 }
             }
@@ -80,29 +88,39 @@ impl Net {
         seen
     }
 
+    /// The host plays `command` for a seat it plays, and broadcasts it.
+    fn play_local(&mut self, command: Command) -> Result<Vec<Outgoing>, CommandError> {
+        if self.server.is_remote_turn(&self.session) {
+            return Err(CommandError::NotYourTurn);
+        }
+        self.session.submit(data(), command)?;
+        Ok(self.server.flush(&self.session))
+    }
+
     /// Whoever's turn it is plays `command`: the host locally, or the client in that seat.
     fn play(&mut self, command: Command) -> BTreeMap<ClientId, Vec<ServerMessage>> {
-        let active = self.server.session.state.active_player;
+        let active = self.session.state.active_player;
         let seat = self
             .clients
             .iter()
-            .find(|(_, c)| c.player == active)
+            .find(|(_, (c, _))| c.player == active)
             .map(|(id, _)| *id);
         let out = match seat {
-            None => self.server.submit_local(data(), command).unwrap(),
+            None => self.play_local(command).unwrap(),
             Some(id) => {
-                let msg = self.clients[&id].submit(data(), command).unwrap();
-                self.server.handle(data(), id, msg)
+                let (client, session) = &self.clients[&id];
+                let msg = client.submit(session, data(), command).unwrap();
+                self.handle(id, msg)
             }
         };
         self.deliver(out)
     }
 
     fn assert_in_sync(&self) {
-        let host = state_hash(&self.server.session.state);
-        for c in self.clients.values() {
+        let host = state_hash(&self.session.state);
+        for (c, session) in self.clients.values() {
             assert_eq!(
-                state_hash(&c.session.state),
+                state_hash(&session.state),
                 host,
                 "client {:?} out of sync",
                 c.player
@@ -114,8 +132,7 @@ impl Net {
 #[test]
 fn clients_take_free_seats_and_the_lobby_fills_up() {
     let mut net = Net::new();
-    let wrong = net.server.handle(
-        data(),
+    let wrong = net.handle(
         ClientId(9),
         ClientMessage::JoinLobby {
             lobby_id: "nope".into(),
@@ -128,7 +145,7 @@ fn clients_take_free_seats_and_the_lobby_fills_up() {
             reason: JoinRefusal::WrongLobby
         }
     );
-    let seats = net.server.session.state.players.len() - 1;
+    let seats = net.session.state.players.len() - 1;
     for i in 0..seats {
         assert!(matches!(
             net.join(ClientId(i as u32)),
@@ -150,8 +167,7 @@ fn only_the_active_seat_may_submit() {
     let mut net = Net::new();
     net.join(ClientId(0));
     // P0 (the host) is active: the client is refused, and the host cannot play the client's seat.
-    let out = net.server.handle(
-        data(),
+    let out = net.handle(
         ClientId(0),
         ClientMessage::SubmitCommand {
             round: 1,
@@ -166,12 +182,11 @@ fn only_the_active_seat_may_submit() {
     );
     net.play(Command::EndTurn);
     assert_eq!(
-        net.server.submit_local(data(), Command::EndTurn),
+        net.play_local(Command::EndTurn),
         Err(CommandError::NotYourTurn)
     );
     // A stale round is refused too.
-    let out = net.server.handle(
-        data(),
+    let out = net.handle(
         ClientId(0),
         ClientMessage::SubmitCommand {
             round: 0,
@@ -189,14 +204,14 @@ fn only_the_active_seat_may_submit() {
 #[test]
 fn random_play_keeps_every_client_in_step() {
     let mut net = Net::new();
-    let seats = net.server.session.state.players.len() - 1;
+    let seats = net.session.state.players.len() - 1;
     for i in 0..seats {
         net.join(ClientId(i as u32));
     }
     let mut pick = PrngState::from_seed(3);
     let mut hashes = 0;
-    while net.server.session.state.round_number <= 8 && net.server.session.state.outcome.is_none() {
-        let cmds = legal_commands(&net.server.session.state, data());
+    while net.session.state.round_number <= 8 && net.session.state.outcome.is_none() {
+        let cmds = legal_commands(&net.session.state, data());
         let cmd = if pick.roll_percent(15) {
             Command::EndTurn
         } else {
@@ -225,13 +240,7 @@ fn a_desynced_client_resyncs_at_the_next_hash_and_a_rejoin_gets_the_current_stat
     let mut net = Net::new();
     net.join(ClientId(0));
     // Corrupt the client's copy.
-    net.clients
-        .get_mut(&ClientId(0))
-        .unwrap()
-        .session
-        .state
-        .players[0]
-        .gold = 1;
+    net.clients.get_mut(&ClientId(0)).unwrap().1.state.players[0].gold = 1;
     let seen = net.play(Command::EndTurn);
     assert!(
         seen[&ClientId(0)]
@@ -253,5 +262,40 @@ fn a_desynced_client_resyncs_at_the_next_hash_and_a_rejoin_gets_the_current_stat
     ));
     net.assert_in_sync();
     net.play(Command::EndTurn);
+    net.assert_in_sync();
+}
+
+#[test]
+fn a_join_during_a_move_the_host_can_take_back_gets_the_logged_state() {
+    let mut net = Net::new();
+    // The host (P0) moves a unit; the move stays undoable and out of the log.
+    let mv = legal_commands(&net.session.state, data())
+        .into_iter()
+        .find(|c| {
+            matches!(c, Command::MoveUnit { .. }) && {
+                let mut s = net.session.state.clone();
+                let before = s.prng;
+                aok_engine::mutation::apply_command(&mut s, data(), c).is_ok() && s.prng == before
+            }
+        })
+        .expect("a move");
+    net.session.submit_move(data(), mv).unwrap();
+    assert!(net.session.undoable_move().is_some());
+    assert!(net.server.flush(&net.session).is_empty());
+    net.join(ClientId(0));
+    // The next command logs the move: the client gets both and ends up in step.
+    let seen = net.play(Command::EndTurn);
+    assert_eq!(
+        seen[&ClientId(0)]
+            .iter()
+            .filter(|m| matches!(m, ServerMessage::CommandBroadcast { .. }))
+            .count(),
+        2
+    );
+    assert!(
+        !seen[&ClientId(0)]
+            .iter()
+            .any(|m| matches!(m, ServerMessage::StateSnapshot { .. }))
+    );
     net.assert_in_sync();
 }

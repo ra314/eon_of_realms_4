@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine against other people, the AI (three personalities, three difficulties, optional cheats) or Claude, passing the turn between human players. Campaigns wait on mission data.
+> **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine or online (one player hosts at port 47480, others join with the address and lobby code) against other people, the AI (three personalities, three difficulties, optional cheats) or Claude, passing the turn between human players. Campaigns wait on mission data.
 
 This is an unofficial fan project, not affiliated with or endorsed by Microsoft, Backbone Entertainment or Majesco. *Age of Empires* and *The Age of Kings* are trademarks of their owners.
 
@@ -118,7 +118,7 @@ The full decompilation workspace (ROM extract, the scripts that generate the CSV
 1. ✅ Requirements document (v1.13)
 2. ✅ Architecture document (v1.45)
 3. ✅ Backend implementation in Rust, correctness first (data layer, maps, state, PRNG, modifier stack, combat, movement, vision, income, the turn loop, match setup, replay and every command, ruins, random events, scoring and the Conquest, Wonder and Time Limit victories, the frontend query API, host/client networking and benchmarks done; campaign missions wait on mission data)
-4. Front-end integration: Godot rendering, input and audio hooks (in progress: hotseat play, unit animations and random maps work)
+4. Front-end integration: Godot rendering, input and audio hooks (in progress: hotseat and online play, unit animations and random maps work)
 5. ✅ AI system (playing; self-play tuning next)
 6. End-to-end test suite
 7. Automated validation against the original game

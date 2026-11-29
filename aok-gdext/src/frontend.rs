@@ -54,6 +54,9 @@ pub struct Frontend {
     pub claude: Option<aok_claude::link::Link>,
     #[cfg(not(target_family = "wasm"))]
     pub rl: Option<crate::rl::RlLink>,
+    /// Online play (ARCHITECTURE.md §12): hosting this match, or a remote seat of another's.
+    #[cfg(not(target_family = "wasm"))]
+    pub net: Option<crate::online::Net>,
 }
 
 /// One AI or RL seat command, as played by `Frontend::ai_step`.
@@ -107,6 +110,8 @@ impl Frontend {
             claude: None,
             #[cfg(not(target_family = "wasm"))]
             rl: None,
+            #[cfg(not(target_family = "wasm"))]
+            net: None,
         }
     }
 
@@ -195,6 +200,12 @@ impl Frontend {
     /// `is_ai_turn` holds; the turn passes on with the AI's `EndTurn`. A refused command is
     /// reported to the AI, which then moves on (ARCHITECTURE.md §14.2).
     pub fn ai_step(&mut self) -> Option<AiStep> {
+        let step = self.ai_step_inner();
+        self.broadcast();
+        step
+    }
+
+    fn ai_step_inner(&mut self) -> Option<AiStep> {
         if !self.is_ai_turn() {
             return None;
         }
@@ -247,7 +258,9 @@ impl Frontend {
     #[cfg(not(target_family = "wasm"))]
     pub fn claude_poll(&mut self) -> Option<aok_claude::link::Polled> {
         let link = self.claude.as_mut()?;
-        Some(link.poll(&mut self.session, &self.data))
+        let polled = link.poll(&mut self.session, &self.data);
+        self.broadcast();
+        Some(polled)
     }
 
     /// Whether a Claude seat is to act now.
@@ -289,14 +302,107 @@ impl Frontend {
         Ok(Self::with_ai(data, session))
     }
 
-    pub fn submit(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
-        self.session.submit(&self.data, command)
+    /// A command from a player at this screen. Online, a remote seat's turn is not this
+    /// screen's to play, and a client's command goes to the host, which answers with its events.
+    pub fn submit(&mut self, command: Command) -> Result<Vec<GameEvent>, String> {
+        self.submit_with(command, false)
     }
 
     /// A player's move, which they can take back with `undo_move` until their next command
-    /// (`GameSession::submit_move`).
-    pub fn submit_move(&mut self, command: Command) -> Result<Vec<GameEvent>, CommandError> {
-        self.session.submit_move(&self.data, command)
+    /// (`GameSession::submit_move`). A client's move goes to the host at once, so it is final.
+    pub fn submit_move(&mut self, command: Command) -> Result<Vec<GameEvent>, String> {
+        self.submit_with(command, true)
+    }
+
+    fn submit_with(&mut self, command: Command, undoable: bool) -> Result<Vec<GameEvent>, String> {
+        #[cfg(not(target_family = "wasm"))]
+        match self.net.as_mut() {
+            Some(crate::online::Net::Client(c)) => {
+                return c.submit(&mut self.session, &self.data, command);
+            }
+            Some(crate::online::Net::Host(h)) if h.server.is_remote_turn(&self.session) => {
+                return Err(CommandError::NotYourTurn.to_string());
+            }
+            _ => {}
+        }
+        let events = if undoable {
+            self.session.submit_move(&self.data, command)
+        } else {
+            self.session.submit(&self.data, command)
+        }
+        .map_err(|e| e.to_string())?;
+        self.broadcast();
+        Ok(events)
+    }
+
+    /// Hosting: sends the clients what was logged since the last broadcast.
+    fn broadcast(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(crate::online::Net::Host(h)) = self.net.as_mut() {
+            h.broadcast(&self.session);
+        }
+    }
+
+    /// Hosts this match online at `online::PORT` for the human seats `seats`, which players on
+    /// other machines join with `lobby_id`.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn host_online(&mut self, lobby_id: &str, seats: &[PlayerId]) -> Result<(), String> {
+        let s = &self.session.state;
+        for p in seats {
+            match s.config.player_configs.get(p.index()) {
+                Some(pc) if !pc.is_ai => {}
+                Some(_) => return Err(format!("Player {} is an AI seat", p.0 + 1)),
+                None => return Err(format!("there is no Player {}", p.0 + 1)),
+            }
+            if self.claude.as_ref().is_some_and(|l| l.is_seat(*p)) {
+                return Err(format!("Claude plays Player {}", p.0 + 1));
+            }
+        }
+        let host =
+            crate::online::Host::listen(&self.session, lobby_id.to_uppercase(), seats.to_vec())
+                .map_err(|e| format!("cannot listen on port {}: {e}", crate::online::PORT))?;
+        self.net = Some(crate::online::Net::Host(host));
+        Ok(())
+    }
+
+    /// Joins the match hosted at `address` as a remote seat: this machine's copy of it. The AI
+    /// and any Claude or RL seats play on the host.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn join_online(data: Arc<GameData>, address: &str, lobby_id: &str) -> Result<Self, String> {
+        let (client, session) = crate::online::Client::join(address, lobby_id)?;
+        Ok(Self {
+            data,
+            session,
+            ai: BTreeMap::new(),
+            claude: None,
+            rl: None,
+            net: Some(crate::online::Net::Client(client)),
+        })
+    }
+
+    /// Online: what arrived from the other machines. Call once per frame.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn net_poll(&mut self) -> Option<crate::online::Polled> {
+        Some(match self.net.as_mut()? {
+            crate::online::Net::Host(h) => h.poll(&mut self.session, &self.data),
+            crate::online::Net::Client(c) => c.poll(&mut self.session, &self.data),
+        })
+    }
+
+    /// Online: whether the player to act now plays on another machine.
+    pub fn is_remote_turn(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let s = &self.session.state;
+            s.outcome.is_none()
+                && match self.net.as_ref() {
+                    Some(crate::online::Net::Host(h)) => h.server.is_remote_turn(&self.session),
+                    Some(crate::online::Net::Client(c)) => s.active_player != c.client.player,
+                    None => false,
+                }
+        }
+        #[cfg(target_family = "wasm")]
+        false
     }
 
     pub fn undo_move(&mut self) -> bool {
@@ -1618,6 +1724,70 @@ while line := f.readline():
             assert_eq!(h[1]["score"], p["score"]);
             assert!(p["score"]["total"].as_u64().is_some());
         }
+    }
+
+    /// Online over real sockets: the host plays seat 0 (with moves it could take back), a client
+    /// on another thread joins at 127.0.0.1 and plays seat 1; both copies stay in step.
+    #[test]
+    fn online_host_and_client_play_in_step() {
+        use aok_engine::net::state_hash;
+        use aok_engine::query::legal_commands;
+        const LAST: u32 = 4;
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string("../Maps/arabia.txt").unwrap();
+        let mut host = Frontend::new_match(data.clone(), config(), "arabia", &text)
+            .unwrap()
+            .0;
+        host.host_online("abcd", &[PlayerId(1)]).unwrap();
+        // Some legal commands of the active player, then EndTurn.
+        fn turn(f: &Frontend, k: usize) -> Vec<Command> {
+            let mut cmds: Vec<Command> = legal_commands(&f.session.state, &f.data)
+                .into_iter()
+                .filter(|c| *c != Command::EndTurn)
+                .skip(k)
+                .take(1)
+                .collect();
+            cmds.push(Command::EndTurn);
+            cmds
+        }
+        let client = std::thread::spawn(move || {
+            let data = Arc::new(GameData::load_test());
+            assert!(Frontend::join_online(data.clone(), "127.0.0.1", "WRONG").is_err());
+            let mut f = Frontend::join_online(data, "127.0.0.1", "ABCD").unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while f.session.state.round_number <= LAST {
+                assert!(std::time::Instant::now() < deadline, "timed out");
+                f.net_poll();
+                if f.is_remote_turn() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    continue;
+                }
+                for c in turn(&f, 3) {
+                    f.submit(c).unwrap();
+                }
+            }
+            state_hash(&f.session.state)
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !client.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            host.net_poll();
+            if host.is_remote_turn() || host.session.state.round_number > LAST {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                continue;
+            }
+            // A remote seat's turn is refused at the host.
+            for c in turn(&host, 1) {
+                if matches!(c, Command::MoveUnit { .. }) {
+                    host.submit_move(c).unwrap();
+                } else {
+                    host.submit(c).unwrap();
+                }
+            }
+            assert!(host.submit(Command::EndTurn).is_err());
+        }
+        assert_eq!(client.join().unwrap(), state_hash(&host.session.state));
+        assert!(host.session.log.entries.len() > 2 * LAST as usize);
     }
 
     fn match_on(map: &str) -> Frontend {

@@ -1,6 +1,8 @@
 extends Control
 ## Match setup: map, players and civilizations, starting age, victory condition and options.
-## Hotseat only for now: there is no AI yet (ARCHITECTURE.md §14).
+## Seats are played at this screen (hotseat), by the AI, Claude, a trained checkpoint, or by a
+## player on another machine: then the match is hosted online, and they join it with Join Online
+## Game (ARCHITECTURE.md §12).
 
 const TutorialMenu := preload("res://frontend/tutorial/tutorial_menu.gd")
 const AGES := ["Dark", "Feudal", "Castle", "Imperial"]
@@ -50,6 +52,10 @@ var random_roads: CheckBox
 ## The generated map, when "Random map" is chosen.
 var random_map := {}
 var random_seed := 0
+## Join Online Game: the host's address and the lobby code.
+var join_row: HBoxContainer
+var join_address: LineEdit
+var join_code: LineEdit
 
 
 func _ready() -> void:
@@ -242,9 +248,13 @@ func _ready() -> void:
 	tutorial.tooltip_text = "Learn the game, one short lesson at a time"
 	tutorial.pressed.connect(_open_tutorial)
 	buttons.add_child(tutorial)
-	var start := Ui.button("Start Hotseat Game")
+	var start := Ui.button("Start Game")
+	start.tooltip_text = "Start the match. With an Online player seat, it is hosted online."
 	start.pressed.connect(_on_start)
 	buttons.add_child(start)
+	var join := Ui.button("Join Online Game")
+	join.tooltip_text = "Play a seat of a match hosted on another computer"
+	buttons.add_child(join)
 	var load_button := Ui.button("Load Game")
 	load_menu = PopupMenu.new()
 	load_menu.id_pressed.connect(_on_load_chosen)
@@ -264,6 +274,11 @@ func _ready() -> void:
 	var quit := Ui.button("Quit")
 	quit.pressed.connect(func(): get_tree().quit())
 	buttons.add_child(quit)
+	root.add_child(_join_row())
+	join.pressed.connect(func():
+		join_row.visible = not join_row.visible
+		if join_row.visible:
+			join_address.grab_focus())
 
 	random_seed = randi()
 	map_option.select(maps.find("arabia") + 1)
@@ -352,11 +367,14 @@ func _show_map(text: String) -> void:
 	_rebuild_players(false)
 
 
-## Seat controllers: a person, the AI at a difficulty (REQUIREMENTS.md §13.3), or Claude.
-const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"], ["Claude", null]]
+## Seat controllers: a person, the AI at a difficulty (REQUIREMENTS.md §13.3), Claude, or a
+## person on another machine.
+const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"], ["Claude", null], ["Online player", null]]
 ## The CONTROLLERS entry for a seat Claude plays through Claude Code (ARCHITECTURE.md §14.13): a
 ## human seat to the engine, served to Claude Code while the match runs.
 const CLAUDE := 4
+## The CONTROLLERS entry for a seat played on another machine, which joins this match online.
+const ONLINE := 5
 const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Attila"], ["Turtle (defensive)", "Turtle"], ["Boomer (economic)", "Boomer"]]
 ## AI cheat presets: [label, income bonus, unit cap bonus] (REQUIREMENTS.md §13.3).
 const CHEATS := [["No cheats", 0, 0], ["Cheats: mild", 50, 2], ["Cheats: strong", 150, 5], ["Cheats: brutal", 300, 10]]
@@ -393,6 +411,8 @@ func _rebuild_players(keep_starts := true) -> void:
 		var controller := _options(CONTROLLERS, 0)
 		controller.set_item_tooltip(CLAUDE, LibraryView.wrap_text(
 			"Claude plays this seat through Claude Code. Start the match, then run claude in the project folder and type /play."))
+		controller.set_item_tooltip(ONLINE, LibraryView.wrap_text(
+			"A person on another computer plays this seat. Starting the match hosts it online: they choose Join Online Game and enter this computer's address and the lobby code the match shows."))
 		_add_rl_models(controller, i)
 		var was: int = old[i][2] if i < old.size() else (0 if i == 0 else 2)
 		controller.select(was if was < controller.item_count else 2)
@@ -562,6 +582,19 @@ func _claude_seats() -> Array:
 	return out
 
 
+## The player indices of the seats played on other machines.
+func _online_seats() -> Array:
+	var out := []
+	var i := 0
+	for row in player_rows.get_children():
+		if row.is_queued_for_deletion():
+			continue
+		if row.get_child(3).selected == ONLINE:
+			out.append(i)
+		i += 1
+	return out
+
+
 ## The seats checkpoints play: [{player, model}].
 func _rl_seats() -> Array:
 	var out := []
@@ -583,10 +616,11 @@ func _on_start() -> void:
 		if not random_map.get("ok", false):
 			error_label.text = "Choose another random map."
 			return
-		error_label.text = Session.start_match(_config(), random_map.id, random_map.text, _claude_seats())
+		error_label.text = Session.start_match(_config(), random_map.id, random_map.text,
+			_claude_seats(), [], _online_seats())
 	else:
 		error_label.text = Session.start_match(_config(), maps[map_option.selected - 1], "",
-			_claude_seats(), _rl_seats())
+			_claude_seats(), _rl_seats(), _online_seats())
 
 
 func _on_load_pressed(button: Button) -> void:
@@ -621,3 +655,45 @@ func _on_replay_chosen(id: int) -> void:
 
 func _on_load_chosen(id: int) -> void:
 	error_label.text = Session.load_game(load_menu.get_item_text(id))
+
+
+## Join Online Game's row, hidden until asked for: the host's address and the lobby code. The
+## last address is kept in the profile.
+func _join_row() -> HBoxContainer:
+	join_row = HBoxContainer.new()
+	join_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	join_row.add_theme_constant_override("separation", 8)
+	join_row.visible = false
+	join_row.add_child(Ui.label("Host address"))
+	join_address = LineEdit.new()
+	join_address.placeholder_text = "e.g. 192.168.1.20"
+	join_address.custom_minimum_size = Vector2(220, 0)
+	join_address.text = str(Session.profile.get("online", {}).get("address", ""))
+	join_row.add_child(join_address)
+	join_row.add_child(Ui.label("Lobby code"))
+	join_code = LineEdit.new()
+	join_code.placeholder_text = "ABCD"
+	join_code.max_length = 8
+	join_code.custom_minimum_size = Vector2(90, 0)
+	join_row.add_child(join_code)
+	var go := Ui.button("Join")
+	go.tooltip_text = "Connects to port %d on the host" % Session.engine.net_port()
+	go.pressed.connect(_on_join)
+	join_row.add_child(go)
+	join_address.text_submitted.connect(func(_t): join_code.grab_focus())
+	join_code.text_submitted.connect(func(_t): _on_join())
+	return join_row
+
+
+func _on_join() -> void:
+	var address := join_address.text.strip_edges()
+	if address == "" or join_code.text.strip_edges() == "":
+		error_label.text = "Enter the host's address and the lobby code its match shows."
+		return
+	Session.profile["online"] = {"address": address}
+	Session.save_profile()
+	error_label.text = "Connecting to %s…" % address
+	# Let the line show before the connection attempt holds the screen.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	error_label.text = Session.join_online(address, join_code.text)

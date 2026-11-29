@@ -6,7 +6,7 @@
 use crate::command::{Command, CommandError};
 use crate::data::GameData;
 use crate::events::GameEvent;
-use crate::replay::GameSession;
+use crate::replay::{GameSession, replay_to};
 use crate::serial::{SaveError, decode, encode};
 use crate::state::{GameState, PlayerId};
 use serde::{Deserialize, Serialize};
@@ -91,33 +91,57 @@ pub struct Outgoing {
     pub message: ServerMessage,
 }
 
-/// The host: the authoritative session, the lobby and the seat of each connection.
+/// The host: the lobby and the seat of each connection. The authoritative `GameSession` stays
+/// with the caller (the host's frontend, which also runs the AI and any Claude seats on it) and
+/// is lent to each call.
 pub struct MatchServer {
-    pub session: GameSession,
     pub lobby_id: String,
     /// Players a remote human may take, in seat order.
     remote_seats: Vec<PlayerId>,
     seats: BTreeMap<ClientId, PlayerId>,
+    /// How many log entries have been broadcast.
+    sent: usize,
+    /// Which players were defeated at the last broadcast.
+    defeated: Vec<bool>,
+    over: bool,
 }
 
 impl MatchServer {
     /// `remote_seats` are the human players played from other machines; the host plays the rest
-    /// through `submit_local`, and only the host runs the AI.
-    pub fn new(session: GameSession, lobby_id: String, remote_seats: Vec<PlayerId>) -> Self {
+    /// on `session` directly, and only the host runs the AI. Whatever `session` has logged so far
+    /// is the starting point: a joining client receives it as its state.
+    pub fn new(session: &GameSession, lobby_id: String, remote_seats: Vec<PlayerId>) -> Self {
+        let state = &session.state;
         Self {
-            session,
             lobby_id,
             remote_seats,
             seats: BTreeMap::new(),
+            sent: session.log.entries.len(),
+            defeated: defeated(state),
+            over: state.outcome.is_some(),
         }
     }
 
-    fn next_sequence(&self) -> u32 {
-        self.session.log.entries.len() as u32
+    pub fn remote_seats(&self) -> &[PlayerId] {
+        &self.remote_seats
     }
 
     pub fn seat_of(&self, client: ClientId) -> Option<PlayerId> {
         self.seats.get(&client).copied()
+    }
+
+    /// The connection holding `seat`, if any.
+    pub fn client_of(&self, seat: PlayerId) -> Option<ClientId> {
+        self.seats
+            .iter()
+            .find(|(_, s)| **s == seat)
+            .map(|(c, _)| *c)
+    }
+
+    /// Whether the player to act now is played from another machine (connected or not): the
+    /// host must not play for them.
+    pub fn is_remote_turn(&self, session: &GameSession) -> bool {
+        self.remote_seats.contains(&session.state.active_player)
     }
 
     /// A connection closed; its seat is free for a rejoin.
@@ -125,17 +149,23 @@ impl MatchServer {
         self.seats.remove(&client);
     }
 
+    /// Answers a client's message. A command from the connection holding the active seat is
+    /// applied to `session`; its events come back for the host's screen.
     pub fn handle(
         &mut self,
+        session: &mut GameSession,
         data: &GameData,
         from: ClientId,
         message: ClientMessage,
-    ) -> Vec<Outgoing> {
+    ) -> (Vec<Outgoing>, Vec<GameEvent>) {
         let reply = |m| {
-            vec![Outgoing {
-                to: Recipient::One(from),
-                message: m,
-            }]
+            (
+                vec![Outgoing {
+                    to: Recipient::One(from),
+                    message: m,
+                }],
+                Vec::new(),
+            )
         };
         match message {
             ClientMessage::JoinLobby { lobby_id, .. } => {
@@ -157,109 +187,117 @@ impl MatchServer {
                     });
                 };
                 self.seats.insert(from, seat);
+                let (state, next_sequence) = self.snapshot(session, data);
                 reply(ServerMessage::LobbyJoined {
                     player_id: seat,
-                    state: encode(&self.session.state),
-                    next_sequence: self.next_sequence(),
+                    state,
+                    next_sequence,
                 })
             }
-            ClientMessage::RequestResync => reply(ServerMessage::StateSnapshot {
-                state: encode(&self.session.state),
-                next_sequence: self.next_sequence(),
-            }),
+            ClientMessage::RequestResync => {
+                let (state, next_sequence) = self.snapshot(session, data);
+                reply(ServerMessage::StateSnapshot {
+                    state,
+                    next_sequence,
+                })
+            }
             ClientMessage::SubmitCommand { round, command } => {
-                let state = &self.session.state;
+                let state = &session.state;
                 if self.seat_of(from) != Some(state.active_player) || round != state.round_number {
                     return reply(ServerMessage::CommandRejected {
                         error: CommandError::NotYourTurn,
                     });
                 }
-                match self.apply(data, command) {
-                    Ok(out) => out,
+                match session.submit(data, command) {
+                    Ok(events) => (self.flush(session), events),
                     Err(error) => reply(ServerMessage::CommandRejected { error }),
                 }
             }
         }
     }
 
-    /// A command from a player the host plays (a local human or the AI). It must be the active
-    /// player's; the result goes to every client.
-    pub fn submit_local(
-        &mut self,
-        data: &GameData,
-        command: Command,
-    ) -> Result<Vec<Outgoing>, CommandError> {
-        if self
-            .seats
-            .values()
-            .any(|s| *s == self.session.state.active_player)
-        {
-            return Err(CommandError::NotYourTurn);
-        }
-        self.apply(data, command)
-    }
-
-    fn apply(&mut self, data: &GameData, command: Command) -> Result<Vec<Outgoing>, CommandError> {
-        let sequence = self.next_sequence();
-        let before: Vec<bool> = self
-            .session
-            .state
-            .players
-            .iter()
-            .map(|p| p.defeated_round.is_some())
-            .collect();
-        let events = self.session.submit(data, command.clone())?;
+    /// Broadcasts what `session` logged since the last call: every new command, the players it
+    /// defeated, the end of the match, and the state hash after an `EndTurn`. The host calls
+    /// this after each command it applies itself (its humans', the AI's, Claude's).
+    pub fn flush(&mut self, session: &GameSession) -> Vec<Outgoing> {
         let all = |message| Outgoing {
             to: Recipient::All,
             message,
         };
-        let mut out = vec![all(ServerMessage::CommandBroadcast {
-            sequence,
-            command: command.clone(),
-        })];
-        out.extend(
-            outcome_messages(&before, &self.session.state, &events)
-                .into_iter()
-                .map(all),
-        );
-        if command == Command::EndTurn {
-            out.push(all(ServerMessage::StateHash {
-                sequence,
-                hash: state_hash(&self.session.state),
+        let entries = &session.log.entries;
+        let new = entries.get(self.sent..).unwrap_or_default();
+        let mut out: Vec<Outgoing> = new
+            .iter()
+            .map(|e| {
+                all(ServerMessage::CommandBroadcast {
+                    sequence: e.sequence,
+                    command: e.command.clone(),
+                })
+            })
+            .collect();
+        self.sent = entries.len();
+        let state = &session.state;
+        let now = defeated(state);
+        for (p, (was, is)) in self.defeated.iter().zip(&now).enumerate() {
+            if *is && !*was {
+                out.push(all(ServerMessage::PlayerEliminated {
+                    player_id: PlayerId(p as u8),
+                }));
+            }
+        }
+        self.defeated = now;
+        if let Some(o) = &state.outcome
+            && !self.over
+        {
+            self.over = true;
+            out.push(all(ServerMessage::MatchOver {
+                winner: Some(o.winner),
             }));
         }
-        Ok(out)
+        // After an EndTurn nothing is pending, so `state` is the state after that entry.
+        if let Some(last) = new.last()
+            && last.command == Command::EndTurn
+            && session.undoable_move().is_none()
+        {
+            out.push(all(ServerMessage::StateHash {
+                sequence: last.sequence,
+                hash: state_hash(state),
+            }));
+        }
+        out
+    }
+
+    /// The state after every logged entry, encoded, and the sequence of the next. A move the
+    /// host can still take back is applied to `session.state` but not logged, so then the state
+    /// is rebuilt from the log.
+    fn snapshot(&self, session: &GameSession, data: &GameData) -> (Vec<u8>, u32) {
+        let log = &session.log;
+        let state = if session.undoable_move().is_some() {
+            encode(&replay_to(log, data, log.entries.len()))
+        } else {
+            encode(&session.state)
+        };
+        (state, log.entries.len() as u32)
     }
 }
 
-/// `PlayerEliminated` for each player the command defeated, and `MatchOver` if it ended the
-/// match.
-fn outcome_messages(
-    before: &[bool],
-    state: &GameState,
-    events: &[GameEvent],
-) -> Vec<ServerMessage> {
-    let mut out: Vec<ServerMessage> = state
+fn defeated(state: &GameState) -> Vec<bool> {
+    state
         .players
         .iter()
-        .zip(before)
-        .filter(|(p, was)| p.defeated_round.is_some() && !**was)
-        .map(|(p, _)| ServerMessage::PlayerEliminated { player_id: p.id })
-        .collect();
-    for e in events {
-        if let GameEvent::MatchOver { winner } = e {
-            out.push(ServerMessage::MatchOver { winner: *winner });
-        }
-    }
-    out
+        .map(|p| p.defeated_round.is_some())
+        .collect()
 }
 
-/// What a client must do after a server message.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ClientAction {
-    None,
+/// What a client got from one server message.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Received {
     /// The local state no longer matches the host's: send this.
-    Send(ClientMessage),
+    pub reply: Option<ClientMessage>,
+    /// What an applied broadcast did.
+    pub events: Vec<GameEvent>,
+    /// The whole state was replaced (a snapshot).
+    pub resynced: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -270,33 +308,45 @@ pub enum ClientError {
     NotJoined,
 }
 
-/// A remote player: its seat and its own copy of the match.
+/// A remote player: its seat and where its copy of the match is. The `GameSession` itself stays
+/// with the caller and is lent to each call.
 pub struct MatchClient {
     pub player: PlayerId,
-    pub session: GameSession,
     next_sequence: u32,
 }
 
 impl MatchClient {
-    /// From the host's `LobbyJoined`.
-    pub fn join(message: ServerMessage) -> Result<Self, ClientError> {
+    /// From the host's `LobbyJoined`: the client and its copy of the match.
+    pub fn join(message: ServerMessage) -> Result<(Self, GameSession), ClientError> {
         match message {
             ServerMessage::LobbyJoined {
                 player_id,
                 state,
                 next_sequence,
-            } => Ok(Self {
-                player: player_id,
-                session: GameSession::new(decode(&state)?, None),
-                next_sequence,
-            }),
+            } => Ok((
+                Self {
+                    player: player_id,
+                    next_sequence,
+                },
+                GameSession::new(decode(&state)?, None),
+            )),
             _ => Err(ClientError::NotJoined),
         }
     }
 
+    /// The sequence the next broadcast should carry.
+    pub fn next_sequence(&self) -> u32 {
+        self.next_sequence
+    }
+
     /// The message to send for a local command, checked against the local state first.
-    pub fn submit(&self, data: &GameData, command: Command) -> Result<ClientMessage, CommandError> {
-        let state = &self.session.state;
+    pub fn submit(
+        &self,
+        session: &GameSession,
+        data: &GameData,
+        command: Command,
+    ) -> Result<ClientMessage, CommandError> {
+        let state = &session.state;
         if state.active_player != self.player {
             return Err(CommandError::NotYourTurn);
         }
@@ -309,19 +359,28 @@ impl MatchClient {
 
     pub fn handle(
         &mut self,
+        session: &mut GameSession,
         data: &GameData,
         message: ServerMessage,
-    ) -> Result<ClientAction, ClientError> {
-        let resync = Ok(ClientAction::Send(ClientMessage::RequestResync));
+    ) -> Result<Received, ClientError> {
+        let resync = Ok(Received {
+            reply: Some(ClientMessage::RequestResync),
+            ..Received::default()
+        });
+        let mut got = Received::default();
         match message {
             ServerMessage::CommandBroadcast { sequence, command } => {
-                if sequence != self.next_sequence || self.session.submit(data, command).is_err() {
+                if sequence != self.next_sequence {
                     return resync;
+                }
+                match session.submit(data, command) {
+                    Ok(events) => got.events = events,
+                    Err(_) => return resync,
                 }
                 self.next_sequence += 1;
             }
             ServerMessage::StateHash { sequence, hash } => {
-                if sequence + 1 != self.next_sequence || state_hash(&self.session.state) != hash {
+                if sequence + 1 != self.next_sequence || state_hash(&session.state) != hash {
                     return resync;
                 }
             }
@@ -329,11 +388,12 @@ impl MatchClient {
                 state,
                 next_sequence,
             } => {
-                self.session = GameSession::new(decode(&state)?, None);
+                *session = GameSession::new(decode(&state)?, None);
                 self.next_sequence = next_sequence;
+                got.resynced = true;
             }
             _ => {}
         }
-        Ok(ClientAction::None)
+        Ok(got)
     }
 }

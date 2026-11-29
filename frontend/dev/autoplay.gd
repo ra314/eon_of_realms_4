@@ -27,6 +27,11 @@ extends Node
 ##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
 ##                         turns play through the game screen as in a match
 ##       [--options=fire,walls,wrap,garrison,convert]  switch on optional rules
+##       [--online]        host the match online with seat 2 an online player; prints
+##                         "LOBBY <code>" (port: the engine's fixed one)
+##       [--join=ADDRESS --code=CODE]  join a hosted match instead of starting one
+##                         (with --online or --join, --turns waits out the other machine's turns
+##                         and the end prints "STATE <md5 of the match state>")
 ##       [--load=FILE]     start from a save file instead of a new match
 ##       [--autosave]      keep the match's autosave in user://autosaves, as a real game does
 ##       [--fire[=shoot]]  select the viewer's first building that can fire (and fire)
@@ -134,6 +139,11 @@ func _run() -> void:
 		config.map_id = null
 		config.map_seed = config.seed
 		err = Session.start_match(config, m.id, m.text)
+	elif args.has("join"):
+		err = Session.join_online(args.join, args.get("code", ""))
+	elif args.has("online"):
+		err = Session.start_match(config, config.map_id, "", [], [], [1])
+		print("LOBBY ", Session.lobby_code)
 	elif not args.has("load") and not args.has("lesson"):
 		err = Session.start_match(config, config.map_id)
 	if err != "":
@@ -154,9 +164,19 @@ func _run() -> void:
 			game.director.next_line()
 		await _frames(1)
 	for turn in int(args.get("turns", "0")):
+		await _wait_others(game)
 		await _play_turn(game)
 		if game.view.outcome != null:
 			break
+	if args.has("online") or args.has("join"):
+		# The host waits for the client's last turn; the client stops at the host's next.
+		if args.has("online"):
+			await _wait_others(game)
+		await _frames(5)
+		var md5 := HashingContext.new()
+		md5.start(HashingContext.HASH_MD5)
+		md5.update(Session.engine.get_state_snapshot())
+		print("STATE day %d %s" % [int(game.view.round), md5.finish().hex_encode()])
 	if args.has("select"):
 		_select(game, args.select)
 		if args.has("build") and game.actions.has("builds"):
@@ -310,17 +330,24 @@ func _play_turn(game) -> void:
 	game._clear_selection()
 	game.end_turn()
 	await _frames(2)
-	var waited := 0
-	while game.ai_running and waited < 5000:
-		await _frames(1)
-		waited += 1
-	if game.ai_running:
-		_fail("the AI did not finish its turn")
+	# Online, the next turn's wait covers the other machine's.
+	await _wait_others(game, false)
 	if game.hud.overlay != null and game.view.outcome == null:
 		game.hud.close_overlay()
 		game.begin_turn()
 	print("day %d, player %d to move" % [int(game.view.round), game.viewer + 1])
 	_check(game)
+
+
+## Waits out the AI's turn, or (online) the other machine's.
+func _wait_others(game, remote := true) -> void:
+	var until := Time.get_ticks_msec() + 120000
+	while (game.ai_running or (remote and game.remote_running)) and Time.get_ticks_msec() < until:
+		await _frames(1)
+	if game.ai_running:
+		_fail("the AI did not finish its turn")
+	if remote and game.remote_running:
+		_fail("the other machine did not finish its turn")
 
 
 ## The last seat becomes the AI, from --ai=DIFFICULTY[:PERSONALITY].

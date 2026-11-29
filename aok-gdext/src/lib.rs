@@ -5,6 +5,8 @@
 #![allow(clippy::redundant_field_names)]
 
 pub mod frontend;
+#[cfg(not(target_family = "wasm"))]
+pub mod online;
 pub mod replay;
 #[cfg(not(target_family = "wasm"))]
 pub mod rl;
@@ -196,7 +198,7 @@ impl GameEngine {
                 self.emit(&events);
                 out
             }
-            Err(e) => err_json(&e.to_string()),
+            Err(e) => err_json(&e),
         }
     }
 
@@ -217,7 +219,7 @@ impl GameEngine {
                 self.emit(&events);
                 out
             }
-            Err(e) => err_json(&e.to_string()),
+            Err(e) => err_json(&e),
         }
     }
 
@@ -364,6 +366,107 @@ impl GameEngine {
         }
     }
 
+    /// The fixed port online matches are hosted on (`online::PORT`); 0 in the web build.
+    #[func]
+    fn net_port(&self) -> i64 {
+        #[cfg(not(target_family = "wasm"))]
+        return i64::from(online::PORT);
+        #[cfg(target_family = "wasm")]
+        0
+    }
+
+    /// Hosts the match online (ARCHITECTURE.md §12): players on other machines join the human
+    /// seats `seats` (player indices) with `lobby_id`, at this machine's address and `net_port()`.
+    /// Returns `{"ok": bool, "error": String}`.
+    #[func]
+    fn net_host(&mut self, lobby_id: GString, seats: PackedInt64Array) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let seats: Vec<PlayerId> = seats
+                .as_slice()
+                .iter()
+                .map(|p| PlayerId((*p).clamp(0, 255) as u8))
+                .collect();
+            match f.host_online(&lobby_id.to_string(), &seats) {
+                Ok(()) => ok_json(Value::Array(Vec::new())),
+                Err(e) => err_json(&e),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (f, lobby_id, seats);
+            err_json("online play needs the desktop build")
+        }
+    }
+
+    /// Joins the match hosted at `address` (at `net_port()`) with its lobby code; on success it
+    /// is the live match, this machine playing the seat `player`. Returns `{"ok": bool, "error":
+    /// String, "player": int}`.
+    #[func]
+    fn net_join(&mut self, address: GString, lobby_id: GString) -> GString {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            match Frontend::join_online(DATA.clone(), &address.to_string(), &lobby_id.to_string()) {
+                Ok(f) => {
+                    let player = self.net_player_of(&f);
+                    self.inner = Some(f);
+                    gstr(json!({"ok": true, "error": null, "player": player}))
+                }
+                Err(e) => err_json(&e),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (address, lobby_id);
+            err_json("online play needs the desktop build")
+        }
+    }
+
+    /// Online: serves the other machines; call once per frame while the match screen runs.
+    /// Returns `{"events": [...], "log": [String], "connected": [int], "resynced": bool,
+    /// "lost": bool}`: what remote commands (or, on a client, the host's broadcasts) did, lines
+    /// for the screen, the remote seats with a player connected (host), whether the state was
+    /// replaced by the host's, and whether the connection to the host is gone (client).
+    #[func]
+    fn net_poll(&mut self) -> GString {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = self.inner.as_mut()
+            && let Some(p) = f.net_poll()
+        {
+            let connected: Vec<u8> = match &f.net {
+                Some(online::Net::Host(h)) => h.connected().iter().map(|p| p.0).collect(),
+                _ => Vec::new(),
+            };
+            self.emit(&p.events);
+            return gstr(json!({
+                "events": events_json(&p.events),
+                "log": p.log,
+                "connected": connected,
+                "resynced": p.resynced,
+                "lost": p.lost,
+            }));
+        }
+        gstr(json!({"events": [], "log": [], "connected": [], "resynced": false, "lost": false}))
+    }
+
+    /// Stops hosting or leaves the hosted match (leaving the match screen).
+    #[func]
+    fn net_stop(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = self.inner.as_mut() {
+            f.net = None;
+        }
+    }
+
+    /// Online: whether the player to act now plays on another machine.
+    #[func]
+    fn is_remote_turn(&self) -> bool {
+        self.inner.as_ref().is_some_and(Frontend::is_remote_turn)
+    }
+
     #[func]
     fn active_player(&self) -> i64 {
         self.inner
@@ -457,6 +560,14 @@ impl GameEngine {
 }
 
 impl GameEngine {
+    #[cfg(not(target_family = "wasm"))]
+    fn net_player_of(&self, f: &Frontend) -> i64 {
+        match &f.net {
+            Some(online::Net::Client(c)) => i64::from(c.client.player.0),
+            _ => -1,
+        }
+    }
+
     fn replay_json(&self, f: impl FnOnce(&replay::Replay) -> Value) -> GString {
         gstr(self.replay.as_ref().map_or(Value::Null, f))
     }

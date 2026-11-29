@@ -19,6 +19,16 @@ const LESSONS_DIR := "res://frontend/tutorial/lessons"
 ## Claude Code's MCP server (`aok-claude mcp`, started from .mcp.json) connects to it.
 const CLAUDE_PORT := 47474
 
+## Online play (ARCHITECTURE.md §12): the host listens at the engine's fixed port
+## (`engine.net_port()`), on every interface; players elsewhere join with its address and lobby
+## code.
+## Hosting: the seats played from other machines (player indices). A save keeps them beside it.
+var online_seats: Array = []
+## Hosting: the code players join with.
+var lobby_code := ""
+## Joined to another's match: the seat this machine plays; -1 otherwise.
+var net_player := -1
+
 var engine: GameEngine = GameEngine.new()
 var catalog: Dictionary = {}
 var units_by_kind: Dictionary = {}
@@ -112,7 +122,8 @@ func map_text(id: String) -> String:
 ## Starts a match. `config` is a `MatchConfig` as a Dictionary; `text` is the map file, read from
 ## `Maps/` when empty; `claude` lists the seats Claude plays, `rl` the seats checkpoints play
 ## ([{player, model}]). Returns "" or the error.
-func start_match(config: Dictionary, id: String, text := "", claude := [], rl := []) -> String:
+func start_match(config: Dictionary, id: String, text := "", claude := [], rl := [],
+		online := []) -> String:
 	if text == "":
 		text = map_text(id)
 	var r: Dictionary = JSON.parse_string(engine.new_match(JSON.stringify(config), id, text))
@@ -121,12 +132,16 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	map_id = id
 	claude_seats = claude.duplicate()
 	rl_seats = rl.duplicate(true)
+	_clear_online()
+	online_seats = online.duplicate()
 	lesson = {}
 	morning = {}
 	autosave_slot = _new_autosave_slot()
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
+	if err == "":
+		err = _host_online()
 	if err != "":
 		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
@@ -216,6 +231,7 @@ func start_lesson(id: String, advisor := true) -> String:
 	map_id = found.map
 	claude_seats = []
 	rl_seats = []
+	_clear_online()
 	autosave_slot = ""
 	lesson = found.duplicate()
 	lesson.advisor = advisor
@@ -383,6 +399,7 @@ func _write_save(dir: String, slot: String) -> String:
 		var c := FileAccess.open(seats_path, FileAccess.WRITE)
 		if c != null:
 			c.store_string(JSON.stringify(claude_seats))
+	_write_seats("%s/%s.online.json" % [dir, slot], online_seats)
 	var rl_path := "%s/%s.rl.json" % [dir, slot]
 	if rl_seats.is_empty():
 		if FileAccess.file_exists(rl_path):
@@ -396,6 +413,17 @@ func _write_save(dir: String, slot: String) -> String:
 		if c != null:
 			c.store_string(JSON.stringify(saved))
 	return ""
+
+
+## Player indices `seats` in the file `path`, or no file when there are none.
+func _write_seats(path: String, seats: Array) -> void:
+	if seats.is_empty():
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+		return
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(seats))
 
 
 func list_saves() -> PackedStringArray:
@@ -422,8 +450,13 @@ func _map_of(slot: String) -> String:
 
 ## The Claude seats (player indices) kept beside the save at `base` (its path without .aok).
 func _claude_seats_of(base: String) -> Array:
+	return _seats_beside(base, ".claude.json")
+
+
+## Player indices kept in the file `base` + `suffix`, if there is one.
+func _seats_beside(base: String, suffix: String) -> Array:
 	var out := []
-	var seats_path := base + ".claude.json"
+	var seats_path := base + suffix
 	if FileAccess.file_exists(seats_path):
 		var seats = JSON.parse_string(FileAccess.get_file_as_string(seats_path))
 		if seats is Array:
@@ -466,9 +499,13 @@ func _load_bytes(bytes: PackedByteArray, base: String, map: String) -> String:
 	autosave_slot = _new_autosave_slot()
 	claude_seats = _claude_seats_of(base)
 	rl_seats = _rl_seats_of(base).seats
+	_clear_online()
+	online_seats = _seats_beside(base, ".online.json")
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
+	if err == "":
+		err = _host_online()
 	if err != "":
 		return err
 	get_tree().change_scene_to_file(GAME_SCENE)
@@ -502,6 +539,8 @@ func open_replay(path: String) -> String:
 		seats[int(s.player)] = "RL %d" % int(s.get("elo", 0))
 	for p in _claude_seats_of(base):
 		seats[int(p)] = "Claude"
+	for p in _seats_beside(base, ".online.json"):
+		seats[int(p)] = "Online"
 	replay = {"path": path, "base": base, "name": path.get_file().get_basename(),
 		"length": int(r.length), "turns": r.turns, "seats": seats,
 		"saved": int(r.saved), "stopped": r.stopped}
@@ -527,8 +566,10 @@ func goto_menu() -> void:
 	close_replay()
 	engine.claude_stop()
 	engine.rl_stop()
+	engine.net_stop()
 	claude_seats = []
 	rl_seats = []
+	_clear_online()
 	lesson = {}
 	morning = {}
 	autosave_slot = ""
@@ -543,3 +584,83 @@ func goto_tutorial() -> void:
 
 ## Set by `goto_tutorial`; the menu opens the tutorial screen and clears it.
 var open_tutorial := false
+
+
+# --- Online play --------------------------------------------------------------------------------
+
+## Lobby codes leave out letters easily misread (I, O).
+const LOBBY_LETTERS := "ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+func _clear_online() -> void:
+	online_seats = []
+	lobby_code = ""
+	net_player = -1
+
+
+## Hosts the match for `online_seats` with a new lobby code. Returns "" or the error.
+func _host_online() -> String:
+	if online_seats.is_empty():
+		return ""
+	lobby_code = ""
+	for i in 4:
+		lobby_code += LOBBY_LETTERS[randi() % LOBBY_LETTERS.length()]
+	var r: Dictionary = JSON.parse_string(engine.net_host(lobby_code, PackedInt64Array(online_seats)))
+	if not r.ok:
+		lobby_code = ""
+		return "Cannot host the online game: %s" % r.error
+	return ""
+
+
+## Joins the match hosted at `address` with its lobby `code`, and opens it. Returns "" or the
+## error.
+func join_online(address: String, code: String) -> String:
+	var r: Dictionary = JSON.parse_string(engine.net_join(address, code))
+	if not r.ok:
+		return "Cannot join: %s" % r.error
+	map_id = ""
+	claude_seats = []
+	rl_seats = []
+	_clear_online()
+	net_player = int(r.player)
+	lesson = {}
+	morning = {}
+	# The host keeps the match's save.
+	autosave_slot = ""
+	get_tree().change_scene_to_file(GAME_SCENE)
+	return ""
+
+
+## Whether this match is played with other machines.
+func is_online() -> bool:
+	return net_player >= 0 or not online_seats.is_empty()
+
+
+## Whether `player` is played on another machine.
+func is_remote_seat(player: int) -> bool:
+	if net_player >= 0:
+		return player != net_player
+	return online_seats.has(player)
+
+
+## Serves the other machines; once per frame on the match screen: {events, log, connected,
+## resynced, lost}.
+func net_poll() -> Dictionary:
+	return JSON.parse_string(engine.net_poll())
+
+
+## This machine's addresses on the local network, for the players joining a hosted match.
+func local_addresses() -> Array:
+	var out := []
+	for a in IP.get_local_addresses():
+		if a.contains(".") and not a.begins_with("127.") and not a.begins_with("169.254."):
+			out.append(a)
+	out.sort()
+	return out
+
+
+## How to join this hosted match, in words.
+func join_hint() -> String:
+	var addrs := local_addresses()
+	var at := ", ".join(addrs) if not addrs.is_empty() else "this computer's address"
+	return "Join at %s (port %d), lobby code %s" % [at, engine.net_port(), lobby_code]

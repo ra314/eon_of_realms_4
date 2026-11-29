@@ -241,9 +241,6 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       change on the target (frontend/game/game.gd confirm_fire). Draw an arrow
       (or bolt) projectile flying from the building to the target and a hit
       effect; add a firing sound (AudioEvent::BuildingAttack is already sent).
-  [ ] Enable GitHub Pages once: Settings -> Pages -> Build and deployment ->
-      Source: "GitHub Actions". After the next push to main the web build is at
-      https://ra314.github.io/eon_of_realms_4/ (.github/workflows/web.yml).
   [ ] Map draft: for a random map, show three seeds side by side in the setup
       menu and let the players pick one.
   [ ] Check generated maps for fairness once the AI exists (section 2): have the

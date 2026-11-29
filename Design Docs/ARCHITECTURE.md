@@ -73,7 +73,7 @@ workspace/
     └── autotile.py     # builds frontend/tiles/autotile.json from the terrain atlas
 ```
 
-CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy` and `cargo test` on the workspace, with warnings as errors.
+Before pushing, run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets` and `cargo test --workspace`; there is no hosted CI.
 
 `aok-engine` is a library crate. All game tests live here and run without Godot.
 
@@ -2224,7 +2224,7 @@ Naval records (REQUIREMENTS.md §17) will live in the same files, tagged `experi
 - Values not in the CSVs come from REQUIREMENTS.md: CHASM's name (the CSV leaves it unnamed), RIVER's `NAVAL_ONLY`, Monk and Elite Monk `RELIC_CAPTURE`, `convert_rate`, `heal_amount`, `military_score` and the garrison ATK values (DIVERGENCE §18 #17).
 - It checks its assumptions about the CSVs as it goes, for example that every shipped unit costs the same in every age (the ROM stores a cost per age; REQUIREMENTS.md §7.5 uses one).
 
-From then on the RON files are the source: they are edited by hand and never regenerated over (the script refuses to overwrite them without `--force`). The script is kept for reference and is not run by the build or CI.
+From then on the RON files are the source: they are edited by hand and never regenerated over (the script refuses to overwrite them without `--force`). The script is kept for reference and is not run by the build.
 
 **Library.** `library.ron` is display text only; no rule reads it. It holds the original's "Great Library" articles (by section: units, buildings, technologies, civilizations, heroes, ages, great conquests, miscellaneous essays) and which article each unit, building, tech, civ and age shows, plus each tech's effect line and blurb, each civ's bonus line, the Age Up quotes, hero power descriptions, special ability names with descriptions, and match setting descriptions. `tools/library_to_ron.py` wrote the first draft from `Design Docs/ROM Findings/game_text.md`, whose library titles, sections and entry boundaries come from the ROM's library menu and offset index. The ROM has no ability descriptions (ours, from REQUIREMENTS.md §7.4). Load validation checks every key and article reference; the catalog sends the library to the frontend (`frontend/library_view.gd`), which shows it as a browsable library (unit and building articles with their art, civilizations with their hero), as tooltips (techs, abilities, hero powers, civs, match settings) and as "Library" / "?" buttons beside the selection and its train and research options.
 
@@ -2436,4 +2436,4 @@ In `aok-engine/tests/fixtures/`:
 | `serialize/round_trip` (bincode encode + decode) | < 5 ms | ~2.4 ms |
 | `replay/backward_step_N_entries` (`replay_to` over a 20-round log) | none | ~1.1 ms per entry |
 
-Run with `cargo bench`. CI compiles the benches (clippy `--all-targets`) but does not run them. Vision is incremental (§8.2), so a move floods only the mover's old and new sight. A copy is mostly the dense tile grids (§5.4).
+Run with `cargo bench`. `cargo clippy --all-targets` compiles the benches but does not run them. Vision is incremental (§8.2), so a move floods only the mover's old and new sight. A copy is mostly the dense tile grids (§5.4).

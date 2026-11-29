@@ -5,7 +5,7 @@
 #       --target wasm32-unknown-emscripten
 # Panics abort: Godot's web templates are built without WebAssembly exception handling, so the
 # module must not use it.
-# See .github/workflows/web.yml.
+# Then: godot --headless --path . --import, and --export-release Web build/web/index.html.
 [target.wasm32-unknown-emscripten]
 rustflags = [
     "-C", "link-args=-sSIDE_MODULE=2",

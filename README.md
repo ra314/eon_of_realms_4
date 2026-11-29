@@ -62,9 +62,7 @@ To train a neural-network policy that plays the whole game (imitation of the scr
 
 ## Running the game
 
-**In a browser:** every push to `main` builds the HTML5 export and publishes it on GitHub Pages (`.github/workflows/web.yml`; it needs Settings → Pages → Source set to "GitHub Actions" once). The web build is single-threaded and keeps saves in the browser's storage.
-
-**On Windows, without building:** each `v*` tag attaches `Eon of Realms-windows-x86_64.zip` to its GitHub release (`.github/workflows/windows.yml`; it can also be run by hand from Actions → Windows → Run workflow). Unzip it, keep `aok_gdext.dll` next to `Eon of Realms.exe`, and run the exe. The exe is unsigned, so SmartScreen may warn the first time: More info → Run anyway.
+**Exports** (`export_presets.cfg` has Windows, macOS and Web presets): build `aok-gdext` in release for the target platform (the web build: see `.cargo/config.toml`), then run `godot --headless --path . --import` and `godot --headless --path . --export-release <Windows|macOS|Web> <output path>` with Godot's export templates installed. On Windows keep `aok_gdext.dll` next to `Eon of Realms.exe`; the exe is unsigned, so SmartScreen may warn the first time (More info → Run anyway). The web build is single-threaded and keeps saves in the browser's storage.
 
 **Locally:**
 

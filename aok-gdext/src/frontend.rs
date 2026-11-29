@@ -1242,7 +1242,14 @@ pub fn catalog(data: &GameData) -> Value {
         "buildings": data.buildings.values().collect::<Vec<_>>(),
         "terrain": data.terrain.values().collect::<Vec<_>>(),
         "techs": data.techs.values().collect::<Vec<_>>(),
-        "civs": data.civs.keys().map(|c| json!({"id": c.as_str(), "name": pretty(c.as_str())})).collect::<Vec<_>>(),
+        // `hero_costs`: the hero's respawn cost by age, [food, gold] (REQUIREMENTS.md §8.4).
+        "civs": data.civs.iter().map(|(c, r)| json!({
+            "id": c.as_str(),
+            "name": pretty(c.as_str()),
+            "hero_costs": r.hero_age_stats.iter()
+                .map(|(age, h)| (format!("{age:?}"), [h.cost_food, h.cost_gold]))
+                .collect::<BTreeMap<_, _>>(),
+        })).collect::<Vec<_>>(),
         "map_styles": MapStyle::ALL.iter().map(|s| json!({"id": enum_id(s), "name": s.name()})).collect::<Vec<_>>(),
         "hero_powers": &data.hero_powers,
         "library": &data.library,

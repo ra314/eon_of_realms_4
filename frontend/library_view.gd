@@ -171,6 +171,18 @@ static func _build_pages() -> void:
 		var q = l.ages[age].quote
 		if q != null:
 			extras[l.ages[age].article] = "[i]%s[/i]" % _esc(q)
+	# Base costs, the earliest unit of a page first.
+	var kinds: Array = l.units.keys()
+	var first_age := func(k):
+		var u = Session.units_by_kind.get(k)
+		return Ui.age_number(u.ages[0]) if u != null and not u.ages.is_empty() else 0
+	kinds.sort_custom(func(a, b): return first_age.call(a) < first_age.call(b))
+	for kind in kinds:
+		var page: String = l.units[kind]
+		extras[page] = _join_extra(extras.get(page, ""), _unit_cost_line(kind))
+	for kind in l.buildings:
+		var page: String = l.buildings[kind]
+		extras[page] = _join_extra(extras.get(page, ""), _building_cost_line(kind))
 	for a in l.articles:
 		var body := ""
 		if extras.has(a.id):
@@ -194,6 +206,53 @@ static func _build_pages() -> void:
 		for p in Session.catalog.hero_powers.get(civ.id, []):
 			powers.append("[b]%s[/b]\n%s" % [_esc(p.name), _esc(l.hero_powers.get(p.name, ""))])
 	_pages[POWERS_PAGE] = {"title": "Hero Powers", "section": "Heroes", "body": "\n\n".join(powers)}
+
+
+static func _join_extra(a: String, b: String) -> String:
+	return b if a == "" else (a if b == "" else a + "\n" + b)
+
+
+## "105 food, 45 gold".
+static func cost_text(food: int, gold: int) -> String:
+	var parts := PackedStringArray()
+	if food > 0:
+		parts.append("%d food" % food)
+	if gold > 0:
+		parts.append("%d gold" % gold)
+	return ", ".join(parts) if not parts.is_empty() else "free"
+
+
+## A unit's base cost (before civilization bonuses and technologies) and vision, for its
+## library page; a hero's respawn cost by age.
+static func _unit_cost_line(kind: String) -> String:
+	var u = Session.units_by_kind.get(kind)
+	if u == null:
+		return ""
+	var name := Ui.pretty(kind)
+	if u.is_hero:
+		var article = _article(lib().units.get(kind, ""))
+		if article != null:
+			name = article.title
+		for c in Session.catalog.civs:
+			if c.id == u.civ_exclusive:
+				var ages := PackedStringArray()
+				# Dark and Feudal costs are never used: the hero arrives in the Castle Age.
+				for age in ["Castle", "Imperial"]:
+					var cost = c.get("hero_costs", {}).get(age)
+					if cost != null:
+						ages.append("%s %s" % [Ui.age_name(age), cost_text(int(cost[0]), int(cost[1]))])
+				return "[b]%s[/b]: respawn %s · vision %d" % [_esc(name), _esc("; ".join(ages)), int(u.sight)]
+		return ""
+	return "[b]%s[/b]: base cost %s · vision %d" % [_esc(name),
+		cost_text(int(u.cost_food), int(u.cost_gold)), int(u.sight)]
+
+
+static func _building_cost_line(kind: String) -> String:
+	var b = Session.buildings_by_kind.get(kind)
+	if b == null:
+		return ""
+	return "[b]%s[/b]: base cost %s · vision %d" % [_esc(Ui.pretty(kind)),
+		cost_text(int(b.cost_food), int(b.cost_gold)), int(b.sight)]
 
 
 ## Pictures for a page, as [texture, caption] pairs: each unit the article covers, in its

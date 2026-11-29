@@ -487,6 +487,14 @@ impl GameEngine {
         self.inner.as_ref().is_some_and(Frontend::is_remote_turn)
     }
 
+    /// The day (round) being played; 0 without a match.
+    #[func]
+    fn round_number(&self) -> i64 {
+        self.inner
+            .as_ref()
+            .map_or(0, |f| i64::from(f.session.state.round_number))
+    }
+
     #[func]
     fn active_player(&self) -> i64 {
         self.inner

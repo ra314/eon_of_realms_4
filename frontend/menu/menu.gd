@@ -257,7 +257,6 @@ func _ready() -> void:
 	buttons.add_child(join)
 	var load_button := Ui.button("Load Game")
 	load_menu = PopupMenu.new()
-	load_menu.id_pressed.connect(_on_load_chosen)
 	load_button.add_child(load_menu)
 	load_button.pressed.connect(_on_load_pressed.bind(load_button))
 	buttons.add_child(load_button)
@@ -646,13 +645,9 @@ func _on_start() -> void:
 
 
 func _on_load_pressed(button: Button) -> void:
-	load_menu.clear()
-	var saves := Session.list_saves()
-	if saves.is_empty():
+	if not Session.fill_load_menu(load_menu, func(err): error_label.text = err):
 		error_label.text = "There are no saved games."
 		return
-	for s in saves:
-		load_menu.add_item(s)
 	load_menu.position = Vector2i(button.get_screen_position() + Vector2(0, button.size.y))
 	load_menu.popup()
 
@@ -665,18 +660,14 @@ func _on_replay_pressed(button: Button) -> void:
 		return
 	for i in _replays.size():
 		var r: Dictionary = _replays[i]
-		replay_menu.add_item(("Autosave: " if r.autosave else "") + str(r.name), i)
+		replay_menu.add_item(str(r.name), i)
 	replay_menu.max_size = Vector2i(16384, 600)
 	replay_menu.position = Vector2i(button.get_screen_position() + Vector2(0, button.size.y))
 	replay_menu.popup()
 
 
 func _on_replay_chosen(id: int) -> void:
-	error_label.text = Session.open_replay(_replays[id].path)
-
-
-func _on_load_chosen(id: int) -> void:
-	error_label.text = Session.load_game(load_menu.get_item_text(id))
+	error_label.text = Session.open_replay(_replays[id].path, _replays[id].name)
 
 
 ## Join Online Game's row, hidden until asked for: the host's address. The last address is

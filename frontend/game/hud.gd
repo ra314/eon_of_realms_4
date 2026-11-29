@@ -1075,23 +1075,17 @@ func show_game_menu() -> void:
 	v.add_child(resume)
 	var save := Ui.button("Save Game")
 	save.pressed.connect(func():
-		var slot := "%s_day%d_%s" % [Session.map_id if Session.map_id != "" else "game", game.view.round, Time.get_datetime_string_from_system().replace(":", "-")]
-		var err := Session.save_game(slot)
+		var err := Session.save_game()
 		close_overlay()
-		show_toast("Saved as " + slot if err == "" else "Save failed: " + err, err != ""))
+		show_toast("Saved (day %d)" % int(game.view.round) if err == "" else "Save failed: " + err, err != ""))
 	v.add_child(save)
-	var saves := Session.list_saves()
-	if not saves.is_empty():
-		var load_button := MenuButton.new()
-		load_button.text = "Load Game"
-		load_button.flat = false
-		for s in saves:
-			load_button.get_popup().add_item(s)
-		load_button.get_popup().index_pressed.connect(func(i):
-			var err := Session.load_game(saves[i])
-			if err != "":
-				show_toast(err, true))
+	var load_button := MenuButton.new()
+	load_button.text = "Load Game"
+	load_button.flat = false
+	if Session.fill_load_menu(load_button.get_popup(), func(err): show_toast(err, true)):
 		v.add_child(load_button)
+	else:
+		load_button.free()
 	var library := Ui.button("Great Library")
 	library.pressed.connect(show_library.bind(""))
 	v.add_child(library)

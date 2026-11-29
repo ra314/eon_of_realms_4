@@ -9,10 +9,13 @@ const MENU_SCENE := "res://frontend/menu/menu.tscn"
 const GAME_SCENE := "res://frontend/game/game.tscn"
 const REPLAY_SCENE := "res://frontend/replay/replay.tscn"
 const MAPS_DIR := "res://Maps"
+## One folder per game: `game.json` ({map, started, from}), LATEST (the whole log, rewritten each
+## time a turn passes), `day_DDD_pP` (kept at the end of each turn: day DDD, player P) and the
+## player's own saves, `saved_dayDDD_<time>`. Each save has its seat files beside it. Saves from
+## before the folders, flat in SAVES_DIR and AUTOSAVES_DIR, are listed as "Older saves".
 const SAVES_DIR := "user://saves"
-## Every match outside the tutorial, kept whether or not it was saved: rewritten with the whole
-## log each time a turn passes (`autosave`), one file per match.
 const AUTOSAVES_DIR := "user://autosaves"
+const LATEST := "latest"
 const PROFILE_PATH := "user://profile.json"
 const LESSONS_DIR := "res://frontend/tutorial/lessons"
 ## The port Claude seats are served on (ARCHITECTURE.md §14.13); AOK_CLAUDE_PORT overrides it.
@@ -57,8 +60,14 @@ var lesson := {}
 var profile := {}
 ## This morning in a lesson: the save and the advisor's progress, for "Retry from this morning".
 var morning := {}
-## This match's file in AUTOSAVES_DIR (without .aok), or "" for none (a lesson).
-var autosave_slot := ""
+## This match's folder (a path in SAVES_DIR), or "" before anything is saved (a lesson, or a
+## match joined online: the host keeps the saves).
+var game_dir := ""
+## Whether this match saves itself each turn (not in lessons or on an online client).
+var autosaving := false
+## The turn being played, as of the last autosave: its day and player, for its end-of-turn save.
+var _turn_round := 0
+var _turn_player := -1
 ## The replay being watched (REQUIREMENTS.md §16.7): {path, name, length, turns, seats}, where
 ## `seats` labels each player (RL checkpoints and Claude seats from the files beside the save).
 var replay := {}
@@ -139,7 +148,9 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	player_names = names.map(clean_name)
 	lesson = {}
 	morning = {}
-	autosave_slot = _new_autosave_slot()
+	game_dir = _new_game_dir(id)
+	autosaving = true
+	_mark_turn()
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
@@ -236,7 +247,8 @@ func start_lesson(id: String, advisor := true) -> String:
 	rl_seats = []
 	_clear_online()
 	player_names = []
-	autosave_slot = ""
+	game_dir = ""
+	autosaving = false
 	lesson = found.duplicate()
 	lesson.advisor = advisor
 	morning = {}
@@ -371,24 +383,76 @@ func player_actions() -> Dictionary:
 	return JSON.parse_string(engine.get_player_actions())
 
 
-func save_game(slot: String) -> String:
-	return _write_save(SAVES_DIR, slot)
+## Fills `popup` with the saved games, each a submenu of its saves; choosing one loads it, and
+## `on_error` gets the error if that fails. Returns false when there are no saves.
+func fill_load_menu(popup: PopupMenu, on_error: Callable) -> bool:
+	for c in popup.get_children():
+		if c is PopupMenu:
+			popup.remove_child(c)
+			c.queue_free()
+	popup.clear()
+	var games := list_games()
+	for g in games:
+		var sub := PopupMenu.new()
+		sub.max_size = Vector2i(16384, 600)
+		for i in g.saves.size():
+			sub.add_item(str(g.saves[i].label), i)
+		sub.id_pressed.connect(func(i):
+			var err := load_save(g, g.saves[i])
+			if err != "":
+				on_error.call(err))
+		popup.add_submenu_node_item(str(g.title), sub)
+	popup.max_size = Vector2i(16384, 600)
+	return not games.is_empty()
 
 
-## Rewrites this match's autosave with the whole log so far. Called each time a turn passes.
-## Dev runs (--autoplay) keep none unless --autosave is given.
+## Saves the match in its folder as the player's own save. Returns "" or the error.
+func save_game() -> String:
+	if game_dir == "":
+		game_dir = _new_game_dir(map_id)
+	return _write_save(game_dir, "saved_day%03d_%s" % [engine.round_number(),
+		Time.get_datetime_string_from_system().replace(":", "-")])
+
+
+## Called each time a turn passes, and at the end of the match: rewrites LATEST with the whole
+## log, and keeps a save of the turn that just ended. Dev runs (--autoplay) keep none unless
+## --autosave is given.
 func autosave() -> void:
 	var args := OS.get_cmdline_user_args()
-	if autosave_slot == "" or ("--autoplay" in args and not "--autosave" in args):
+	if not autosaving or game_dir == "" or ("--autoplay" in args and not "--autosave" in args):
 		return
-	var err := _write_save(AUTOSAVES_DIR, autosave_slot)
+	var err := _write_save(game_dir, LATEST)
+	var ended := engine.round_number() != _turn_round or engine.active_player() != _turn_player
+	if err == "" and ended and _turn_player >= 0:
+		err = _write_save(game_dir, "day_%03d_p%d" % [_turn_round, _turn_player + 1])
+	_mark_turn()
 	if err != "":
 		push_warning("autosave failed: " + err)
 
 
-func _new_autosave_slot() -> String:
-	return "%s_%s" % [map_id if map_id != "" else "game",
-		Time.get_datetime_string_from_system().replace(":", "-")]
+func _mark_turn() -> void:
+	_turn_round = engine.round_number()
+	_turn_player = engine.active_player()
+
+
+## A new, empty game folder for a match on `map`, with its game.json. `from`: the game it
+## carries on from, if any.
+func _new_game_dir(map: String, from := "") -> String:
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
+	var dir := "%s/%s_%s" % [SAVES_DIR, map if map != "" else "game", stamp]
+	var unique := dir
+	var i := 2
+	while DirAccess.dir_exists_absolute(unique):
+		unique = "%s_%d" % [dir, i]
+		i += 1
+	DirAccess.make_dir_recursive_absolute(unique)
+	var f := FileAccess.open(unique + "/game.json", FileAccess.WRITE)
+	if f != null:
+		var meta := {"map": map, "started": Time.get_datetime_string_from_system(false, true)}
+		if from != "":
+			meta["from"] = from
+		f.store_string(JSON.stringify(meta, "\t"))
+	return unique
 
 
 ## The match's log as `dir/slot.aok`, with the Claude and RL seats beside it.
@@ -437,26 +501,119 @@ func _write_seats(path: String, seats: Array) -> void:
 		f.store_string(JSON.stringify(seats))
 
 
-func list_saves() -> PackedStringArray:
-	var out := PackedStringArray()
-	for f in DirAccess.get_files_at(SAVES_DIR):
-		if f.ends_with(".aok"):
-			out.append(f.get_basename())
+## Every game with saves, newest first, then the older flat saves:
+## [{dir, title, map, time, saves: [{slot, path, label, time}]}]; each game's saves newest first,
+## LATEST at the top. `dir` is "" for the older saves.
+func list_games() -> Array:
+	var out := []
+	for d in DirAccess.get_directories_at(SAVES_DIR):
+		var dir: String = SAVES_DIR + "/" + d
+		var saves := _saves_in(dir)
+		if saves.is_empty():
+			continue
+		var meta := _game_meta(dir)
+		var map: String = str(meta.get("map", _map_of(d)))
+		var title := "%s · %s" % [map.capitalize() if map != "" else "Game",
+			str(meta.get("started", "")).left(16)]
+		if meta.has("from"):
+			title += " (from %s)" % str(meta.from)
+		out.append({"dir": dir, "title": title, "map": map, "saves": saves,
+			"time": saves.map(func(x): return x.time).max()})
+	out.sort_custom(func(a, b): return a.time > b.time)
+	var older := []
+	for dir in [SAVES_DIR, AUTOSAVES_DIR]:
+		for x in _saves_in(dir):
+			x.label = ("Autosave: " if dir == AUTOSAVES_DIR else "") + x.slot
+			older.append(x)
+	older.sort_custom(func(a, b): return a.time > b.time)
+	if not older.is_empty():
+		out.append({"dir": "", "title": "Older saves", "map": "", "saves": older,
+			"time": older[0].time})
 	return out
 
 
-func load_game(slot: String) -> String:
-	var bytes := FileAccess.get_file_as_bytes("%s/%s.aok" % [SAVES_DIR, slot])
+## The saves in `dir`, LATEST first, then newest first.
+func _saves_in(dir: String) -> Array:
+	var out := []
+	if not DirAccess.dir_exists_absolute(dir):
+		return out
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".aok"):
+			var path: String = dir + "/" + f
+			var slot := f.get_basename()
+			out.append({"slot": slot, "path": path, "label": _save_label(slot, path),
+				"time": FileAccess.get_modified_time(path)})
+	out.sort_custom(func(a, b):
+		if (a.slot == LATEST) != (b.slot == LATEST):
+			return a.slot == LATEST
+		return a.slot > b.slot if a.time == b.time else a.time > b.time)
+	return out
+
+
+## "Latest", "Day 7 · end of Rahul's turn", "Saved on day 7 at 14:03", or the file name.
+func _save_label(slot: String, path: String) -> String:
+	if slot == LATEST:
+		return "Latest"
+	var m := RegEx.create_from_string("^day_(\\d+)_p(\\d+)$").search(slot)
+	if m != null:
+		var names := names_beside(path.trim_suffix(".aok"))
+		return "Day %d · end of %s's turn" % [m.get_string(1).to_int(),
+			display_name(m.get_string(2).to_int() - 1, names)]
+	m = RegEx.create_from_string("^saved_day(\\d+)_\\d{4}-\\d\\d-\\d\\dT(\\d\\d)-(\\d\\d)").search(slot)
+	if m != null:
+		return "Saved on day %d at %s:%s" % [m.get_string(1).to_int(), m.get_string(2), m.get_string(3)]
+	return slot
+
+
+func _game_meta(dir: String) -> Dictionary:
+	var path := dir + "/game.json"
+	if not FileAccess.file_exists(path):
+		return {}
+	var m = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return m if m is Dictionary else {}
+
+
+## Loads `save` of `game` (entries of `list_games`) as the live match. LATEST carries on in the
+## game's folder; an earlier point starts a new folder, with the turn saves up to that point,
+## so the game's later saves are kept. Returns "" or the error.
+func load_save(game: Dictionary, save: Dictionary) -> String:
+	var bytes := FileAccess.get_file_as_bytes(save.path)
 	if bytes.is_empty():
-		return "no save named %s" % slot
-	return _load_bytes(bytes, "%s/%s" % [SAVES_DIR, slot], _map_of(slot))
+		return "cannot read %s" % save.path
+	var base: String = save.path.trim_suffix(".aok")
+	var map: String = game.map if game.dir != "" else _map_of(save.slot)
+	var dir: String = game.dir
+	if dir == "" or save.slot != LATEST:
+		dir = _new_game_dir(map, game.title if game.dir != "" else "")
+		if game.dir != "":
+			for x in game.saves:
+				# Turn saves sort by name; within one second the times cannot tell them apart.
+				var before: bool = x.slot <= save.slot if save.slot.begins_with("day_") \
+					else x.time <= save.time
+				if x.slot.begins_with("day_") and before:
+					_copy_save(x.path.trim_suffix(".aok"), dir)
+	return _load_bytes(bytes, base, map, dir)
 
 
-## Saves are named <map>_day<N>_<time>, autosaves <map>_<date>T<time>: the map, for naming
-## later saves of the match.
+## Copies the save at `base` and its seat files into `dir`.
+func _copy_save(base: String, dir: String) -> void:
+	var from := base.get_base_dir()
+	var name := base.get_file()
+	for f in DirAccess.get_files_at(from):
+		if f.get_basename() == name or f.begins_with(name + "."):
+			DirAccess.copy_absolute(from + "/" + f, dir + "/" + f)
+
+
+## Older saves were named <map>_day<N>_<time>, autosaves <map>_<date>T<time>: the map.
 func _map_of(slot: String) -> String:
 	var re := RegEx.create_from_string("(_day\\d+.*|_\\d{4}-\\d\\d-\\d\\dT.*)$")
 	return re.sub(slot, "")
+
+
+## The map of the save at `path`: from its game's game.json, or its name.
+func _map_for_file(path: String) -> String:
+	var meta := _game_meta(path.get_base_dir())
+	return str(meta.map) if meta.has("map") else _map_of(path.get_file().get_basename())
 
 
 ## The Claude seats (player indices) kept beside the save at `base` (its path without .aok).
@@ -521,15 +678,17 @@ func _rl_seats_of(base: String) -> Dictionary:
 
 
 ## Loads a save's log as the live match, with the seats kept beside `base`, and opens it.
-func _load_bytes(bytes: PackedByteArray, base: String, map: String) -> String:
+## `dir`: the game folder it carries on in.
+func _load_bytes(bytes: PackedByteArray, base: String, map: String, dir: String) -> String:
 	var r: Dictionary = JSON.parse_string(engine.load_match(bytes))
 	if not r.ok:
 		return r.error
 	lesson = {}
 	morning = {}
 	map_id = map
-	# A new autosave: the loaded log, carried on from here.
-	autosave_slot = _new_autosave_slot()
+	game_dir = dir
+	autosaving = true
+	_mark_turn()
 	claude_seats = _claude_seats_of(base)
 	rl_seats = _rl_seats_of(base).seats
 	_clear_online()
@@ -546,21 +705,21 @@ func _load_bytes(bytes: PackedByteArray, base: String, map: String) -> String:
 	return ""
 
 
-## Every save and autosave, newest first: [{name, path, autosave}].
+## What Watch Replay offers, newest first: [{name, path}]. A game's LATEST holds its whole log,
+## so each game is one entry; the older flat saves are listed one by one.
 func list_replays() -> Array:
 	var out := []
-	for dir in [SAVES_DIR, AUTOSAVES_DIR]:
-		for f in DirAccess.get_files_at(dir):
-			if f.ends_with(".aok"):
-				var path: String = "%s/%s" % [dir, f]
-				out.append({"name": f.get_basename(), "path": path, "autosave": dir == AUTOSAVES_DIR,
-					"time": FileAccess.get_modified_time(path)})
-	out.sort_custom(func(a, b): return a.time > b.time)
+	for g in list_games():
+		if g.dir != "":
+			out.append({"name": g.title, "path": g.saves[0].path})
+		else:
+			for x in g.saves:
+				out.append({"name": "Older: " + x.label, "path": x.path})
 	return out
 
 
 ## Opens the save file at `path` (`.aok`, any folder) in the replay viewer.
-func open_replay(path: String) -> String:
+func open_replay(path: String, title := "") -> String:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.is_empty():
 		return "cannot read %s" % path
@@ -575,7 +734,9 @@ func open_replay(path: String) -> String:
 		seats[int(p)] = "Claude"
 	for p in _seats_beside(base, ".online.json"):
 		seats[int(p)] = "Online"
-	replay = {"path": path, "base": base, "name": path.get_file().get_basename(),
+	replay = {"path": path, "base": base,
+		"name": title if title != "" else path.get_file().get_basename(),
+		"map": _map_for_file(path),
 		"length": int(r.length), "turns": r.turns, "seats": seats, "names": names_beside(base),
 		"saved": int(r.saved), "stopped": r.stopped}
 	get_tree().change_scene_to_file(REPLAY_SCENE)
@@ -586,9 +747,10 @@ func open_replay(path: String) -> String:
 func branch_replay() -> String:
 	var bytes := engine.replay_branch()
 	var base: String = replay.base
-	var map := _map_of(replay.name)
+	var map: String = replay.map
+	var from: String = replay.name
 	close_replay()
-	return _load_bytes(bytes, base, map)
+	return _load_bytes(bytes, base, map, _new_game_dir(map, from))
 
 
 func close_replay() -> void:
@@ -607,7 +769,8 @@ func goto_menu() -> void:
 	player_names = []
 	lesson = {}
 	morning = {}
-	autosave_slot = ""
+	game_dir = ""
+	autosaving = false
 	get_tree().change_scene_to_file(MENU_SCENE)
 
 
@@ -654,7 +817,8 @@ func join_online(address: String, name := "") -> String:
 	lesson = {}
 	morning = {}
 	# The host keeps the match's save.
-	autosave_slot = ""
+	game_dir = ""
+	autosaving = false
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
 

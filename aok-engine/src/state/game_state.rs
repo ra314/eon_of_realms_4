@@ -484,7 +484,10 @@ impl GameState {
         if teams.is_empty() {
             return;
         }
-        let old = self.map.taken_unseen.insert(pos, TakenUnseen { what, teams });
+        let old = self
+            .map
+            .taken_unseen
+            .insert(pos, TakenUnseen { what, teams });
         self.journal.record(|| Change::TakenUnseen(pos, old));
     }
 
@@ -513,7 +516,9 @@ impl GameState {
                 self.map.taken_unseen.remove(&pos)
             } else {
                 let what = entry.what;
-                self.map.taken_unseen.insert(pos, TakenUnseen { what, teams })
+                self.map
+                    .taken_unseen
+                    .insert(pos, TakenUnseen { what, teams })
             };
             self.journal.record(|| Change::TakenUnseen(pos, old));
         }
@@ -567,8 +572,11 @@ impl GameState {
         if vis == VisibilityState::Blackmap {
             return None;
         }
-        self.map.pickups.get(&pos).copied().or_else(|| {
-            match self.map.taken_unseen.get(&pos) {
+        self.map
+            .pickups
+            .get(&pos)
+            .copied()
+            .or_else(|| match self.map.taken_unseen.get(&pos) {
                 Some(t) if vis == VisibilityState::FogOfWar && t.teams.contains(&team) => {
                     match t.what {
                         Taken::Pickup(k) => Some(k),
@@ -576,8 +584,7 @@ impl GameState {
                     }
                 }
                 _ => None,
-            }
-        })
+            })
     }
 
     /// Whether `team` knows of a Ruin on `pos` (`known_ruins`, for one tile).

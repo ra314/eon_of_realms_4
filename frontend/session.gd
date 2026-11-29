@@ -20,12 +20,9 @@ const LESSONS_DIR := "res://frontend/tutorial/lessons"
 const CLAUDE_PORT := 47474
 
 ## Online play (ARCHITECTURE.md §12): the host listens at the engine's fixed port
-## (`engine.net_port()`), on every interface; players elsewhere join with its address and lobby
-## code.
+## (`engine.net_port()`), on every interface; players elsewhere join with its address.
 ## Hosting: the seats played from other machines (player indices). A save keeps them beside it.
 var online_seats: Array = []
-## Hosting: the code players join with.
-var lobby_code := ""
 ## Joined to another's match: the seat this machine plays; -1 otherwise.
 var net_player := -1
 
@@ -588,34 +585,24 @@ var open_tutorial := false
 
 # --- Online play --------------------------------------------------------------------------------
 
-## Lobby codes leave out letters easily misread (I, O).
-const LOBBY_LETTERS := "ABCDEFGHJKLMNPQRSTUVWXYZ"
-
-
 func _clear_online() -> void:
 	online_seats = []
-	lobby_code = ""
 	net_player = -1
 
 
-## Hosts the match for `online_seats` with a new lobby code. Returns "" or the error.
+## Hosts the match for `online_seats`. Returns "" or the error.
 func _host_online() -> String:
 	if online_seats.is_empty():
 		return ""
-	lobby_code = ""
-	for i in 4:
-		lobby_code += LOBBY_LETTERS[randi() % LOBBY_LETTERS.length()]
-	var r: Dictionary = JSON.parse_string(engine.net_host(lobby_code, PackedInt64Array(online_seats)))
+	var r: Dictionary = JSON.parse_string(engine.net_host(PackedInt64Array(online_seats)))
 	if not r.ok:
-		lobby_code = ""
 		return "Cannot host the online game: %s" % r.error
 	return ""
 
 
-## Joins the match hosted at `address` with its lobby `code`, and opens it. Returns "" or the
-## error.
-func join_online(address: String, code: String) -> String:
-	var r: Dictionary = JSON.parse_string(engine.net_join(address, code))
+## Joins the match hosted at `address`, and opens it. Returns "" or the error.
+func join_online(address: String) -> String:
+	var r: Dictionary = JSON.parse_string(engine.net_join(address))
 	if not r.ok:
 		return "Cannot join: %s" % r.error
 	map_id = ""
@@ -629,6 +616,11 @@ func join_online(address: String, code: String) -> String:
 	autosave_slot = ""
 	get_tree().change_scene_to_file(GAME_SCENE)
 	return ""
+
+
+## Whether this machine hosts the match for players elsewhere.
+func is_hosting() -> bool:
+	return net_player < 0 and not online_seats.is_empty()
 
 
 ## Whether this match is played with other machines.
@@ -649,29 +641,6 @@ func net_poll() -> Dictionary:
 	return JSON.parse_string(engine.net_poll())
 
 
-## Interfaces no other machine joins through: loopback, and the bridges of containers and
-## virtual machines.
-const VIRTUAL_INTERFACES := ["lo", "docker", "br-", "veth", "virbr", "vmnet", "vboxnet"]
-
-
-## This machine's IPv4 addresses on its networks, for the players joining a hosted match: home
-## network (192.168.*) first.
-func local_addresses() -> Array:
-	var out := []
-	for iface in IP.get_local_interfaces():
-		var name: String = iface.get("name", "")
-		if VIRTUAL_INTERFACES.any(func(v): return name.begins_with(v)):
-			continue
-		for a in iface.get("addresses", []):
-			if a.contains(".") and not a.begins_with("127.") and not a.begins_with("169.254.") \
-					and not out.has(a):
-				out.append(a)
-	out.sort_custom(func(x, y): return [not x.begins_with("192.168."), x] < [not y.begins_with("192.168."), y])
-	return out
-
-
 ## How to join this hosted match, in words.
 func join_hint() -> String:
-	var addrs := local_addresses()
-	var at := ", ".join(addrs) if not addrs.is_empty() else "this computer's address"
-	return "Join at %s (port %d), lobby code %s" % [at, engine.net_port(), lobby_code]
+	return "Port %d." % engine.net_port()

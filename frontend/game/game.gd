@@ -126,7 +126,7 @@ func _ready() -> void:
 	# keeps showing it.
 	if view.get("hold_out") != null and int(view.round) == 1:
 		hud.show_toast(hud.hold_out_text(view))
-	if Session.lobby_code != "":
+	if Session.is_hosting():
 		hud.show_toast("Hosting online. " + Session.join_hint())
 
 
@@ -331,7 +331,7 @@ func _poll_net() -> void:
 		_after(r.events)
 	elif r.resynced:
 		refresh()
-	if not remote_running and not claude_running and Session.lobby_code != "":
+	if not remote_running and not claude_running and Session.is_hosting():
 		_show_waiting(r.connected)
 	if not remote_running or _net_lost:
 		return
@@ -353,7 +353,7 @@ func _show_waiting(connected: Array) -> void:
 			missing.append("Player %d" % (int(p) + 1))
 	var text := ""
 	if not missing.is_empty():
-		text = "Hosting online, waiting for %s. %s" % [", ".join(missing), Session.join_hint()]
+		text = "Hosting online, waiting for %s to join. %s" % [", ".join(missing), Session.join_hint()]
 	if text != _waiting_status:
 		_waiting_status = text
 		hud.set_status(text)

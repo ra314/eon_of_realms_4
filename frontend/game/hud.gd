@@ -1004,8 +1004,8 @@ func _score_board(v: VBoxContainer, players: Array, numbered: bool) -> void:
 func show_game_menu() -> void:
 	var v := _overlay(0.5, true, "game_menu")
 	v.add_child(Ui.heading("Game Menu"))
-	if Session.lobby_code != "":
-		var hint := Ui.label(Session.join_hint(), 14)
+	if Session.is_hosting():
+		var hint := Ui.label("Hosting online. " + Session.join_hint(), 14)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hint.custom_minimum_size = Vector2(320, 0)
 		v.add_child(hint)

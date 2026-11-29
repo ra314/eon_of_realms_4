@@ -376,10 +376,10 @@ impl GameEngine {
     }
 
     /// Hosts the match online (ARCHITECTURE.md §12): players on other machines join the human
-    /// seats `seats` (player indices) with `lobby_id`, at this machine's address and `net_port()`.
+    /// seats `seats` (player indices) at this machine's address and `net_port()`.
     /// Returns `{"ok": bool, "error": String}`.
     #[func]
-    fn net_host(&mut self, lobby_id: GString, seats: PackedInt64Array) -> GString {
+    fn net_host(&mut self, seats: PackedInt64Array) -> GString {
         let Some(f) = self.inner.as_mut() else {
             return err_json("no match");
         };
@@ -390,26 +390,25 @@ impl GameEngine {
                 .iter()
                 .map(|p| PlayerId((*p).clamp(0, 255) as u8))
                 .collect();
-            match f.host_online(&lobby_id.to_string(), &seats) {
+            match f.host_online(&seats) {
                 Ok(()) => ok_json(Value::Array(Vec::new())),
                 Err(e) => err_json(&e),
             }
         }
         #[cfg(target_family = "wasm")]
         {
-            let _ = (f, lobby_id, seats);
+            let _ = (f, seats);
             err_json("online play needs the desktop build")
         }
     }
 
-    /// Joins the match hosted at `address` (at `net_port()`) with its lobby code; on success it
-    /// is the live match, this machine playing the seat `player`. Returns `{"ok": bool, "error":
+    /// Joins the match hosted at `address` (at `net_port()`); on success it is the live match, this machine playing the seat `player`. Returns `{"ok": bool, "error":
     /// String, "player": int}`.
     #[func]
-    fn net_join(&mut self, address: GString, lobby_id: GString) -> GString {
+    fn net_join(&mut self, address: GString) -> GString {
         #[cfg(not(target_family = "wasm"))]
         {
-            match Frontend::join_online(DATA.clone(), &address.to_string(), &lobby_id.to_string()) {
+            match Frontend::join_online(DATA.clone(), &address.to_string()) {
                 Ok(f) => {
                     let player = self.net_player_of(&f);
                     self.inner = Some(f);
@@ -420,7 +419,7 @@ impl GameEngine {
         }
         #[cfg(target_family = "wasm")]
         {
-            let _ = (address, lobby_id);
+            let _ = address;
             err_json("online play needs the desktop build")
         }
     }

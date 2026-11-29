@@ -28,8 +28,8 @@ extends Node
 ##                         turns play through the game screen as in a match
 ##       [--options=fire,walls,wrap,garrison,convert]  switch on optional rules
 ##       [--online]        host the match online with seat 2 an online player; prints
-##                         "LOBBY <code>" (port: the engine's fixed one)
-##       [--join=ADDRESS --code=CODE]  join a hosted match instead of starting one
+##                         "HOSTING" (at the engine's fixed port)
+##       [--join=ADDRESS]  join a hosted match instead of starting one
 ##                         (with --online or --join, --turns waits out the other machine's turns
 ##                         and the end prints "STATE <md5 of the match state>")
 ##       [--load=FILE]     start from a save file instead of a new match
@@ -140,10 +140,11 @@ func _run() -> void:
 		config.map_seed = config.seed
 		err = Session.start_match(config, m.id, m.text)
 	elif args.has("join"):
-		err = Session.join_online(args.join, args.get("code", ""))
+		err = Session.join_online(args.join)
 	elif args.has("online"):
 		err = Session.start_match(config, config.map_id, "", [], [], [1])
-		print("LOBBY ", Session.lobby_code)
+		if err == "":
+			print("HOSTING")
 	elif not args.has("load") and not args.has("lesson"):
 		err = Session.start_match(config, config.map_id)
 	if err != "":

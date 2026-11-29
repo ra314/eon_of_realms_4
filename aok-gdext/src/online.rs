@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 
 /// The port online matches are hosted on and joined at.
 pub const PORT: u16 = 47480;
+/// The one lobby a host serves: a machine hosts one match at a time, so players join with the
+/// address alone.
+const LOBBY: &str = "eon-of-realms";
 /// A frame larger than this is refused (the biggest map's state is a few megabytes).
 const MAX_FRAME: usize = 64 << 20;
 /// How long a client waits to connect, for the match on joining, and for its command's answer.
@@ -117,7 +120,7 @@ pub struct Polled {
     pub lost: bool,
 }
 
-/// The host: the listening socket, a connection per remote player and the lobby.
+/// The host: the listening socket, a connection per remote player and the seats.
 pub struct Host {
     listener: TcpListener,
     conns: BTreeMap<ClientId, Conn>,
@@ -127,18 +130,14 @@ pub struct Host {
 
 impl Host {
     /// Listens on every interface at `PORT` for the players of `remote_seats`.
-    pub fn listen(
-        session: &GameSession,
-        lobby_id: String,
-        remote_seats: Vec<PlayerId>,
-    ) -> std::io::Result<Self> {
+    pub fn listen(session: &GameSession, remote_seats: Vec<PlayerId>) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("0.0.0.0", PORT))?;
         listener.set_nonblocking(true)?;
         Ok(Self {
             listener,
             conns: BTreeMap::new(),
             next_id: 0,
-            server: MatchServer::new(session, lobby_id, remote_seats),
+            server: MatchServer::new(session, LOBBY.into(), remote_seats),
         })
     }
 
@@ -254,9 +253,9 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to `address` (a host name or IP, at `PORT` unless it names a port) and joins
-    /// lobby `lobby_id`: the link and the match as the host has it.
-    pub fn join(address: &str, lobby_id: &str) -> Result<(Self, GameSession), String> {
+    /// Connects to `address` (a host name or IP, at `PORT` unless it names a port) and joins its
+    /// match: the link and the match as the host has it.
+    pub fn join(address: &str) -> Result<(Self, GameSession), String> {
         let address = address.trim();
         if address.is_empty() {
             return Err("enter the host's address".into());
@@ -281,7 +280,7 @@ impl Client {
         let stream = stream.ok_or(last)?;
         let mut conn = Conn::new(stream).map_err(|e| e.to_string())?;
         conn.queue(&ClientMessage::JoinLobby {
-            lobby_id: lobby_id.trim().to_uppercase(),
+            lobby_id: LOBBY.into(),
             player_name: String::new(),
         });
         let deadline = Instant::now() + JOIN_TIMEOUT;
@@ -302,7 +301,7 @@ impl Client {
                 }
                 Some(ServerMessage::JoinRefused { reason }) => {
                     return Err(match reason {
-                        JoinRefusal::WrongLobby => "wrong lobby code".into(),
+                        JoinRefusal::WrongLobby => "that is not an Eon of Realms match".into(),
                         JoinRefusal::Full => "every online seat of that match is taken".into(),
                     });
                 }

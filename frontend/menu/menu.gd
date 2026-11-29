@@ -52,10 +52,9 @@ var random_roads: CheckBox
 ## The generated map, when "Random map" is chosen.
 var random_map := {}
 var random_seed := 0
-## Join Online Game: the host's address and the lobby code.
+## Join Online Game: the host's address.
 var join_row: HBoxContainer
 var join_address: LineEdit
-var join_code: LineEdit
 
 
 func _ready() -> void:
@@ -412,7 +411,7 @@ func _rebuild_players(keep_starts := true) -> void:
 		controller.set_item_tooltip(CLAUDE, LibraryView.wrap_text(
 			"Claude plays this seat through Claude Code. Start the match, then run claude in the project folder and type /play."))
 		controller.set_item_tooltip(ONLINE, LibraryView.wrap_text(
-			"A person on another computer plays this seat. Starting the match hosts it online: they choose Join Online Game and enter this computer's address and the lobby code the match shows."))
+			"A person on another computer plays this seat. Starting the match hosts it online: they choose Join Online Game and enter this computer's address."))
 		_add_rl_models(controller, i)
 		var was: int = old[i][2] if i < old.size() else (0 if i == 0 else 2)
 		controller.select(was if was < controller.item_count else 2)
@@ -657,8 +656,8 @@ func _on_load_chosen(id: int) -> void:
 	error_label.text = Session.load_game(load_menu.get_item_text(id))
 
 
-## Join Online Game's row, hidden until asked for: the host's address and the lobby code. The
-## last address is kept in the profile.
+## Join Online Game's row, hidden until asked for: the host's address. The last address is
+## kept in the profile.
 func _join_row() -> HBoxContainer:
 	join_row = HBoxContainer.new()
 	join_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -670,25 +669,18 @@ func _join_row() -> HBoxContainer:
 	join_address.custom_minimum_size = Vector2(220, 0)
 	join_address.text = str(Session.profile.get("online", {}).get("address", ""))
 	join_row.add_child(join_address)
-	join_row.add_child(Ui.label("Lobby code"))
-	join_code = LineEdit.new()
-	join_code.placeholder_text = "ABCD"
-	join_code.max_length = 8
-	join_code.custom_minimum_size = Vector2(90, 0)
-	join_row.add_child(join_code)
 	var go := Ui.button("Join")
 	go.tooltip_text = "Connects to port %d on the host" % Session.engine.net_port()
 	go.pressed.connect(_on_join)
 	join_row.add_child(go)
-	join_address.text_submitted.connect(func(_t): join_code.grab_focus())
-	join_code.text_submitted.connect(func(_t): _on_join())
+	join_address.text_submitted.connect(func(_t): _on_join())
 	return join_row
 
 
 func _on_join() -> void:
 	var address := join_address.text.strip_edges()
-	if address == "" or join_code.text.strip_edges() == "":
-		error_label.text = "Enter the host's address and the lobby code its match shows."
+	if address == "":
+		error_label.text = "Enter the host's address."
 		return
 	Session.profile["online"] = {"address": address}
 	Session.save_profile()
@@ -696,4 +688,4 @@ func _on_join() -> void:
 	# Let the line show before the connection attempt holds the screen.
 	await get_tree().process_frame
 	await get_tree().process_frame
-	error_label.text = Session.join_online(address, join_code.text)
+	error_label.text = Session.join_online(address)

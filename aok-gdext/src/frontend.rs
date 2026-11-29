@@ -344,9 +344,9 @@ impl Frontend {
     }
 
     /// Hosts this match online at `online::PORT` for the human seats `seats`, which players on
-    /// other machines join with `lobby_id`.
+    /// other machines join with this machine's address.
     #[cfg(not(target_family = "wasm"))]
-    pub fn host_online(&mut self, lobby_id: &str, seats: &[PlayerId]) -> Result<(), String> {
+    pub fn host_online(&mut self, seats: &[PlayerId]) -> Result<(), String> {
         let s = &self.session.state;
         for p in seats {
             match s.config.player_configs.get(p.index()) {
@@ -358,9 +358,8 @@ impl Frontend {
                 return Err(format!("Claude plays Player {}", p.0 + 1));
             }
         }
-        let host =
-            crate::online::Host::listen(&self.session, lobby_id.to_uppercase(), seats.to_vec())
-                .map_err(|e| format!("cannot listen on port {}: {e}", crate::online::PORT))?;
+        let host = crate::online::Host::listen(&self.session, seats.to_vec())
+            .map_err(|e| format!("cannot listen on port {}: {e}", crate::online::PORT))?;
         self.net = Some(crate::online::Net::Host(host));
         Ok(())
     }
@@ -368,8 +367,8 @@ impl Frontend {
     /// Joins the match hosted at `address` as a remote seat: this machine's copy of it. The AI
     /// and any Claude or RL seats play on the host.
     #[cfg(not(target_family = "wasm"))]
-    pub fn join_online(data: Arc<GameData>, address: &str, lobby_id: &str) -> Result<Self, String> {
-        let (client, session) = crate::online::Client::join(address, lobby_id)?;
+    pub fn join_online(data: Arc<GameData>, address: &str) -> Result<Self, String> {
+        let (client, session) = crate::online::Client::join(address)?;
         Ok(Self {
             data,
             session,
@@ -1738,7 +1737,7 @@ while line := f.readline():
         let mut host = Frontend::new_match(data.clone(), config(), "arabia", &text)
             .unwrap()
             .0;
-        host.host_online("abcd", &[PlayerId(1)]).unwrap();
+        host.host_online(&[PlayerId(1)]).unwrap();
         // Some legal commands of the active player, then EndTurn.
         fn turn(f: &Frontend, k: usize) -> Vec<Command> {
             let mut cmds: Vec<Command> = legal_commands(&f.session.state, &f.data)
@@ -1752,8 +1751,7 @@ while line := f.readline():
         }
         let client = std::thread::spawn(move || {
             let data = Arc::new(GameData::load_test());
-            assert!(Frontend::join_online(data.clone(), "127.0.0.1", "WRONG").is_err());
-            let mut f = Frontend::join_online(data, "127.0.0.1", "ABCD").unwrap();
+            let mut f = Frontend::join_online(data, "127.0.0.1").unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while f.session.state.round_number <= LAST {
                 assert!(std::time::Instant::now() < deadline, "timed out");

@@ -6,9 +6,8 @@ extends Node2D
 const T := Art.TILE
 const GRAY := preload("res://Assets/Grayscale.gdshader")
 
-## How much of the tile a figure, or a framed portrait, fills.
+## How much of the tile a figure fills.
 const FIT := 0.86
-const TOKEN_FIT := 0.74
 
 ## The sheets run at the original's 24 frames per second.
 const FPS := 24.0
@@ -18,7 +17,6 @@ var sprite := Sprite2D.new()
 ## Used instead of `sprite` when the unit has an animation sheet in its style.
 var anim := AnimatedSprite2D.new()
 var moving := false
-var token := false
 var _frames_for := ""
 
 
@@ -40,11 +38,10 @@ func set_unit(u: Dictionary) -> void:
 	z_index = 1 if u.get("unseen_tile", false) else 0
 	sprite.texture = Art.unit_texture(u.kind, u.civ)
 	if sprite.texture:
-		token = Art.is_opaque(sprite.texture)
 		var used := Art.used_rect(sprite.texture)
 		sprite.region_enabled = true
 		sprite.region_rect = used
-		sprite.scale = Vector2.ONE * (T * (TOKEN_FIT if token else FIT)) / maxf(used.size.x, used.size.y)
+		sprite.scale = Vector2.ONE * (T * FIT) / maxf(used.size.x, used.size.y)
 	_set_frames(Art.unit_frames(u.kind, u.civ), u.kind + u.civ)
 	# As in the original, odd-numbered players' units face left.
 	var left := int(u.owner) % 2 == 1
@@ -68,7 +65,6 @@ func _set_frames(frames: SpriteFrames, key: String) -> void:
 	sprite.visible = not anim.visible
 	if not anim.visible:
 		return
-	token = false
 	anim.sprite_frames = frames
 	var first := frames.get_frame_texture(&"Idle", 0)
 	var used := Art.used_rect(first)
@@ -143,9 +139,6 @@ func _draw() -> void:
 		return
 	var font := ThemeDB.fallback_font
 	var color := Art.player_color(int(unit.owner))
-	if token and sprite.texture:
-		var size := sprite.region_rect.size * sprite.scale
-		draw_rect(Rect2(sprite.position - size / 2, size).grow(3), color.darkened(0.2))
 	# Owner disc, top-left.
 	draw_circle(Vector2(8, 8), 6, color)
 	draw_arc(Vector2(8, 8), 6, 0, TAU, 16, Color.BLACK, 1.5)

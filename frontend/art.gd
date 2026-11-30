@@ -4,10 +4,7 @@ class_name Art
 ## Unit and building art comes in three styles, as in the original game: Britons and Franks
 ## share the Briton art, Mongols and Saracens the Saracen art, and the Japanese have their own.
 ## Some units look the same in every style. Owners are told apart by the player colour of
-## the frame, disc and HP badge.
-##
-## Unit portraits are transparent cut-outs, many of them flat-vector placeholders. Art painted on
-## an opaque background would still be drawn as a framed token (see is_opaque).
+## the disc and HP badge.
 
 const TILE := 64
 
@@ -121,26 +118,14 @@ static func ribbon_texture() -> Texture2D:
 ## The part of a texture that is not transparent, so sprites with wide margins can be fitted to
 ## a tile by their figure.
 static func used_rect(t: Texture2D) -> Rect2:
-	return _image_info(t)[0]
-
-
-## True for art painted on an opaque background (most unit portraits), which is drawn as a
-## framed token rather than a figure on the terrain.
-static func is_opaque(t: Texture2D) -> bool:
-	return _image_info(t)[1]
-
-
-static func _image_info(t: Texture2D) -> Array:
 	if not _used.has(t):
 		var img := t.get_image()
 		var r := Rect2(Vector2.ZERO, t.get_size())
-		var opaque := false
 		if img != null:
 			if img.is_compressed():
 				img.decompress()
 			var u := img.get_used_rect()
 			if u.has_area():
 				r = Rect2(u)
-			opaque = img.get_pixel(1, 1).a > 0.8 and img.get_pixel(img.get_width() - 2, 1).a > 0.8
-		_used[t] = [r, opaque]
+		_used[t] = r
 	return _used[t]

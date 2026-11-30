@@ -305,3 +305,14 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
          only for the viewer's own on their turn; the vision outline only for their
          team. The full-speed range flash was the leak: it was drawn from the unit's
          live tile over fogged tiles.
+  [ ] Bug (the user's game, 2026-11-29): clicking an enemy unit to check its
+      vision range drew the movement and vision ranges somewhere far from the
+      unit that was clicked. Possibly the same cause as the fix above (ed902b8:
+      the range flash came from the unit's live tile, not where the viewer saw
+      it), if that game ran on a build before the fix; otherwise the ranges are
+      placed from the wrong tile (another unit's, a stale view, or a coordinate
+      mix-up such as wrap or the camera offset). Reproduce on the current build:
+      click a visible enemy unit, before and after it moves, with fog on and
+      off and on a wrapping map. Also check what the fix shows now: the vision
+      outline is drawn only for the viewer's own team, so an enemy's vision
+      range may not show at all, though the player wants to check it.

@@ -6,8 +6,8 @@ class_name Art
 ## Some units look the same in every style. Owners are told apart by the player colour of
 ## the frame, disc and HP badge.
 ##
-## Most unit art is temporary, ripped from the original with opaque backgrounds; it is drawn as
-## a framed token until the new cut-out sprites replace it.
+## Unit portraits are transparent cut-outs, many of them flat-vector placeholders. Art painted on
+## an opaque background would still be drawn as a framed token (see is_opaque).
 
 const TILE := 64
 

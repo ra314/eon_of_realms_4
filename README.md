@@ -2,7 +2,7 @@
 
 A PC clone of *Age of Empires: The Age of Kings*, the 2006 Nintendo DS game by Backbone Entertainment and Majesco. The aim is mechanical parity with the original, plus online multiplayer, save states, replays and an in-game message log.
 
-**[Play it in your browser](https://ra314.github.io/eon_of_realms_4/)**: the HTML5 build, published from `main` on every push.
+**[Play it in your browser](https://ra314.github.io/eon_of_realms_4/)**: the HTML5 build of the latest release ([downloads](https://github.com/ra314/eon_of_realms_4/releases/latest)).
 
 > **Status: playable hotseat prototype.** The Rust engine implements the rules: every command, the turn cycle, combat, economy, research, heroes, ruins, events, victory conditions, saves, replays and host/client networking. A Godot front end now runs it: set up a match, then play it on one machine or online (one player hosts at port 47480, others join with the host's address) against other people, the AI (three personalities, three difficulties, optional cheats) or Claude, passing the turn between human players. Campaigns wait on mission data.
 

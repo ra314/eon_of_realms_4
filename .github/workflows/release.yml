@@ -1,13 +1,17 @@
-# Builds the desktop exports (Windows x86_64, macOS Apple Silicon, Linux x86_64) and attaches them
-# to a GitHub release.
+# Builds the desktop exports (Windows x86_64, macOS Apple Silicon, Linux x86_64) and the HTML5
+# export, attaches them to a GitHub release, and publishes the HTML5 export on GitHub Pages
+# (https://ra314.github.io/eon_of_realms_4/).
 #
 # Releases happen only on a version tag, never on an ordinary push:
 #     git tag v0.3 && git push origin v0.3
 # The `release` job creates the release for the tag (notes generated from the commits since the
 # last one); each platform job then uploads its archive to it.
 #
-# Actions → Release → Run workflow builds all three without releasing; the archives are then
-# under the run's artifacts.
+# Actions → Release → Run workflow builds everything without releasing or deploying; the archives
+# are then under the run's artifacts.
+#
+# GitHub Pages: Settings → Pages → Source must be "GitHub Actions", and the github-pages
+# environment (Settings → Environments) must allow deployments from v* tags.
 #
 # The builds are unsigned. Windows SmartScreen warns the first time (More info → Run anyway);
 # macOS says it cannot check the developer (right-click the app → Open, or
@@ -24,6 +28,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # The web build stays on Godot 4.6, whose web templates it was verified with; this Emscripten
+  # version is the one they report (emscripten_get_version()). -Zbuild-std needs nightly Rust.
+  WEB_GODOT_VERSION: "4.6"
+  EMSCRIPTEN_VERSION: "4.0.20"
+  RUST_NIGHTLY: "nightly-2026-10-19"
   # The editor version the project is made with (project.godot: config/features 4.7).
   GODOT_VERSION: "4.7.2"
   GODOT_BASE: https://github.com/godotengine/godot/releases/download/4.7.2-stable
@@ -118,7 +127,7 @@ jobs:
   macos:
     needs: release
     if: ${{ !failure() && !cancelled() }}
-    runs-on: macos-14  # Apple Silicon (M1)
+    runs-on: macos-15  # Apple Silicon
     permissions:
       contents: write
     steps:
@@ -247,3 +256,90 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.ref_name }}" build/Eon-of-Realms-linux-x86_64.tar.gz --clobber -R "$GITHUB_REPOSITORY"
+
+  web:
+    needs: release
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY }}
+          components: rust-src
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSCRIPTEN_VERSION }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Build the extension for the web
+        run: >
+          cargo +${{ env.RUST_NIGHTLY }} build -p aok-gdext --release
+          -Zbuild-std=std,panic_abort --target wasm32-unknown-emscripten
+
+      - name: Cache Godot and its export templates
+        id: godot-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.WEB_GODOT_VERSION }}-web
+
+      - name: Download Godot and its web export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${WEB_GODOT_VERSION}-stable
+          mkdir -p ~/godot
+          curl -sSL -o godot.zip "$base/Godot_v${WEB_GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip -d ~/godot
+          mv ~/godot/Godot_v${WEB_GODOT_VERSION}-stable_linux.x86_64 ~/godot/godot
+          curl -sSL -o templates.tpz "$base/Godot_v${WEB_GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q templates.tpz 'templates/web*' 'templates/version.txt'
+          dest=~/.local/share/godot/export_templates/${WEB_GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          mv templates/* "$dest"
+          rm -rf godot.zip templates.tpz templates
+
+      - name: Export
+        run: |
+          mkdir -p build/web
+          touch build/.gdignore
+          ~/godot/godot --headless --path . --import
+          ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          test -f build/web/index.pck
+          test -f build/web/aok_gdext.wasm
+          cd build/web
+          zip -qr ../Eon-of-Realms-web.zip .
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: build/web
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" build/Eon-of-Realms-web.zip --clobber -R "$GITHUB_REPOSITORY"
+
+  pages:
+    needs: web
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

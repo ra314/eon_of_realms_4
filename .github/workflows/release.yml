@@ -1,0 +1,249 @@
+# Builds the desktop exports (Windows x86_64, macOS Apple Silicon, Linux x86_64) and attaches them
+# to a GitHub release.
+#
+# Releases happen only on a version tag, never on an ordinary push:
+#     git tag v0.3 && git push origin v0.3
+# The `release` job creates the release for the tag (notes generated from the commits since the
+# last one); each platform job then uploads its archive to it.
+#
+# Actions → Release → Run workflow builds all three without releasing; the archives are then
+# under the run's artifacts.
+#
+# The builds are unsigned. Windows SmartScreen warns the first time (More info → Run anyway);
+# macOS says it cannot check the developer (right-click the app → Open, or
+# `xattr -dr com.apple.quarantine "Eon of Realms.app"`).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The editor version the project is made with (project.godot: config/features 4.7).
+  GODOT_VERSION: "4.7.2"
+  GODOT_BASE: https://github.com/godotengine/godot/releases/download/4.7.2-stable
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+                 --title "Eon of Realms $TAG"
+
+  windows:
+    needs: release
+    # Also runs when `release` is skipped (a manual run).
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+
+      - name: Build the extension
+        run: |
+          cargo build -p aok-gdext --release
+          ls -l target/release/aok_gdext.dll
+
+      - name: Cache Godot and its export templates
+        id: godot-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/godot
+            ~/AppData/Roaming/Godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-windows
+
+      - name: Download Godot and its Windows export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -sSL -o godot.zip "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_win64.exe.zip"
+          unzip -q godot.zip -d ~/godot
+          curl -sSL -o templates.tpz "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          # Only the Windows templates (the archive holds every platform's).
+          unzip -q templates.tpz 'templates/windows*' 'templates/version.txt'
+          dest="$HOME/AppData/Roaming/Godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          mv templates/* "$dest"
+          rm -rf godot.zip templates.tpz templates
+
+      - name: Export
+        run: |
+          godot=~/godot/Godot_v${GODOT_VERSION}-stable_win64_console.exe
+          mkdir -p build/windows
+          touch build/.gdignore
+          "$godot" --headless --path . --import
+          "$godot" --headless --path . --export-release Windows "build/windows/Eon of Realms.exe"
+          ls -l build/windows
+          test -f "build/windows/Eon of Realms.exe" && test -f build/windows/aok_gdext.dll
+          cd build/windows
+          7z a -tzip ../Eon-of-Realms-windows-x86_64.zip .
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: eon-of-realms-windows-x86_64
+          path: build/Eon-of-Realms-windows-x86_64.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" build/Eon-of-Realms-windows-x86_64.zip --clobber -R "$GITHUB_REPOSITORY"
+
+  macos:
+    needs: release
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: macos-14  # Apple Silicon (M1)
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+
+      - name: Build the extension
+        run: |
+          cargo build -p aok-gdext --release
+          file target/release/libaok_gdext.dylib
+
+      - name: Cache Godot and its export templates
+        id: godot-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/godot
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-macos
+
+      - name: Download Godot and its macOS export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -sSL -o godot.zip "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          unzip -q godot.zip -d ~/godot
+          curl -sSL -o templates.tpz "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q templates.tpz 'templates/macos.zip' 'templates/version.txt'
+          dest="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          mv templates/* "$dest"
+          rm -rf godot.zip templates.tpz templates
+
+      - name: Export
+        run: |
+          godot=~/godot/Godot.app/Contents/MacOS/Godot
+          mkdir -p build/macos
+          touch build/.gdignore
+          "$godot" --headless --path . --import
+          "$godot" --headless --path . --export-release macOS "build/macos/Eon of Realms.zip"
+          cd build/macos
+          unzip -q "Eon of Realms.zip"
+          ls "Eon of Realms.app/Contents/Frameworks"
+          codesign --verify --deep --verbose=2 "Eon of Realms.app"
+          rm -rf "Eon of Realms.app"
+          mv "Eon of Realms.zip" ../Eon-of-Realms-macos-arm64.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: eon-of-realms-macos-arm64
+          path: build/Eon-of-Realms-macos-arm64.zip
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" build/Eon-of-Realms-macos-arm64.zip --clobber -R "$GITHUB_REPOSITORY"
+
+  linux:
+    needs: release
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux
+
+      - name: Build the extension
+        run: |
+          cargo build -p aok-gdext --release
+          ls -l target/release/libaok_gdext.so
+
+      - name: Cache Godot and its export templates
+        id: godot-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-linux
+
+      - name: Download Godot and its Linux export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -sSL -o godot.zip "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64 ~/godot/godot
+          curl -sSL -o templates.tpz "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q templates.tpz 'templates/linux_*x86_64' 'templates/version.txt'
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          mv templates/* "$dest"
+          rm -rf godot.zip templates.tpz templates
+
+      - name: Export
+        run: |
+          mkdir -p build/linux
+          touch build/.gdignore
+          ~/godot/godot --headless --path . --import
+          ~/godot/godot --headless --path . --export-release Linux "build/linux/Eon of Realms.x86_64"
+          ls -l build/linux
+          test -f "build/linux/Eon of Realms.x86_64" && test -f build/linux/libaok_gdext.so
+          chmod +x "build/linux/Eon of Realms.x86_64"
+          # tar keeps the executable bit, which zip loses.
+          tar -C build/linux -czf build/Eon-of-Realms-linux-x86_64.tar.gz .
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: eon-of-realms-linux-x86_64
+          path: build/Eon-of-Realms-linux-x86_64.tar.gz
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" build/Eon-of-Realms-linux-x86_64.tar.gz --clobber -R "$GITHUB_REPOSITORY"

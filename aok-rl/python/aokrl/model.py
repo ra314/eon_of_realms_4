@@ -505,6 +505,242 @@ class PolicyET(nn.Module):
         return h, s, kinds, B, H, W
 
 
+class TileRMSNorm(nn.Module):
+    """Per-tile RMSNorm directly on NCHW tensors: no permute copies, strictly padding-invariant
+    (off-map zeros never affect on-map tiles), and bounds activations cleanly under fp16."""
+
+    def __init__(self, c: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(c))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        rms = (x.float().pow(2).mean(dim=1, keepdim=True) + self.eps).rsqrt().to(x.dtype)
+        return (x * rms * self.weight[None, :, None, None]) * mask
+
+
+class PyramidBlock(nn.Module):
+    """Pre-norm residual 3×3 block with TileRMSNorm and SiLU; last conv starts at zero."""
+
+    def __init__(self, c: int):
+        super().__init__()
+        self.na = TileRMSNorm(c)
+        self.a = nn.Conv2d(c, c, 3, padding=1)
+        self.nb = TileRMSNorm(c)
+        self.b = nn.Conv2d(c, c, 3, padding=1)
+        nn.init.zeros_(self.b.weight)
+        nn.init.zeros_(self.b.bias)
+
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        y = self.a(F.silu(self.na(x, mask)))
+        return (x + self.b(F.silu(self.nb(y, mask)))) * mask
+
+
+class PolicyV3(nn.Module):
+    """Multi-scale U-Net pyramid + quarter-resolution global spatial Transformer + hierarchical
+    action-type pointer head (scratch3, version 2 observations).
+
+    - Full-res (1×) and half-res (1/2×) residual blocks preserve sharp 1-tile tactics (terrain,
+      adjacency, threats, mill/farm layouts) while staying ≤64 Conv2d channels for ROCm stability.
+    - Quarter-res (1/4×) 2D-positional Pre-Norm Transformer gives every tile a 100% full-map
+      receptive field with exact spatial geometry at negligible cost (~36–110 tokens).
+    - Hierarchical action scorer factors log P(a) = log P(type(a)) + log P(a | type(a)), so all
+      legal action types (Attack, Build, Train, Research, Move, EndTurn) explore cleanly from
+      update 1 instead of being drowned 200:1 by MoveUnit. Exact normalized log-probs, drop-in
+      compatible with Categorical, benchmark.py and serve.py.
+    """
+
+    def __init__(self, spec: dict[str, Any], channels: int = 64, enc0_blocks: int = 1,
+                 d_coarse: int = 128, coarse_layers: int = 2, heads: int = 4,
+                 hidden: int = 256, action_hidden: int = 128):
+        super().__init__()
+        self.spec = spec
+        self.hparams = dict(arch="v3", channels=channels, enc0_blocks=enc0_blocks,
+                            d_coarse=d_coarse, coarse_layers=coarse_layers, heads=heads,
+                            hidden=hidden, action_hidden=action_hidden)
+        vocab = dict(spec["cat_planes"])
+        table = torch.tensor(spec["unit_table"], dtype=torch.float32)
+        self.register_buffer("unit_table", table, persistent=False)
+        self.terrain = nn.Embedding(vocab["terrain"], 8)
+        self.unit_kind = nn.Embedding(vocab["unit_kind"], 16)
+        self.unit_proj = nn.Linear(table.shape[1], 16)
+        self.building_kind = nn.Embedding(vocab["building_kind"], 8)
+        self.map_object = nn.Embedding(vocab["map_object"], 4)
+        in_ch = 8 + 16 + 8 + 4 + len(spec["num_planes"]) + 2
+        c = channels
+        self.tile = nn.Sequential(nn.Linear(in_ch, 2 * c), nn.SiLU(), nn.Linear(2 * c, c))
+        g = spec["globals"]
+        self.glob = nn.Sequential(nn.Linear(g, hidden), nn.SiLU(), nn.Linear(hidden, hidden), nn.SiLU())
+        self.glob_bias = nn.Linear(hidden, c)
+
+        # Pyramid encoder: 1× -> 1/2× -> 1/4×
+        self.enc0 = nn.ModuleList(PyramidBlock(c) for _ in range(enc0_blocks))
+        self.down1 = nn.Conv2d(c, c, 3, stride=2, padding=1)
+        self.enc1 = PyramidBlock(c)
+        self.down2 = nn.Conv2d(c, c, 3, stride=2, padding=1)
+
+        # Quarter-res global spatial Transformer
+        self.to_coarse = nn.Linear(c, d_coarse)
+        self.glob_token = nn.Linear(hidden, d_coarse)
+        self.pos_proj = nn.Linear(16, d_coarse)
+        layer = nn.TransformerEncoderLayer(
+            d_coarse, heads, 2 * d_coarse, dropout=0.0, activation="gelu",
+            batch_first=True, norm_first=True,
+        )
+        self.coarse_tf = nn.TransformerEncoder(
+            layer, coarse_layers, norm=nn.LayerNorm(d_coarse), enable_nested_tensor=False
+        )
+        self.from_coarse = nn.Linear(d_coarse, c)
+
+        # Pyramid decoder: 1/4× -> 1/2× -> 1×
+        self.dec1 = PyramidBlock(c)
+        self.dec0 = PyramidBlock(c)
+        self.final_norm = TileRMSNorm(c)
+
+        # State & Value
+        self.state = nn.Sequential(nn.Linear(3 * c + d_coarse + hidden, hidden), nn.SiLU())
+        self.value = nn.Sequential(nn.Linear(hidden, hidden), nn.SiLU(), nn.Linear(hidden, 1))
+
+        # Hierarchical action scorer with bilinear actor-target gating
+        h = action_hidden
+        self.n_types = spec["action_types"]
+        self.actor_tile = nn.Linear(c, h)
+        self.target_tile = nn.Linear(c, h)
+        self.pair_proj = nn.Linear(h, h)
+        self.no_actor = nn.Parameter(torch.zeros(h))
+        self.no_target = nn.Parameter(torch.zeros(h))
+        self.type_embed = nn.Embedding(self.n_types, h)
+        self.item_embed = nn.Embedding(spec["action_items"], h)
+        self.item_unit = nn.Linear(16, h)
+        self.action_floats = nn.Linear(spec["action_floats"] + 3, h)
+        self.action_state = nn.Linear(hidden, h)
+        self.act = nn.Sequential(nn.SiLU(), nn.Linear(h, h), nn.SiLU(), nn.Linear(h, 2))
+        self.state_type = nn.Linear(hidden, self.n_types)
+        self._balanced_ent: torch.Tensor | None = None
+
+    kind_vectors = PolicyV2.kind_vectors
+
+    def trunk(self, batch: dict[str, torch.Tensor]):
+        cat, num = batch["cat"].long(), batch["num"].float() / 255.0
+        B, _, H, W = num.shape
+        dev = num.device
+        mask0 = num[:, :1]  # on_map
+        area0 = mask0.sum((1, 2, 3)).clamp(min=1.0)
+        hw = batch["hw"].float()
+        ys = (torch.arange(H, device=dev).float() + 0.5)[None, :, None] / hw[:, 0, None, None]
+        xs = (torch.arange(W, device=dev).float() + 0.5)[None, None, :] / hw[:, 1, None, None]
+        kinds = self.kind_vectors()
+        x = torch.cat([
+            self.terrain(cat[:, 0]), F.embedding(cat[:, 1], kinds), self.building_kind(cat[:, 2]),
+            self.map_object(cat[:, 3]), num.permute(0, 2, 3, 1),
+            ys.expand(B, H, W)[..., None], xs.expand(B, H, W)[..., None],
+        ], dim=-1)
+        g = self.glob(symlog(batch["globals"]))
+        x0 = (self.tile(x) + self.glob_bias(g)[:, None, None, :]).permute(0, 3, 1, 2) * mask0
+        for blk in self.enc0:
+            x0 = blk(x0, mask0)
+
+        mask1 = F.max_pool2d(mask0, 2, ceil_mode=True)
+        x1 = self.enc1(self.down1(x0) * mask1, mask1)
+
+        mask2 = F.max_pool2d(mask1, 2, ceil_mode=True)
+        x2 = self.down2(x1) * mask2
+        _, C, H2, W2 = x2.shape
+        yi = torch.arange(H2, device=dev).float()[None, :, None].expand(B, H2, W2)
+        xi = torch.arange(W2, device=dev).float()[None, None, :].expand(B, H2, W2)
+        freqs = (2 ** torch.arange(4, device=dev).float()) * (2 * math.pi / 16.0)
+        ang = torch.cat([yi[..., None] * freqs, xi[..., None] * freqs], dim=-1)
+        pos = torch.cat([torch.sin(ang), torch.cos(ang)], dim=-1).reshape(B, H2 * W2, 16)
+
+        tok = self.to_coarse(x2.permute(0, 2, 3, 1).reshape(B, H2 * W2, C)) + self.pos_proj(pos)
+        gtok = self.glob_token(g)[:, None, :].to(tok.dtype)
+        tokens = torch.cat([gtok, tok], dim=1)
+        valid = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=dev), mask2.flatten(1) > 0], dim=1)
+        y = self.coarse_tf(tokens, src_key_padding_mask=~valid)
+        y_glob = y[:, 0]
+        y_map = self.from_coarse(y[:, 1:]).transpose(1, 2).reshape(B, C, H2, W2) * mask2
+
+        u1 = F.interpolate(y_map, size=x1.shape[-2:], mode="bilinear", align_corners=False)
+        d1 = self.dec1((x1 + u1) * mask1, mask1)
+        u0 = F.interpolate(d1, size=(H, W), mode="bilinear", align_corners=False)
+        d0 = self.dec0((x0 + u0) * mask0, mask0)
+        h = F.silu(self.final_norm(d0, mask0))
+
+        pooled = masked_pool(h, mask0, area0).to(g.dtype)
+        s = self.state(torch.cat([pooled, y_glob.to(g.dtype), g], dim=1))
+        return h, s, kinds, B, H, W
+
+    @torch.autocast("cuda", enabled=False)
+    def _score(self, batch: dict[str, torch.Tensor], h, s, kinds, B: int, H: int, W: int):
+        ai, owner, slot = batch["action_ints"].long(), batch["action_owner"], batch["action_slot"]
+        flat = h.permute(0, 2, 3, 1).reshape(B * H * W, -1)
+
+        def tile(lin, missing, x, y):
+            idx = (y.clamp(min=0) * W + x.clamp(min=0)).clamp(max=H * W - 1)
+            f = lin(flat.index_select(0, owner * (H * W) + idx))
+            return torch.where((x < 0).unsqueeze(-1), missing.expand_as(f), f)
+
+        af = tile(self.actor_tile, self.no_actor, ai[:, 2], ai[:, 3])
+        tf = tile(self.target_tile, self.no_target, ai[:, 4], ai[:, 5])
+        both = ((ai[:, 2] >= 0) & (ai[:, 4] >= 0)).float()
+        dx, dy = (ai[:, 4] - ai[:, 2]).float() * both, (ai[:, 5] - ai[:, 3]).float() * both
+        offset = torch.stack([dx / 16, dy / 16, (dx.abs() + dy.abs()) / 16], dim=1)
+        item = ai[:, 1]
+        first = self.spec["unit_items"]
+        is_unit = (item >= first) & (item < first + kinds.shape[0] - 1)
+        unit_vec = self.item_unit(kinds.index_select(0, (item - first + 1).clamp(0, kinds.shape[0] - 1)))
+        atype = ai[:, 0]
+        z = (af + tf + self.pair_proj(af * tf) * both.unsqueeze(-1)
+             + self.type_embed(atype) + self.item_embed(item)
+             + unit_vec * is_unit.unsqueeze(-1)
+             + self.action_floats(torch.cat([batch["action_floats"].float(), offset], dim=1))
+             + self.action_state(s).index_select(0, owner))
+        out = self.act(z)  # [N, 2]: within-type score, type quality bonus
+        within_s, type_q = out[:, 0], out[:, 1]
+
+        T = self.n_types
+        group = owner * T + atype  # [N] in 0..B*T-1
+        BT = B * T
+        neg_inf = torch.full((BT,), float("-inf"), device=s.device)
+        gmax = neg_inf.clone().scatter_reduce_(0, group, within_s, reduce="amax", include_self=True)
+        gmax_safe = torch.where(torch.isfinite(gmax), gmax, torch.zeros_like(gmax))
+        ex = torch.exp(within_s - gmax_safe.index_select(0, group))
+        gsum = torch.zeros(BT, device=s.device).scatter_add_(0, group, ex)
+        glse = gmax_safe + torch.log(gsum.clamp(min=1e-30))
+        log_p_within = within_s - glse.index_select(0, group)
+
+        qmax = neg_inf.clone().scatter_reduce_(0, group, type_q, reduce="amax", include_self=True)
+        present = torch.isfinite(qmax).view(B, T)
+        qmax_safe = torch.where(present, qmax.view(B, T), torch.zeros(B, T, device=s.device))
+        t_logits = torch.where(present, self.state_type(s) + qmax_safe,
+                               torch.full((B, T), float("-inf"), device=s.device))
+        log_p_type = F.log_softmax(t_logits, dim=-1)  # [B, T]
+        scores = log_p_type[owner, atype] + log_p_within
+
+        # Action-type-balanced entropy: H(type) + 0.25 * E_t[H(a|t) / ln(count_t)], invariant
+        # to how many MoveUnit tiles exist so entropy never biases toward MoveUnit spam.
+        p_type = torch.where(present, log_p_type.exp(), torch.zeros_like(log_p_type))
+        h_type = -(p_type * torch.where(present, log_p_type, torch.zeros_like(log_p_type))).sum(-1)
+        p_w = log_p_within.exp()
+        h_w = torch.zeros(BT, device=s.device).scatter_add_(0, group, -(p_w * log_p_within))
+        cnt = torch.zeros(BT, device=s.device).scatter_add_(0, group, torch.ones_like(log_p_within))
+        norm_hw = torch.where(cnt > 1.5, h_w / torch.log(cnt.clamp(min=2.0)), torch.zeros_like(h_w)).view(B, T)
+        self._balanced_ent = h_type + 0.25 * (p_type * norm_hw).sum(-1)
+
+        logits = torch.full((B, batch["max_actions"]), float("-inf"), device=s.device)
+        logits[owner, slot] = scores
+        return logits
+
+    def forward(self, batch: dict[str, torch.Tensor]):
+        """Returns (logits [B, A] float32 with -inf past each observation's actions, value [B])."""
+        h, s, kinds, B, H, W = self.trunk(batch)
+        value = self.value(s).squeeze(-1).float()
+        return self._score(batch, h.float(), s.float(), kinds.float(), B, H, W), value
+
+    def state_value(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        return self.value(self.trunk(batch)[1]).squeeze(-1).float()
+
+
 def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
     """Stacks observation dicts into a batch; the actions of all observations go in one list.
     Boards of different sizes (version 2) are padded to the largest, with zeros (off the map)."""
@@ -538,8 +774,10 @@ def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
 
 def build(spec: dict[str, Any], **hparams) -> nn.Module:
     """The network for `spec`'s observation version: `PolicyV2` for version 2, else `Policy`;
-    `arch="et"` the entity transformer `PolicyET` (version 2 observations)."""
+    `arch="et"` the entity transformer `PolicyET`; `arch="v3"` the pyramid transformer `PolicyV3`."""
     arch = hparams.pop("arch", "v2" if spec.get("version", 1) >= 2 else "v1")
+    if arch == "v3":
+        return PolicyV3(spec, **hparams)
     if arch == "et":
         return PolicyET(spec, **hparams)
     if arch == "v2":

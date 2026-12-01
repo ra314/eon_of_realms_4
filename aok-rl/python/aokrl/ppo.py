@@ -167,6 +167,9 @@ def main(argv=None):
                         "separate critic's): a step of --minibatch × --accum decisions in GPU memory for one "
                         "--minibatch (the Polytopia bot's lesson: more, smaller steps were noisier and worse)")
     p.add_argument("--ent-coef", type=float, default=0.01)
+    p.add_argument("--balanced-ent", action="store_true",
+                   help="with PolicyV3: regularise action-type-balanced entropy instead of flat entropy, "
+                        "so high-count action types (MoveUnit) are never favoured over Build/Train/Attack")
     p.add_argument("--vf-coef", type=float, default=0.5)
     p.add_argument("--critic-warmup", type=int, default=0,
                    help="first updates that train only the value head (calibrates it for --init)")
@@ -745,7 +748,9 @@ def main(argv=None):
                 collect_s = time.time() - t0
             else:
                 # The actors played these while the last update trained (aokrl.actors).
-                batch, infos, dropped, collect_s = actors.gather(args.steps * args.envs, update)
+                # 0.98 slack: on update 1/resume, open_tr holds ~2*envs pending transitions so 2 chunks
+                # land ~1% below steps*envs; without slack gather waits for an unnecessary extra chunk.
+                batch, infos, dropped, collect_s = actors.gather(int(args.steps * args.envs * 0.98), update)
                 tm = {}
                 steps_taken = sum(x["steps"] for x in infos)
                 for x in infos:
@@ -792,8 +797,8 @@ def main(argv=None):
                 batch = rng.sample(batch, max(1, round(len(batch) * args.train_fraction)))
 
             net.train()
-            sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "expert": 0.0, "anchor": 0.0, "kl": 0.0,
-                    "clipfrac": 0.0}
+            sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "balanced_entropy": 0.0,
+                    "expert": 0.0, "anchor": 0.0, "kl": 0.0, "clipfrac": 0.0}
             count = nonfinite = 0
             warmup = update <= args.critic_warmup
             lt = dict.fromkeys(("collate", "policy_fwd", "critic", "policy_bwd", "stats"), 0.0)
@@ -841,6 +846,8 @@ def main(argv=None):
                     pl = -torch.min(ratio * adv_t, ratio.clamp(1 - args.clip, 1 + args.clip) * adv_t).mean()
                     vl = F.mse_loss(value, ret)
                     ent = dist.entropy().mean()
+                    bent = net._balanced_ent.mean() if getattr(net, "_balanced_ent", None) is not None else ent
+                    ent_for_loss = bent if args.balanced_ent else ent
                     if critic is not None and replay is None:
                         # The separate critic learns the same returns; the policy's own value head is out of the loss.
                         critic.train()
@@ -859,7 +866,7 @@ def main(argv=None):
                             sep_scaler.update()
                         vl = cvl.detach()
                         tl_ = mark("critic", tl_)
-                    loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent
+                    loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent_for_loss
                     exp_t = torch.tensor([tr["expert"] for tr in mb], device=device)
                     has = exp_t >= 0
                     el = torch.zeros((), device=device)
@@ -905,6 +912,7 @@ def main(argv=None):
                     sums["policy"] += pl.item()
                     sums["value"] += vl.item()
                     sums["entropy"] += ent.item()
+                    sums["balanced_entropy"] += bent.item()
                     sums["expert"] += el.item()
                     sums["anchor"] += al.item()
                     count += 1

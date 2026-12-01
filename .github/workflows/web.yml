@@ -1,0 +1,103 @@
+# Builds the HTML5 export and publishes it on GitHub Pages.
+#
+# One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# The game is then at https://<owner>.github.io/<repo>/ after each push to main.
+#
+# The export is single-threaded, so it needs none of the cross-origin isolation headers GitHub
+# Pages cannot send. aok-gdext is built for wasm32-unknown-emscripten with the Emscripten
+# version Godot's web templates were built with (.cargo/config.toml).
+name: Web
+
+# Builds on every push, so a branch's export is checked before it merges; deploys only from main.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.6"
+  # Godot 4.6's web templates report this Emscripten version (emscripten_get_version()).
+  EMSCRIPTEN_VERSION: "4.0.20"
+  # The nightly the web build was last verified with; -Zbuild-std needs nightly.
+  RUST_NIGHTLY: "nightly-2026-10-19"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY }}
+          components: rust-src
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSCRIPTEN_VERSION }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Build the extension for the web
+        run: >
+          cargo +${{ env.RUST_NIGHTLY }} build -p aok-gdext --release
+          -Zbuild-std=std,panic_abort --target wasm32-unknown-emscripten
+
+      - name: Cache Godot and its web export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-web
+
+      - name: Download Godot and its web export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot
+          curl -sSL -o godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip -d ~/godot
+          mv ~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64 ~/godot/godot
+          curl -sSL -o templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          # Only the web templates (the archive holds every platform's, 1.2 GB).
+          unzip -q templates.tpz 'templates/web*' 'templates/version.txt'
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          mv templates/* "$dest"
+          rm -rf godot.zip templates.tpz templates
+
+      - name: Export
+        run: |
+          mkdir -p build/web
+          touch build/.gdignore
+          ~/godot/godot --headless --path . --import
+          ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          test -f build/web/index.pck
+          test -f build/web/aok_gdext.wasm
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

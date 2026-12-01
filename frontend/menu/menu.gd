@@ -57,7 +57,7 @@ var random_seed := 0
 var join_row: HBoxContainer
 var join_address: LineEdit
 var join_name: LineEdit
-## The AIs playing behind the menu (null on the web build, which keeps the panorama).
+## The AIs playing behind the menu.
 var background: SubViewportContainer
 ## Seconds until the menu's settings are next compared with the background's.
 var _background_check := 0.0
@@ -70,9 +70,8 @@ func _ready() -> void:
 	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	if not OS.has_feature("web"):
-		background = MenuBackground.new()
-		add_child(background)
+	background = MenuBackground.new()
+	add_child(background)
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)

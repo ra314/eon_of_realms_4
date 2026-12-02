@@ -258,6 +258,25 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       balance from what they get stuck on.
   [ ] Tutorial: a portrait for the advisor (the box borrows a Frankish
       Longswordsman) and a short sound per advisor line.
+  [x] Background music: rip the original NDS game's music tracks from the ROM
+      and play them in this game (menu, in-match, victory/defeat). There is no
+      music yet (the only audio is Assets/notification.wav). Note: the tracks
+      are the original game's copyrighted audio, like the DS-grabbed unit
+      portraits that were replaced with original art (bce66b6); keep them out
+      of any build that is shared, or plan original/licensed replacements.
+      -> Done: ROM file ece1ed58 is an SDAT of 204 named IMA-ADPCM/PCM streams
+         (MUSIC_*, SFX_*). Assets/Audio/Music: each civ's segments (BRITISH_1..5,
+         FRENCH_1..4, MONGOL_1..5, SARACEN_1..4, JAPANESE_1..4; ROM f8113963 lists
+         them per civ), FRONTEND, MISSION_WIN/LOSE. Assets/Audio/Voices: the per-civ
+         select/move/attack lines (military, villager man/woman, monk, hero; sound
+         table d5bb9c92). Played by frontend/audio.gd (autoload Audio): menu music,
+         the viewer's civ music looping in a match, win/lose at the end, a voice on
+         selecting, moving, attacking with or building with an own unit, from the
+         ROM's per-civ table (six speakers: soldier, siege, monk, hero, villager
+         man/woman). Music and Sound effects sliders in the Game Menu (user://audio.cfg).
+         Not ripped yet: the other SFX (combat, deaths, buildings, menu clicks,
+         MUSIC_EVENT_GOOD/BAD stingers); d5bb9c92 also has their per-unit and
+         per-building slots.
   [x] Main menu background: a live game instead of the static panorama
       (frontend/menu/menu.gd draws Assets/Textures/Menu_Panorama.PNG). Play an
       AI-vs-AI match (scripted AIs, or an RL model once one is good enough)

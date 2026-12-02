@@ -64,6 +64,7 @@ var _background_check := 0.0
 
 
 func _ready() -> void:
+	Audio.play_menu()
 	var bg := TextureRect.new()
 	bg.texture = Art.tex("res://Assets/Textures/Menu_Panorama.PNG")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

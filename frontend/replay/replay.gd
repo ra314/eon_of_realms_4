@@ -44,6 +44,7 @@ var follow_box: CheckBox
 
 
 func _ready() -> void:
+	Audio.play_menu()
 	var r: Dictionary = Session.replay
 	length = int(r.length)
 	turns = r.turns

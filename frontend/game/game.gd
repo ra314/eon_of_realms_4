@@ -92,6 +92,7 @@ func _ready() -> void:
 	hud.game = self
 	add_child(hud)
 	sound.stream = load("res://Assets/notification.wav")
+	sound.bus = "Effects"
 	add_child(sound)
 
 	terrain_layer.build(terrain)
@@ -171,7 +172,11 @@ func refresh() -> void:
 	if not selection.is_empty():
 		_reselect()
 	ui_event.emit("refreshed", {})
-	if view.outcome != null:
+	if view.outcome == null:
+		Audio.play_civ(String(view.players[viewer].civ))
+	else:
+		var humans := _humans()
+		Audio.play_outcome(humans.is_empty() or humans.has(int(view.outcome.winner)))
 		if not _end_saved:
 			_end_saved = true
 			Session.autosave()
@@ -192,6 +197,9 @@ func submit_action(action: Dictionary) -> bool:
 	var cmd = action.command
 	if cmd is Dictionary and (cmd.has("BuildBuilding") or cmd.has("RepairBuilding") or cmd.has("FinishBuilding")):
 		var builder = board.unit_nodes.get(int(cmd.values()[0].builder_id))
+		var builder_unit = _view_unit(int(cmd.values()[0].builder_id))
+		if builder_unit != null:
+			Audio.unit_voice(builder_unit, "attack")
 		if builder:
 			builder.play_once(&"Build")
 	_after(r.events)
@@ -657,7 +665,8 @@ func _show_terrain(t: Vector2i) -> void:
 
 
 func _select(sel: Dictionary, t: Vector2i) -> void:
-	if sel != selection:
+	var fresh := sel != selection
+	if fresh:
 		_leave_unit()
 	selection = sel
 	build_choice = null
@@ -669,6 +678,10 @@ func _select(sel: Dictionary, t: Vector2i) -> void:
 		return view.visibility[int(t[1]) * int(terrain.width) + int(t[0])] != "B")
 	if not reach.is_empty():
 		board.flash(reach, MOVE_COLOR)
+	if fresh and sel.has("unit"):
+		var u = _view_unit(int(sel.unit))
+		if u != null and int(u.owner) == viewer and my_turn():
+			Audio.unit_voice(u, "select")
 
 
 ## Deselecting a unit that has moved ends its turn: moving and acting are one order
@@ -821,6 +834,8 @@ func _do_move(m: Dictionary) -> void:
 	board.set_vision(null)
 	board.set_highlights({})
 	var u = _view_unit(int(selection.unit))
+	if u != null:
+		Audio.unit_voice(u, "move")
 	ui_event.emit("moved", {"kind": u.kind if u else "", "to": [int(m.x), int(m.y)]})
 	if node == null:
 		_after(r.events)
@@ -841,6 +856,9 @@ func confirm_attack(a: Dictionary) -> void:
 		refresh()
 		return
 	ui_event.emit("submitted", command_info(a.command))
+	var attacker_unit = _view_unit(int(selection.unit))
+	if attacker_unit != null:
+		Audio.unit_voice(attacker_unit, "attack")
 	busy = true
 	var defender = board.unit_nodes.get(int(a.target.get("unit", -1)))
 	var attacker_pos: Vector2 = attacker.position if attacker else target_pos

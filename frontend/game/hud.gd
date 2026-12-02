@@ -1092,6 +1092,9 @@ func show_game_menu() -> void:
 	var keys := Ui.button("Controls (F1)")
 	keys.pressed.connect(show_controls)
 	v.add_child(keys)
+	v.add_child(HSeparator.new())
+	Audio.add_volume_sliders(v)
+	v.add_child(HSeparator.new())
 	if game.director != null:
 		game.director.add_menu_items(v)
 	var quit := Ui.button("Quit to Main Menu")

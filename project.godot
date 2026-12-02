@@ -19,6 +19,7 @@ config/icon="res://Assets/Icon.png"
 [autoload]
 
 Session="*res://frontend/session.gd"
+Audio="*res://frontend/audio.gd"
 
 [display]
 

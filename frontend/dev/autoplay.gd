@@ -6,6 +6,7 @@ extends Node
 ##       [--map_list]      with --menu: open the map list
 ##       [--starts=A,B,…]  with --menu: seat i chooses start position A, B, … (1-based; 0 random)
 ##       [--tutorial]      with --menu: open the Tutorial screen ([--glance]: Rules at a glance)
+##       [--settings]      with --menu: open the Settings popup
 ##       [--wait=SECONDS]  with --menu: wait first (the AIs play behind the menu); with
 ##                         [--players=N] the menu's player count, [--no_heroes] Heroes off
 ##       [--lesson=ID]     play tutorial lesson ID (e.g. 01_road) instead; [--silent] without
@@ -94,6 +95,9 @@ func _run() -> void:
 			await _frames(3)
 			if args.has("glance"):
 				menu.get_child(menu.get_child_count() - 1)._show_glance()
+		if args.has("settings"):
+			var menu = get_tree().current_scene
+			menu._open_settings(Button.new())
 		if args.has("players"):
 			var menu = get_tree().current_scene
 			menu.player_count.value = int(args.players)

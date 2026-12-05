@@ -278,6 +278,10 @@ func _ready() -> void:
 	var library := Ui.button("Great Library")
 	library.pressed.connect(func(): add_child(LibraryView.make()))
 	buttons.add_child(library)
+	var settings := Ui.button("Settings")
+	settings.tooltip_text = "Music and sound effects volume"
+	settings.pressed.connect(_open_settings.bind(settings))
+	buttons.add_child(settings)
 	var quit := Ui.button("Quit")
 	quit.pressed.connect(func(): get_tree().quit())
 	buttons.add_child(quit)
@@ -295,6 +299,30 @@ func _ready() -> void:
 		_open_tutorial()
 	else:
 		(func(): if start.is_inside_tree(): start.grab_focus()).call_deferred()
+
+
+## The volume sliders in a popup over the menu; a click outside it or Escape closes it.
+func _open_settings(button: Button) -> void:
+	var popup := PopupPanel.new()
+	var style := Ui.panel_style()
+	style.bg_color.a = 1.0
+	popup.add_theme_stylebox_override("panel", style)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(420, 0)
+	v.add_theme_constant_override("separation", 10)
+	v.add_child(Ui.heading("Settings"))
+	Audio.add_volume_sliders(v)
+	var done := Ui.button("Done")
+	done.pressed.connect(popup.hide)
+	v.add_child(done)
+	popup.add_child(v)
+	popup.popup_hide.connect(func():
+		popup.queue_free()
+		if button.is_inside_tree():
+			button.grab_focus())
+	add_child(popup)
+	popup.popup_centered()
+	done.grab_focus.call_deferred()
 
 
 func _open_tutorial() -> void:

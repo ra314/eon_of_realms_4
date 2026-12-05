@@ -264,6 +264,9 @@ pub struct Client {
     conn: Conn,
     pub client: MatchClient,
     pub lost: bool,
+    /// This player's move that they can still take back (`submit_move`): applied to the local
+    /// copy only, and sent to the host when kept, as a local match keeps it.
+    pending: Option<Command>,
 }
 
 impl Client {
@@ -310,6 +313,7 @@ impl Client {
                             conn,
                             client,
                             lost: false,
+                            pending: None,
                         },
                         session,
                     ));
@@ -338,6 +342,11 @@ impl Client {
             }
             // What arrived before the connection closed still counts.
             while let Some(m) = self.next(&mut polled) {
+                // The host's match moved on: a move still pending here would stand on a state
+                // the host does not have.
+                if !matches!(m, ServerMessage::Names { .. }) && self.pending.take().is_some() {
+                    session.undo_move();
+                }
                 self.apply(session, data, m, &mut polled);
             }
         }
@@ -345,9 +354,77 @@ impl Client {
         polled
     }
 
-    /// Sends this player's command and waits for the host's answer: the command's events, or
-    /// why it was refused.
+    /// Sends this player's command, after the move still pending, and waits for the host's
+    /// answer: the command's events, or why it was refused.
     pub fn submit(
+        &mut self,
+        session: &mut GameSession,
+        data: &GameData,
+        command: Command,
+    ) -> Result<Vec<GameEvent>, String> {
+        let mut events = self.keep_move(session, data)?;
+        events.extend(self.send(session, data, command)?);
+        Ok(events)
+    }
+
+    /// This player's `MoveUnit`, which they can take back with `undo_move` until their next
+    /// command, as in a local match (`GameSession::submit_move`): it is played on the local copy
+    /// alone until kept. A move kept at once (an ambush, a Ruin, a pickup) goes to the host.
+    pub fn submit_move(
+        &mut self,
+        session: &mut GameSession,
+        data: &GameData,
+        command: Command,
+    ) -> Result<Vec<GameEvent>, String> {
+        if !matches!(command, Command::MoveUnit { .. }) {
+            return self.submit(session, data, command);
+        }
+        if self.lost {
+            return Err("the connection to the host is lost".into());
+        }
+        let mut events = self.keep_move(session, data)?;
+        self.client
+            .submit(session, data, command.clone())
+            .map_err(|e| e.to_string())?;
+        let before = session.state.clone();
+        let logged = session.log.entries.len();
+        let moved = session
+            .submit_move(data, command.clone())
+            .map_err(|e| e.to_string())?;
+        if session.undoable_move().is_some() {
+            self.pending = Some(command);
+            events.extend(moved);
+            return Ok(events);
+        }
+        session.state = before;
+        session.log.entries.truncate(logged);
+        events.extend(self.send(session, data, command)?);
+        Ok(events)
+    }
+
+    /// Takes back the pending move. Returns whether there was one.
+    pub fn undo_move(&mut self, session: &mut GameSession) -> bool {
+        self.pending = None;
+        session.undo_move()
+    }
+
+    /// Keeps the pending move: the host plays it, and its events (what it uncovered) come back.
+    pub fn keep_move(
+        &mut self,
+        session: &mut GameSession,
+        data: &GameData,
+    ) -> Result<Vec<GameEvent>, String> {
+        let Some(command) = self.pending.take() else {
+            return Ok(Vec::new());
+        };
+        if !session.undo_move() {
+            return Ok(Vec::new());
+        }
+        self.send(session, data, command)
+    }
+
+    /// Sends a command and waits for the host's answer.
+    fn send(
         &mut self,
         session: &mut GameSession,
         data: &GameData,

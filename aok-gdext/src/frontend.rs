@@ -370,7 +370,7 @@ impl Frontend {
     }
 
     /// A player's move, which they can take back with `undo_move` until their next command
-    /// (`GameSession::submit_move`). A client's move goes to the host at once, so it is final.
+    /// (`GameSession::submit_move`). A client's move stays on this machine until kept.
     pub fn submit_move(&mut self, command: Command) -> Result<Vec<GameEvent>, String> {
         self.submit_with(command, true)
     }
@@ -379,7 +379,11 @@ impl Frontend {
         #[cfg(not(target_family = "wasm"))]
         match self.net.as_mut() {
             Some(crate::online::Net::Client(c)) => {
-                return c.submit(&mut self.session, &self.data, command);
+                return if undoable {
+                    c.submit_move(&mut self.session, &self.data, command)
+                } else {
+                    c.submit(&mut self.session, &self.data, command)
+                };
             }
             Some(crate::online::Net::Host(h)) if h.server.is_remote_turn(&self.session) => {
                 return Err(CommandError::NotYourTurn.to_string());
@@ -466,15 +470,23 @@ impl Frontend {
     }
 
     pub fn undo_move(&mut self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(crate::online::Net::Client(c)) = self.net.as_mut() {
+            return c.undo_move(&mut self.session);
+        }
         self.session.undo_move()
     }
 
     /// Keeps the pending move without ending the unit's turn (`GameSession::keep_move`), so
     /// that its player sees around its new tile and can act from there.
-    pub fn keep_move(&mut self) -> Vec<GameEvent> {
+    pub fn keep_move(&mut self) -> Result<Vec<GameEvent>, String> {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(crate::online::Net::Client(c)) = self.net.as_mut() {
+            return c.keep_move(&mut self.session, &self.data);
+        }
         let events = self.session.keep_move(&self.data);
         self.broadcast();
-        events
+        Ok(events)
     }
 
     /// The unit of the pending move and how its team sees its new tile, when not `Visible`: the
@@ -1949,6 +1961,7 @@ while line := f.readline():
             let mut f = Frontend::join_online(data, "127.0.0.1", "Guest").unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             let mut names = None;
+            let mut undone = 0;
             while f.session.state.round_number <= LAST {
                 assert!(std::time::Instant::now() < deadline, "timed out");
                 if let Some(n) = f.net_poll().and_then(|p| p.names) {
@@ -1959,9 +1972,23 @@ while line := f.readline():
                     continue;
                 }
                 for c in turn(&f, 3) {
-                    f.submit(c).unwrap();
+                    if !matches!(c, Command::MoveUnit { .. }) {
+                        f.submit(c).unwrap();
+                        continue;
+                    }
+                    // A guest takes a move back as at home; the one left pending is kept
+                    // by EndTurn.
+                    let before = state_hash(&f.session.state);
+                    f.submit_move(c.clone()).unwrap();
+                    if f.session.undoable_move().is_some() {
+                        assert!(f.undo_move());
+                        assert_eq!(state_hash(&f.session.state), before);
+                        undone += 1;
+                        f.submit_move(c).unwrap();
+                    }
                 }
             }
+            assert!(undone > 0);
             (state_hash(&f.session.state), names)
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -2358,7 +2385,7 @@ while line := f.readline():
         );
 
         // Kept: the tile is seen, the move is final, and the unit can still act.
-        f.keep_move();
+        f.keep_move().unwrap();
         assert_eq!(f.session.undoable_move(), None);
         let view = f.view(PlayerId(0));
         assert_eq!(&view["visibility"].as_str().unwrap()[i..=i], "V");

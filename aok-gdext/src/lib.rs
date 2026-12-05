@@ -236,10 +236,14 @@ impl GameEngine {
         let Some(f) = self.inner.as_mut() else {
             return err_json("no match");
         };
-        let events = f.keep_move();
-        let out = ok_json(events_json(&events));
-        self.emit(&events);
-        out
+        match f.keep_move() {
+            Ok(events) => {
+                let out = ok_json(events_json(&events));
+                self.emit(&events);
+                out
+            }
+            Err(e) => err_json(&e),
+        }
     }
 
     /// The seats of the save `save_bytes`, read without opening it: `{"ok": bool, "error":

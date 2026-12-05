@@ -745,16 +745,19 @@ impl Frontend {
             return Value::Null;
         }
         let rec = &d.units[&u.kind];
-        // The tiles the unit sees from where it stands, for the viewer's own team only: its
-        // sight spreads by terrain, so for anyone else it would show terrain they have not seen.
+        // The tiles the unit sees from where it stands. For another team's unit, only the tiles
+        // the viewer has explored: the rest would show terrain they have never seen.
         // Not from a pending move, which reveals nothing until kept.
+        let viewer_map = &s.visibility[&s.team_of(viewer)];
         let vision = u
             .pos
-            .filter(|_| own_team)
             .filter(|_| self.session.undoable_move() != Some(id))
             .map(|p| {
                 let seen: Vec<TilePos> = sight_tiles(s, d, p, unit_sight(s, d, u, true))
                     .into_iter()
+                    .filter(|&t| {
+                        own_team || viewer_map.get(&s.map, t) != VisibilityState::Blackmap
+                    })
                     .collect();
                 tiles_json(&seen)
             });
@@ -2193,13 +2196,25 @@ while line := f.readline():
         let tile = f.session.state.map.index(pos);
         f.session.state.visibility.get_mut(&team).unwrap().tiles[tile] = VisibilityState::FogOfWar;
         assert_eq!(f.unit_actions(enemy, PlayerId(0)), Value::Null);
-        // In sight: its stats and how far it reaches, but no orders and no vision.
-        f.session.state.visibility.get_mut(&team).unwrap().tiles[tile] = VisibilityState::Visible;
+        // In sight, on an explored map: its stats, how far it reaches and what it sees, but no
+        // orders.
+        let saved = f.session.state.visibility[&team].clone();
+        let explore = |f: &mut Frontend, state: VisibilityState| {
+            let tiles = &mut f.session.state.visibility.get_mut(&team).unwrap().tiles;
+            tiles.iter_mut().for_each(|t| *t = state);
+            tiles[tile] = VisibilityState::Visible;
+        };
+        explore(&mut f, VisibilityState::FogOfWar);
         let acts = f.unit_actions(enemy, PlayerId(0));
         assert!(!acts["range"].as_array().unwrap().is_empty(), "{acts}");
         assert!(acts.get("moves").is_none());
-        assert_eq!(acts["info"]["vision"], Value::Null);
-        // The active player's own unit, looked at by another player: no orders, no vision.
+        assert!(acts["info"]["vision"].as_array().unwrap().len() > 1, "{acts}");
+        // Its vision leaves out the tiles the viewer has never seen.
+        explore(&mut f, VisibilityState::Blackmap);
+        let acts = f.unit_actions(enemy, PlayerId(0));
+        assert_eq!(acts["info"]["vision"], json!([[pos.x, pos.y]]), "{acts}");
+        f.session.state.visibility.insert(team, saved);
+        // The active player's own unit, looked at by another player: no orders.
         let own = f
             .session
             .state
@@ -2217,7 +2232,6 @@ while line := f.readline():
         let theirs = f.unit_actions(own, other);
         if theirs != Value::Null {
             assert!(theirs.get("moves").is_none(), "{theirs}");
-            assert_eq!(theirs["info"]["vision"], Value::Null);
         }
     }
 

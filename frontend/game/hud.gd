@@ -476,7 +476,7 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 		["Health", int(u.hp)], ["Attack", int(u.atk)], ["Defense", _stat_or_unknown(u.def)],
 		["Range", int(u.range)], ["Speed", int(u.speed)], ["Sight", _stat_or_unknown(u.sight),
 			"Sight: how far the unit sees. Each tile it looks into costs sight points by its terrain (forests, swamps and mountains block more), so the area is not a circle; hills and mountains under the unit add to it."
-			+ ("\n\nThe dashed outline on the map marks the tiles it sees from here." if u.get("vision") is Array else "")],
+			+ ("\n\nThe dashed outline on the map marks the tiles it sees from here (only those you have explored)." if u.get("vision") is Array else "")],
 	])
 	if int(u.ribbons) > 0 or int(u.get("battles", 0)) > 0:
 		_ribbons(u)

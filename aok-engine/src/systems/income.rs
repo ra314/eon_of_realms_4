@@ -116,7 +116,7 @@ pub fn calculate_turn_income(state: &GameState, data: &GameData, player: PlayerI
     }
     let bonus = i64::from(
         state.config.player_configs[player.index()]
-            .ai_cheats
+            .effective_ai_cheats()
             .income_bonus,
     );
     if bonus != 0 {
@@ -160,7 +160,7 @@ pub fn unit_cap(state: &GameState, player: PlayerId, income: &TurnIncome) -> u32
     let total = i64::from(income.food) + i64::from(income.gold);
     let cheat = i64::from(
         state.config.player_configs[player.index()]
-            .ai_cheats
+            .effective_ai_cheats()
             .unit_cap_bonus,
     );
     (UNIT_CAP_MIN + (total - 600) / 125 + cheat).clamp(UNIT_CAP_MIN, max) as u32

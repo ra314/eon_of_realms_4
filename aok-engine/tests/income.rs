@@ -6,7 +6,7 @@ mod common;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::{CivId, TechId};
 use aok_engine::state::game_state::SetupError;
-use aok_engine::state::{AiCheats, GameState};
+use aok_engine::state::{AiCheats, AiPersonality, Difficulty, GameState};
 use aok_engine::systems::income::{TurnIncome, calculate_turn_income, unit_cap};
 use common::*;
 
@@ -165,6 +165,34 @@ fn ai_cheats_add_to_income_and_the_unit_cap() {
     };
     assert_eq!(unit_cap(&f.state, P1, &rich), 7 + 11 - 5);
     assert_eq!(unit_cap(&f.state, P1, &TurnIncome::default()), 7);
+}
+
+#[test]
+fn ds_ports_get_the_roms_cheats_on_top() {
+    let mut cfg = config(&[CivId::Franks, CivId::Britons]);
+    cfg.player_configs[1].is_ai = true;
+    cfg.player_configs[1].personality = Some(AiPersonality::DsAttila);
+    cfg.player_configs[1].difficulty = Some(Difficulty::Hard);
+    cfg.player_configs[1].ai_cheats = AiCheats {
+        income_bonus: 100,
+        unit_cap_bonus: 2,
+    };
+    let mut f = Fixture::with_config(MAP, cfg);
+    f.building(BuildingKind::TownCenter, P1, 1, 2);
+    // The ROM's Hard file adds +20 income and +3 unit cap to the setup's +100 / +2.
+    assert_eq!(income(&f, P1), (145, 150));
+    let rich = TurnIncome {
+        food: 1000,
+        gold: 1000,
+        sources: Vec::new(),
+    };
+    assert_eq!(unit_cap(&f.state, P1, &rich), 7 + 11 + 5);
+    // Easy adds nothing; this game's own personalities never get them.
+    f.state.config.player_configs[1].difficulty = Some(Difficulty::Easy);
+    assert_eq!(income(&f, P1), (125, 130));
+    f.state.config.player_configs[1].personality = Some(AiPersonality::Attila);
+    f.state.config.player_configs[1].difficulty = Some(Difficulty::Hard);
+    assert_eq!(income(&f, P1), (125, 130));
 }
 
 #[test]

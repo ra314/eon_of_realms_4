@@ -1178,6 +1178,8 @@ Three difficulties (Easy, Medium, Hard) × three personalities:
 | Turtle      | Defensive; fortifies before engaging        |
 | Ave         | Balanced aggression and economy             |
 
+The match setup also offers the **original DS AIs** (Attila, Ave, Turtle; this game's own three are listed as Attila-Eon, Ave-Eon, Turtle-Eon). They are ported from the ROM's AI code and data (aok-engine/src/ai/ds; ROM Findings/AI.md), with the same three difficulties. Like the original they read the whole game state (fog of war does not hide anything from them, except where the ROM itself checks exploration: relics, rebuild flags and resource sites), and they always get the ROM's own cheats for their difficulty (Easy none, Medium +10 income and +1 unit cap, Hard +20 and +3), on top of any cheats set in the match setup. The rest of this section is about this game's own AI.
+
 The AI is built for strength, not to imitate the original's AI (DIVERGENCE §18 #26). Difficulty changes how widely and how cleanly it searches, and how diligently it runs its economy, never the rules (ARCHITECTURE.md §14.8). Each seat is set to Human or AI (Easy, Medium, Hard) with a personality in the match setup.
 
 - **Same rules as a human.** The AI issues ordinary commands, one at a time, through the same validation.

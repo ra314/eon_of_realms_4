@@ -409,14 +409,19 @@ pub fn parse_map(s: &str) -> Result<MapChoice, String> {
     Ok(MapChoice::Random { style, side })
 }
 
-/// Parses `attila:hard`, `turtle`, `ave:easy:franks`.
+/// Parses `attila:hard`, `turtle`, `ave:easy:franks`. This game's own AIs are `attila`,
+/// `turtle`, `ave` (or `attila-eon`, ...) and `boomer`; the DS ports are `attila-ds`,
+/// `turtle-ds` and `ave-ds`.
 pub fn parse_seat(s: &str, default_civ: CivId) -> Result<Seat, String> {
     let mut parts = s.split(':');
     let personality = match parts.next().unwrap_or("").to_ascii_lowercase().as_str() {
-        "attila" => AiPersonality::Attila,
-        "turtle" => AiPersonality::Turtle,
-        "ave" => AiPersonality::Ave,
+        "attila" | "attila-eon" => AiPersonality::Attila,
+        "turtle" | "turtle-eon" => AiPersonality::Turtle,
+        "ave" | "ave-eon" => AiPersonality::Ave,
         "boomer" => AiPersonality::Boomer,
+        "attila-ds" => AiPersonality::DsAttila,
+        "turtle-ds" => AiPersonality::DsTurtle,
+        "ave-ds" => AiPersonality::DsAve,
         other => return Err(format!("unknown personality {other}")),
     };
     let difficulty = match parts.next().map(|d| d.to_ascii_lowercase()) {
@@ -484,6 +489,53 @@ mod tests {
             for (i, s) in r.per_seat.iter().enumerate() {
                 assert!(s.buildings > 0, "{map}: seat {i} built nothing");
             }
+        }
+    }
+
+    /// The DS ports (`ai::ds`): full-length matches against each other and this game's AIs; the
+    /// engine must accept every command, no turn may stall, and a match must replay the same.
+    #[test]
+    fn ds_ai_matches_run_clean_and_replay() {
+        let data = data();
+        let ai = AiData::shipped();
+        let maps = concat!(env!("CARGO_MANIFEST_DIR"), "/../Maps");
+        let specs = [
+            ("arabia", "attila-ds:hard", "ave:medium"),
+            ("random:continental:30", "ave-ds:medium", "turtle-ds:easy"),
+            ("random:highlands:30", "turtle-ds:hard", "attila-ds:easy"),
+        ];
+        for (seed, (map, a, b)) in (1..).zip(specs) {
+            let spec = MatchSpec {
+                seed,
+                map: parse_map(map).unwrap(),
+                seats: seats(a, b),
+                max_rounds: 60,
+                starting_age: Age::Dark,
+                victory: VictoryCondition::Conquest,
+                trace: false,
+                options: MatchOptions::default(),
+            };
+            let m = load_map(&spec, maps, &data).unwrap();
+            let r = play_match(&spec, &m, &data, &ai);
+            assert!(r.failures.is_empty(), "{map} {a} vs {b}: {:#?}", r.failures);
+            for (i, s) in r.per_seat.iter().enumerate() {
+                assert!(
+                    s.buildings > 0 || s.defeated_round.is_some(),
+                    "{map}: seat {i} built nothing"
+                );
+            }
+            let again = play_match(&spec, &m, &data, &ai);
+            let key = |r: &MatchReport| {
+                r.per_seat
+                    .iter()
+                    .map(|s| (s.score, s.units, s.commands))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                key(&r),
+                key(&again),
+                "{map} {a} vs {b} did not replay the same"
+            );
         }
     }
 

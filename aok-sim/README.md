@@ -7,6 +7,8 @@
 
 ## What `tune` does
 
+`play` seats are `PERSONALITY[:DIFFICULTY[:CIV]]`. This game's AIs are `attila`, `turtle`, `ave` (also written `attila-eon`, ...) and `boomer`; the original DS AIs ported from the ROM are `attila-ds`, `turtle-ds` and `ave-ds` (`aok-engine/src/ai/ds`, `Design Docs/ROM Findings/AI.md`). `tune` does not apply to the DS ports: they have no weights file.
+
 The AI's behaviour is set by hand-written numbers in `aok-engine/data/ai/personalities.ron`. For each personality (Attila, Turtle, Ave) there are:
 
 - `eval`: 25 feature weights the tactics use to score a position (own army, enemy army, income, danger, scouting, ...).

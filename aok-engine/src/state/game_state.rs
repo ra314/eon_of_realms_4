@@ -177,6 +177,35 @@ pub struct AiCheats {
     pub unit_cap_bonus: i16,
 }
 
+impl AiCheats {
+    /// The cheats the ROM's AI posts for itself at each difficulty (`SetAICheatsCommand` with
+    /// personality keys 17e99d5d and 433ea1c2; Design Docs/ROM Findings/AI.md §2).
+    pub fn rom(difficulty: Difficulty) -> Self {
+        let (income_bonus, unit_cap_bonus) = match difficulty {
+            Difficulty::Easy => (0, 0),
+            Difficulty::Medium => (10, 1),
+            Difficulty::Hard => (20, 3),
+        };
+        Self {
+            income_bonus,
+            unit_cap_bonus,
+        }
+    }
+}
+
+impl PlayerConfig {
+    /// The cheats in force: the match setup's, plus the ROM's own for a DS port.
+    pub fn effective_ai_cheats(&self) -> AiCheats {
+        let mut c = self.ai_cheats;
+        if self.is_ai && self.personality.is_some_and(AiPersonality::is_ds) {
+            let rom = AiCheats::rom(self.difficulty.unwrap_or(Difficulty::Medium));
+            c.income_bonus = c.income_bonus.saturating_add(rom.income_bonus);
+            c.unit_cap_bonus = c.unit_cap_bonus.saturating_add(rom.unit_cap_bonus);
+        }
+        c
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AiPersonality {
     Attila,
@@ -185,6 +214,20 @@ pub enum AiPersonality {
     /// Grows its economy first and far (more Villagers, Town Centers and resource sites);
     /// an economic sparring partner for the RL model (aok-rl/PLAN-superhuman.md).
     Boomer,
+    /// The original DS AIs, ported from the ROM (`ai::ds`; Design Docs/ROM Findings/AI.md).
+    /// Attila: aggressive, loves a good battle.
+    DsAttila,
+    /// Ave: no particular strengths or weaknesses.
+    DsAve,
+    /// Turtle: docile and defensive, but not weak.
+    DsTurtle,
+}
+
+impl AiPersonality {
+    /// The DS ports, as opposed to this game's own scripted AIs.
+    pub fn is_ds(self) -> bool {
+        matches!(self, Self::DsAttila | Self::DsAve | Self::DsTurtle)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

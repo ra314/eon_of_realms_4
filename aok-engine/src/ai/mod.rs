@@ -6,6 +6,7 @@
 //! through phases: Age Up, research and trading; each unit's move and action; training.
 
 mod belief;
+mod ds;
 mod economy;
 mod eval;
 mod features;
@@ -55,6 +56,8 @@ pub struct AiPlayer {
     turn: Option<Turn>,
     /// A mission's scripted or dormant seat plays by its script instead.
     script: Option<scripted::Scripted>,
+    /// A DS personality plays by the ported ROM AI instead.
+    ds: Option<ds::DsAi>,
 }
 
 /// Why the engine refused a command the AI chose.
@@ -99,7 +102,13 @@ impl AiPlayer {
         difficulty: Difficulty,
         ai: &AiData,
     ) -> Self {
-        let weights = ai.personalities[&personality].clone();
+        // The DS ports have no weights of their own; the default ones fill the unused fields.
+        let weights_key = if personality.is_ds() {
+            AiPersonality::Ave
+        } else {
+            personality
+        };
+        let weights = ai.personalities[&weights_key].clone();
         let eval = Box::new(LinearEvaluator::new(&weights.eval));
         Self {
             player,
@@ -112,6 +121,7 @@ impl AiPlayer {
             blocked_sites: BTreeSet::new(),
             turn: None,
             script: None,
+            ds: ds::DsAi::new(player, match_id, personality, difficulty),
         }
     }
 
@@ -154,6 +164,10 @@ impl AiPlayer {
         }
         if let Some(script) = self.script.as_mut() {
             return script.next_command(state, data, self.player);
+        }
+        if let Some(ds) = self.ds.as_mut() {
+            // Like the ROM's AI, the DS port reads the whole state, fog or not.
+            return ds.next_command(state, data);
         }
         self.memory.observe(state, data, self.player);
         if self

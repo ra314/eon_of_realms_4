@@ -301,10 +301,13 @@ fn choose<T: Copy>(items: &[T], pick: &mut PrngState) -> T {
 
 fn personality(s: &str) -> Result<AiPersonality, String> {
     match s.to_ascii_lowercase().as_str() {
-        "attila" => Ok(AiPersonality::Attila),
-        "turtle" => Ok(AiPersonality::Turtle),
-        "ave" => Ok(AiPersonality::Ave),
+        "attila" | "attila-eon" => Ok(AiPersonality::Attila),
+        "turtle" | "turtle-eon" => Ok(AiPersonality::Turtle),
+        "ave" | "ave-eon" => Ok(AiPersonality::Ave),
         "boomer" => Ok(AiPersonality::Boomer),
+        "attila-ds" => Ok(AiPersonality::DsAttila),
+        "turtle-ds" => Ok(AiPersonality::DsTurtle),
+        "ave-ds" => Ok(AiPersonality::DsAve),
         other => Err(format!("unknown personality {other}")),
     }
 }

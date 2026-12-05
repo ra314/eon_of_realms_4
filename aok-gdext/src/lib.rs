@@ -242,6 +242,41 @@ impl GameEngine {
         out
     }
 
+    /// The seats of the save `save_bytes`, read without opening it: `{"ok": bool, "error":
+    /// String, "players": [PlayerConfig]}` (civ, is_ai, personality, difficulty, team, ...).
+    #[func]
+    fn save_seats(&self, save_bytes: PackedByteArray) -> GString {
+        match Frontend::save_seats(save_bytes.as_slice()) {
+            Ok(players) => gstr(json!({"ok": true, "error": null, "players": players})),
+            Err(e) => err_json(&e),
+        }
+    }
+
+    /// Sets who plays `player` from now on: the scripted AI as `personality` ("Ave", "DsTurtle",
+    /// ...) at `difficulty` ("Easy", "Medium", "Hard"), or no AI when `personality` is empty.
+    /// The rules keep the match's own seats (`Frontend::set_seat_ai`). Call before serving
+    /// Claude, RL or online seats. Returns `{"ok": bool, "error": String}`.
+    #[func]
+    fn set_seat_ai(&mut self, player: i64, personality: GString, difficulty: GString) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        let ai = if personality.is_empty() {
+            None
+        } else {
+            let p = serde_json::from_value(Value::String(personality.to_string()));
+            let d = serde_json::from_value(Value::String(difficulty.to_string()));
+            match (p, d) {
+                (Ok(p), Ok(d)) => Some((p, d)),
+                _ => return err_json(&format!("no AI {personality} at {difficulty}")),
+            }
+        };
+        match f.set_seat_ai(PlayerId(player.clamp(0, 255) as u8), ai) {
+            Ok(()) => ok_json(Value::Array(Vec::new())),
+            Err(e) => err_json(&e),
+        }
+    }
+
     /// Whether an AI seat is to act now (ARCHITECTURE.md §14.2).
     #[func]
     fn is_ai_turn(&self) -> bool {

@@ -404,12 +404,15 @@ func _show_map(text: String) -> void:
 
 ## Seat controllers: a person, the AI at a difficulty (REQUIREMENTS.md §13.3), Claude, or a
 ## person on another machine.
-const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"], ["Claude", null], ["Online player", null]]
+## Each entry's second field is the AI difficulty, null for every entry that is not the AI.
+const CONTROLLERS := [["Human", null], ["Online player", null], ["AI Easy", "Easy"], ["AI Medium", "Medium"], ["AI Hard", "Hard"], ["Claude", null]]
+## The CONTROLLERS entry for a seat played on another machine, which joins this match online.
+const ONLINE := 1
+## The CONTROLLERS entry a new AI seat starts on.
+const AI_MEDIUM := 3
 ## The CONTROLLERS entry for a seat Claude plays through Claude Code (ARCHITECTURE.md §14.13): a
 ## human seat to the engine, served to Claude Code while the match runs.
-const CLAUDE := 4
-## The CONTROLLERS entry for a seat played on another machine, which joins this match online.
-const ONLINE := 5
+const CLAUDE := 5
 ## This game's own AIs carry the "-Eon" suffix; the plain names are the original DS AIs ported
 ## from the ROM (aok-engine/src/ai/ds). New entries go at the end: saved setups store the index.
 const PERSONALITIES := [["Ave-Eon (balanced)", "Ave"], ["Attila-Eon (aggressive)", "Attila"], ["Turtle-Eon (defensive)", "Turtle"], ["Boomer (economic)", "Boomer"], ["Ave (DS original)", "DsAve"], ["Attila (DS original)", "DsAttila"], ["Turtle (DS original)", "DsTurtle"]]
@@ -453,8 +456,8 @@ func _rebuild_players(keep_starts := true) -> void:
 		controller.set_item_tooltip(ONLINE, LibraryView.wrap_text(
 			"A person on another computer plays this seat. Starting the match hosts it online: they choose Join Online Game and enter this computer's address."))
 		_add_rl_models(controller, i)
-		var was: int = old[i][2] if i < old.size() else (0 if i == 0 else 2)
-		controller.select(was if was < controller.item_count else 2)
+		var was: int = old[i][2] if i < old.size() else (0 if i == 0 else AI_MEDIUM)
+		controller.select(was if was < controller.item_count else AI_MEDIUM)
 		row.add_child(controller)
 		var personality := _options(PERSONALITIES, old[i][3] if i < old.size() else 0)
 		row.add_child(personality)
@@ -567,8 +570,12 @@ func _add_rl_models(controller: OptionButton, seat: int) -> void:
 
 
 ## Whether controller item `k` is the scripted AI (not a person, Claude or a checkpoint).
+static func is_ai(k: int) -> bool:
+	return k < CONTROLLERS.size() and CONTROLLERS[k][1] != null
+
+
 func _is_ai(k: int) -> bool:
-	return k > 0 and k < CLAUDE
+	return is_ai(k)
 
 
 func _options(items: Array, selected: int) -> OptionButton:

@@ -22,8 +22,8 @@ use aok_engine::query;
 use aok_engine::replay::{ActionLog, GameSession};
 use aok_engine::serial;
 use aok_engine::state::{
-    AttackTarget, BuildingId, GameState, MatchConfig, PendingKind, PlayerId, UnitId,
-    VisibilityState,
+    AiPersonality, AttackTarget, BuildingId, Difficulty, GameState, MatchConfig, PendingKind,
+    PlayerConfig, PlayerId, UnitId, VisibilityState,
 };
 use aok_engine::systems::building::{
     TRADE_RECEIVE, WALL_COST, WALL_DEF_PCT, WALL_MAX_LEVEL, building_cap, demolition, trade_price,
@@ -115,6 +115,67 @@ impl Frontend {
         }
     }
 
+    /// The seats of a save, read without opening it: the match's own `PlayerConfig`s.
+    pub fn save_seats(bytes: &[u8]) -> Result<Vec<PlayerConfig>, String> {
+        let log: ActionLog = serial::decode(bytes).map_err(|e| e.to_string())?;
+        Ok(log.seed_state.config.player_configs)
+    }
+
+    /// Who plays `player` from now on: the scripted AI as `ai` (personality, difficulty), or no
+    /// AI (`None`: a person, Claude, a checkpoint or an online player). Only the seat's controller
+    /// changes; the rules keep the match's own `is_ai`, so the log replays as it was played (the
+    /// seat's AI cheats stay with it, and "no human left" still counts the match's human seats).
+    /// Call before serving Claude, RL or online seats, which need a seat with no AI.
+    pub fn set_seat_ai(
+        &mut self,
+        player: PlayerId,
+        ai: Option<(AiPersonality, Difficulty)>,
+    ) -> Result<(), String> {
+        let s = &self.session.state;
+        let Some(pc) = s.config.player_configs.get(player.index()) else {
+            return Err(format!("there is no Player {}", player.0 + 1));
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(self.net, Some(crate::online::Net::Client(_))) {
+            return Err("the host chooses who plays each seat".into());
+        }
+        match ai {
+            None => {
+                self.ai.remove(&player);
+            }
+            // The match's own AI for the seat keeps its mission script, if any.
+            Some((p, d))
+                if pc.is_ai
+                    && pc.personality.unwrap_or(AiPersonality::Ave) == p
+                    && pc.difficulty.unwrap_or(Difficulty::Medium) == d =>
+            {
+                if let Some(a) = AiPlayer::for_seat(s, player, &AI) {
+                    self.ai.insert(player, a);
+                }
+            }
+            Some((p, d)) => {
+                let a = AiPlayer::new(player, s.config.match_id, p, d, &AI);
+                self.ai.insert(player, a);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the scripted AI plays `player` here. A client is told the match's own seats.
+    pub fn is_ai_seat(&self, player: PlayerId) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(self.net, Some(crate::online::Net::Client(_))) {
+            return self
+                .session
+                .state
+                .config
+                .player_configs
+                .get(player.index())
+                .is_some_and(|pc| pc.is_ai);
+        }
+        self.ai.contains_key(&player)
+    }
+
     /// Whether the player to act now is an AI or an RL seat.
     pub fn is_ai_turn(&self) -> bool {
         let s = &self.session.state;
@@ -147,7 +208,7 @@ impl Frontend {
         for spec in specs {
             match s.config.player_configs.get(usize::from(spec.player)) {
                 None => return Err(format!("no player {}", spec.player)),
-                Some(c) if c.is_ai => {
+                Some(_) if self.ai.contains_key(&PlayerId(spec.player)) => {
                     return Err(format!("player {} is an AI seat", spec.player));
                 }
                 Some(_) => {}
@@ -242,7 +303,7 @@ impl Frontend {
         let s = &self.session.state;
         for p in seats {
             match s.config.player_configs.get(p.index()) {
-                Some(pc) if !pc.is_ai => {}
+                Some(_) if !self.ai.contains_key(p) => {}
                 Some(_) => return Err(format!("Player {} is an AI seat", p.0 + 1)),
                 None => return Err(format!("there is no Player {}", p.0 + 1)),
             }
@@ -350,7 +411,7 @@ impl Frontend {
         let s = &self.session.state;
         for p in seats {
             match s.config.player_configs.get(p.index()) {
-                Some(pc) if !pc.is_ai => {}
+                Some(_) if !self.ai.contains_key(p) => {}
                 Some(_) => return Err(format!("Player {} is an AI seat", p.0 + 1)),
                 None => return Err(format!("there is no Player {}", p.0 + 1)),
             }
@@ -500,7 +561,7 @@ impl Frontend {
                     "civ_name": pretty(p.civ.as_str()),
                     "age": p.age,
                     "team": s.config.player_configs[p.id.index()].team,
-                    "is_ai": p.is_ai,
+                    "is_ai": self.is_ai_seat(p.id),
                     "defeated": p.defeated_round.is_some(),
                     "food": own.then_some(p.food),
                     "gold": own.then_some(p.gold),
@@ -1558,6 +1619,49 @@ while line := f.readline():
         assert!(played > 10, "only {played} commands played");
         f.rl = None; // stops the sidecar
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A save loaded with its seats swapped: the person takes the AI's seat and the AI theirs.
+    /// The rules keep the match's own seats, so the swapped match saves and loads again.
+    #[test]
+    fn loaded_seats_can_change_hands() {
+        let data = Arc::new(GameData::load_test());
+        let text = std::fs::read_to_string("../Maps/arabia.txt").unwrap();
+        let mut cfg = config();
+        cfg.player_configs[1].is_ai = true;
+        cfg.player_configs[1].personality = Some(AiPersonality::Turtle);
+        cfg.player_configs[1].difficulty = Some(Difficulty::Hard);
+        let f = Frontend::new_match(data.clone(), cfg, "arabia", &text)
+            .unwrap()
+            .0;
+        let bytes = f.save();
+        let seats = Frontend::save_seats(&bytes).unwrap();
+        assert_eq!(seats.iter().map(|p| p.is_ai).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(seats[1].personality, Some(AiPersonality::Turtle));
+
+        let mut f = Frontend::load(data.clone(), &bytes).unwrap();
+        f.set_seat_ai(PlayerId(1), None).unwrap();
+        f.set_seat_ai(PlayerId(0), Some((AiPersonality::DsAve, Difficulty::Easy)))
+            .unwrap();
+        assert!(f.set_seat_ai(PlayerId(5), None).is_err());
+        assert!(f.is_ai_seat(PlayerId(0)) && !f.is_ai_seat(PlayerId(1)));
+        // The view says who plays each seat now; the rules, who did when the match began.
+        let view = f.view(PlayerId(1));
+        assert_eq!(view["players"][0]["is_ai"], true);
+        assert_eq!(view["players"][1]["is_ai"], false);
+        assert!(f.session.state.player(PlayerId(1)).is_ai);
+        for _ in 0..3 {
+            let mut steps = 0;
+            while f.is_ai_turn() {
+                assert_eq!(f.session.state.active_player, PlayerId(0));
+                f.ai_step().expect("an AI turn");
+                steps += 1;
+                assert!(steps < 5_000, "the AI never ended its turn");
+            }
+            assert_eq!(f.session.state.active_player, PlayerId(1));
+            f.submit(Command::EndTurn).unwrap();
+        }
+        assert!(Frontend::load(data, &f.save()).is_ok());
     }
 
     /// A human (seat 0) against an AI (seat 1): each human `EndTurn` hands the turn to the AI,

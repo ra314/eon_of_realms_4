@@ -13,6 +13,7 @@ const MAPS_DIR := "res://Maps"
 ## time a turn passes), `day_DDD_pP` (kept at the end of each turn: day DDD, player P) and the
 ## player's own saves, `saved_dayDDD_<time>`. Each save has its seat files beside it.
 const SAVES_DIR := "user://saves"
+const LoadSeatsDialog := preload("res://frontend/menu/load_seats_dialog.gd")
 const LATEST := "latest"
 const PROFILE_PATH := "user://profile.json"
 const LESSONS_DIR := "res://frontend/tutorial/lessons"
@@ -45,6 +46,11 @@ var rl_models: Array = []
 ## The seats RL checkpoints play: [{player, model, max_rounds}] (`model` indexes `rl_models`;
 ## `max_rounds` is the model's round limit on this match's map). A save keeps them beside it.
 var rl_seats: Array = []
+## Seats played otherwise than the match began, chosen when loading a save: [{player,
+## personality, difficulty}], `personality` null for no AI (a person, Claude, a checkpoint or an
+## online player), else the scripted AI that now plays it. The rules keep the match's own seats
+## (`GameEngine.set_seat_ai`). A save keeps them beside it (`.control.json`).
+var seat_control: Array = []
 ## Each player's nickname, by player index ("" or missing for none). Not part of the game
 ## state: a save keeps them beside it (`.names.json`), and online the host shares them.
 var player_names: Array = []
@@ -141,6 +147,7 @@ func start_match(config: Dictionary, id: String, text := "", claude := [], rl :=
 	map_id = id
 	claude_seats = claude.duplicate()
 	rl_seats = rl.duplicate(true)
+	seat_control = []
 	_clear_online()
 	online_seats = online.duplicate()
 	player_names = names.map(clean_name)
@@ -243,6 +250,7 @@ func start_lesson(id: String, advisor := true) -> String:
 	map_id = found.map
 	claude_seats = []
 	rl_seats = []
+	seat_control = []
 	_clear_online()
 	player_names = []
 	game_dir = ""
@@ -384,8 +392,9 @@ func player_actions() -> Dictionary:
 	return JSON.parse_string(engine.get_player_actions())
 
 
-## Fills `popup` with the saved games, each a submenu of its saves; choosing one loads it, and
-## `on_error` gets the error if that fails. Returns false when there are no saves.
+## Fills `popup` with the saved games, each a submenu of its saves; choosing one asks who plays
+## each seat (LoadSeatsDialog), then loads it, and `on_error` gets the error if that fails.
+## Returns false when there are no saves.
 func fill_load_menu(popup: PopupMenu, on_error: Callable) -> bool:
 	for c in popup.get_children():
 		if c is PopupMenu:
@@ -398,13 +407,40 @@ func fill_load_menu(popup: PopupMenu, on_error: Callable) -> bool:
 		sub.max_size = Vector2i(16384, 600)
 		for i in g.saves.size():
 			sub.add_item(str(g.saves[i].label), i)
-		sub.id_pressed.connect(func(i):
-			var err := load_save(g, g.saves[i])
-			if err != "":
-				on_error.call(err))
+		sub.id_pressed.connect(func(i): choose_seats_and_load(g, g.saves[i], on_error))
 		popup.add_submenu_node_item(str(g.title), sub)
 	popup.max_size = Vector2i(16384, 600)
 	return not games.is_empty()
+
+
+## Asks who plays each seat of `save` (of `game`, entries of `list_games`), as it was saved to
+## begin with, then loads it with those seats. `on_error` gets the error if that fails.
+func choose_seats_and_load(game: Dictionary, save: Dictionary, on_error: Callable) -> void:
+	var seats := saved_seats(save.path)
+	if seats.has("error"):
+		on_error.call(seats.error)
+		return
+	var dialog := LoadSeatsDialog.make(game, save, seats, func(chosen: Dictionary):
+		var err := load_save(game, save, chosen)
+		if err != "":
+			on_error.call(err))
+	get_tree().current_scene.add_child(dialog)
+	dialog.popup_centered()
+
+
+## The seats of the save at `path` as it was saved: {players: [PlayerConfig], claude, online,
+## rl: [{player, model, max_rounds}], control, names}, or {error}.
+func saved_seats(path: String) -> Dictionary:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return {"error": "cannot read %s" % path}
+	var r: Dictionary = JSON.parse_string(engine.save_seats(bytes))
+	if not r.ok:
+		return {"error": str(r.error)}
+	var base := path.trim_suffix(".aok")
+	return {"players": r.players, "claude": _claude_seats_of(base),
+		"online": _seats_beside(base, ".online.json"), "rl": _rl_seats_of(base).seats,
+		"control": _control_of(base), "names": names_beside(base)}
 
 
 ## Saves the match in its folder as the player's own save. Returns "" or the error.
@@ -451,7 +487,7 @@ func _new_game_dir(map: String, from := "") -> String:
 	if f != null:
 		var meta := {"map": map, "started": Time.get_datetime_string_from_system(false, true)}
 		if from != "":
-			meta["from"] = from
+			meta["from"] = _without_from(from)
 		f.store_string(JSON.stringify(meta, "\t"))
 	return unique
 
@@ -474,6 +510,7 @@ func _write_save(dir: String, slot: String) -> String:
 		if c != null:
 			c.store_string(JSON.stringify(claude_seats))
 	_write_seats("%s/%s.online.json" % [dir, slot], online_seats)
+	_write_seats("%s/%s.control.json" % [dir, slot], seat_control)
 	_write_seats("%s/%s.names.json" % [dir, slot],
 		player_names if player_names.any(func(n): return n != "") else [])
 	var rl_path := "%s/%s.rl.json" % [dir, slot]
@@ -491,7 +528,7 @@ func _write_save(dir: String, slot: String) -> String:
 	return ""
 
 
-## Player indices `seats` in the file `path`, or no file when there are none.
+## `seats` (player indices or seat entries) in the file `path`, or no file when there are none.
 func _write_seats(path: String, seats: Array) -> void:
 	if seats.is_empty():
 		if FileAccess.file_exists(path):
@@ -516,7 +553,7 @@ func list_games() -> Array:
 		var title := "%s · %s" % [map.capitalize() if map != "" else "Game",
 			str(meta.get("started", "")).left(16)]
 		if meta.has("from"):
-			title += " (from %s)" % str(meta.from)
+			title += " (from %s)" % _without_from(str(meta.from))
 		out.append({"dir": dir, "title": title, "map": map, "saves": saves,
 			"time": saves.map(func(x): return x.time).max()})
 	out.sort_custom(func(a, b): return a.time > b.time)
@@ -556,6 +593,12 @@ func _save_label(slot: String, path: String) -> String:
 	return slot
 
 
+## A game's title without what it carried on from: a game loaded from an earlier point of a
+## game that was itself carried on names only that game, not the whole chain.
+static func _without_from(title: String) -> String:
+	return title.get_slice(" (from ", 0)
+
+
 func _game_meta(dir: String) -> Dictionary:
 	var path := dir + "/game.json"
 	if not FileAccess.file_exists(path):
@@ -566,8 +609,10 @@ func _game_meta(dir: String) -> Dictionary:
 
 ## Loads `save` of `game` (entries of `list_games`) as the live match. LATEST carries on in the
 ## game's folder; an earlier point starts a new folder, with the turn saves up to that point,
-## so the game's later saves are kept. Returns "" or the error.
-func load_save(game: Dictionary, save: Dictionary) -> String:
+## so the game's later saves are kept. `seats` ({claude, online, rl, control}, as
+## `choose_seats_and_load` chose them) says who plays each seat; empty, as saved. Returns "" or
+## the error.
+func load_save(game: Dictionary, save: Dictionary, seats := {}) -> String:
 	var bytes := FileAccess.get_file_as_bytes(save.path)
 	if bytes.is_empty():
 		return "cannot read %s" % save.path
@@ -582,7 +627,7 @@ func load_save(game: Dictionary, save: Dictionary) -> String:
 				else x.time <= save.time
 			if x.slot.begins_with("day_") and before:
 				_copy_save(x.path.trim_suffix(".aok"), dir)
-	return _load_bytes(bytes, base, map, dir)
+	return _load_bytes(bytes, base, map, dir, seats)
 
 
 ## Copies the save at `base` and its seat files into `dir`.
@@ -602,6 +647,21 @@ func _map_for_file(path: String) -> String:
 ## The Claude seats (player indices) kept beside the save at `base` (its path without .aok).
 func _claude_seats_of(base: String) -> Array:
 	return _seats_beside(base, ".claude.json")
+
+
+## The seats played otherwise than the match began (`seat_control`), kept beside the save at
+## `base`.
+func _control_of(base: String) -> Array:
+	var path := base + ".control.json"
+	var out := []
+	if FileAccess.file_exists(path):
+		var c = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if c is Array:
+			for e in c:
+				if e is Dictionary and e.has("player"):
+					out.append({"player": int(e.player), "personality": e.get("personality"),
+						"difficulty": e.get("difficulty")})
+	return out
 
 
 ## The nicknames kept beside the save at `base` (by player index), if any.
@@ -660,9 +720,10 @@ func _rl_seats_of(base: String) -> Dictionary:
 	return {"seats": out, "saved": saved}
 
 
-## Loads a save's log as the live match, with the seats kept beside `base`, and opens it.
-## `dir`: the game folder it carries on in.
-func _load_bytes(bytes: PackedByteArray, base: String, map: String, dir: String) -> String:
+## Loads a save's log as the live match, with the seats kept beside `base` (or `seats`, when
+## given: {claude, online, rl, control}), and opens it. `dir`: the game folder it carries on in.
+func _load_bytes(bytes: PackedByteArray, base: String, map: String, dir: String,
+		seats := {}) -> String:
 	var r: Dictionary = JSON.parse_string(engine.load_match(bytes))
 	if not r.ok:
 		return r.error
@@ -672,11 +733,18 @@ func _load_bytes(bytes: PackedByteArray, base: String, map: String, dir: String)
 	game_dir = dir
 	autosaving = true
 	_mark_turn()
-	claude_seats = _claude_seats_of(base)
-	rl_seats = _rl_seats_of(base).seats
+	claude_seats = seats.get("claude", _claude_seats_of(base))
+	rl_seats = seats.get("rl", _rl_seats_of(base).seats)
+	seat_control = seats.get("control", _control_of(base))
 	_clear_online()
-	online_seats = _seats_beside(base, ".online.json")
+	online_seats = seats.get("online", _seats_beside(base, ".online.json"))
 	player_names = names_beside(base)
+	for c in seat_control:
+		var ai = c.get("personality")
+		var s: Dictionary = JSON.parse_string(engine.set_seat_ai(int(c.player),
+			"" if ai == null else str(ai), str(c.get("difficulty", "Medium"))))
+		if not s.ok:
+			return str(s.error)
 	var err := _host_claude()
 	if err == "":
 		err = _host_rl()
@@ -713,6 +781,9 @@ func open_replay(path: String, title := "") -> String:
 		seats[int(p)] = "Claude"
 	for p in _seats_beside(base, ".online.json"):
 		seats[int(p)] = "Online"
+	for c in _control_of(base):
+		if not seats.has(c.player):
+			seats[c.player] = "Human" if c.personality == null else "AI"
 	replay = {"path": path, "base": base,
 		"name": title if title != "" else path.get_file().get_basename(),
 		"map": _map_for_file(path),
@@ -744,6 +815,7 @@ func goto_menu() -> void:
 	engine.net_stop()
 	claude_seats = []
 	rl_seats = []
+	seat_control = []
 	_clear_online()
 	player_names = []
 	lesson = {}
@@ -790,6 +862,7 @@ func join_online(address: String, name := "") -> String:
 	map_id = ""
 	claude_seats = []
 	rl_seats = []
+	seat_control = []
 	_clear_online()
 	net_player = int(r.player)
 	player_names = []

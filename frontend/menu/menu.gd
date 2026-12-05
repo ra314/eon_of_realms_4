@@ -410,7 +410,9 @@ const CONTROLLERS := [["Human", null], ["AI Easy", "Easy"], ["AI Medium", "Mediu
 const CLAUDE := 4
 ## The CONTROLLERS entry for a seat played on another machine, which joins this match online.
 const ONLINE := 5
-const PERSONALITIES := [["Ave (balanced)", "Ave"], ["Attila (aggressive)", "Attila"], ["Turtle (defensive)", "Turtle"], ["Boomer (economic)", "Boomer"]]
+## This game's own AIs carry the "-Eon" suffix; the plain names are the original DS AIs ported
+## from the ROM (aok-engine/src/ai/ds). New entries go at the end: saved setups store the index.
+const PERSONALITIES := [["Ave-Eon (balanced)", "Ave"], ["Attila-Eon (aggressive)", "Attila"], ["Turtle-Eon (defensive)", "Turtle"], ["Boomer (economic)", "Boomer"], ["Ave (DS original)", "DsAve"], ["Attila (DS original)", "DsAttila"], ["Turtle (DS original)", "DsTurtle"]]
 ## AI cheat presets: [label, income bonus, unit cap bonus] (REQUIREMENTS.md §13.3).
 const CHEATS := [["No cheats", 0, 0], ["Cheats: mild", 50, 2], ["Cheats: strong", 150, 5], ["Cheats: brutal", 300, 10]]
 

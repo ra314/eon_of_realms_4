@@ -279,7 +279,7 @@ func _ready() -> void:
 	library.pressed.connect(func(): add_child(LibraryView.make()))
 	buttons.add_child(library)
 	var settings := Ui.button("Settings")
-	settings.tooltip_text = "Music and sound effects volume"
+	settings.tooltip_text = "Music and sound effects volume, and how fast computer players' turns play out"
 	settings.pressed.connect(_open_settings.bind(settings))
 	buttons.add_child(settings)
 	var quit := Ui.button("Quit")
@@ -312,6 +312,15 @@ func _open_settings(button: Button) -> void:
 	v.add_theme_constant_override("separation", 10)
 	v.add_child(Ui.heading("Settings"))
 	Audio.add_volume_sliders(v)
+	var speed_row := HBoxContainer.new()
+	speed_row.add_theme_constant_override("separation", 12)
+	var speed_label := Ui.label("AI turns", 16)
+	speed_label.custom_minimum_size = Vector2(130, 0)
+	speed_row.add_child(speed_label)
+	var speed := Session.ai_speed_option()
+	speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speed_row.add_child(speed)
+	v.add_child(speed_row)
 	var done := Ui.button("Done")
 	done.pressed.connect(popup.hide)
 	v.add_child(done)

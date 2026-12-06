@@ -1,7 +1,8 @@
 extends Node
 ## The match screen: renders the engine's view for the player whose turn it is, turns clicks into
 ## the commands the engine offers, and passes the turn between hotseat players. AI seats play
-## their turns one command per frame, seen through the last human player's eyes; Claude seats
+## their turns one command per frame, seen through the last human player's eyes, holding after
+## each command that player can see for as long as the chosen AI speed says (or until Next); Claude seats
 ## play theirs through Claude Code, whose requests are served every frame. Online, seats played on
 ## other machines are waited for in the same way, and their commands arrive every frame.
 
@@ -43,6 +44,12 @@ var viewer := 0
 var busy := false
 ## True while an AI seat plays its turn.
 var ai_running := false
+## Seconds left to hold after the AI's last command the viewer saw (Session.AI_SPEEDS).
+var _ai_wait := 0.0
+## Step mode: the AI's last seen command waits for Next.
+var _ai_hold := false
+## Finish Turn: the rest of this AI turn plays at once.
+var _ai_finishing := false
 ## True while a Claude seat plays its turn (ARCHITECTURE.md §14.13).
 var claude_running := false
 ## True while a seat played on another machine has its turn (ARCHITECTURE.md §12).
@@ -302,8 +309,12 @@ func after_dialog(events: Array) -> void:
 
 func _start_ai() -> void:
 	ai_running = true
+	_ai_wait = 0.0
+	_ai_hold = false
+	_ai_finishing = false
 	_clear_selection()
 	refresh()
+	hud.update_ai_bar(true)
 	hud.show_toast("%s is playing" % player_name(Session.engine.active_player()))
 
 
@@ -329,8 +340,15 @@ func _process(delta: float) -> void:
 		_poll_claude()
 	if Session.is_online() and not busy:
 		_poll_net()
-	if not ai_running or busy:
+	if not ai_running or busy or _ai_hold:
 		return
+	if _ai_wait > 0.0:
+		_ai_wait -= delta
+		return
+	var hold: float = Session.AI_SPEEDS[Session.ai_speed()][1]
+	if _ai_finishing:
+		hold = 0.0
+	var before := {} if hold == 0.0 else Session.view(viewer)
 	var r := Session.ai_step()
 	if r.get("failure") != null:
 		# The RL sidecar failed: its seats are now played by hand.
@@ -338,10 +356,159 @@ func _process(delta: float) -> void:
 		hud.show_toast(str(r.failure), true)
 	if r.ended or not Session.engine.is_ai_turn():
 		ai_running = false
+		_ai_hold = false
+		hud.update_ai_bar(false)
 		_turn_passed()
 		return
-	if not r.events.is_empty():
-		_after(r.events)
+	if hold == 0.0:
+		if not r.events.is_empty():
+			_after(r.events)
+		return
+	var after := Session.view(viewer)
+	if _ai_seen(before) == _ai_seen(after):
+		# Nothing the viewer can see changed (research, or a move in the fog): straight on.
+		if not r.events.is_empty():
+			_after(r.events)
+		return
+	busy = true
+	await _show_ai_command(r.get("command"), before, after)
+	busy = false
+	_after(r.events)
+	if not ai_running:
+		return
+	if hold < 0.0 and not _ai_finishing:
+		_ai_hold = true
+		hud.update_ai_bar(true, true)
+	else:
+		_ai_wait = hold
+
+
+## What of the board the viewer sees: the units and buildings in sight, where they are and
+## their HP. An AI command that leaves it the same is not held for.
+func _ai_seen(v: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for u in v.units:
+		parts.append("u%d:%d,%d,%d,%d" % [int(u.id), int(u.x), int(u.y), int(u.hp), int(u.owner)])
+	for b in v.buildings:
+		parts.append("b%d:%d,%d" % [int(b.id), int(b.get("hp", 0)), int(b.get("owner", -1))])
+	return ",".join(parts)
+
+
+## Plays an AI command on the board as a player's would look: a move walks its path, an
+## attack strikes (and the counter-strike, when the attacker lost HP). `before` and `after`:
+## the viewer's view either side of it. The camera follows the action when it is off screen.
+func _show_ai_command(cmd, before: Dictionary, after: Dictionary) -> void:
+	if not cmd is Dictionary or cmd.is_empty():
+		return
+	var kind: String = cmd.keys()[0]
+	var c = cmd[kind]
+	if kind == "MoveUnit":
+		var id := int(c.unit_id)
+		var path: Array = []
+		for p in c.path:
+			path.append([int(p.x), int(p.y)])
+		if path.is_empty():
+			return
+		var node: Node2D = board.unit_nodes.get(id)
+		if node == null:
+			# Came out of the fog: look where it stands.
+			if _find_by_id(after.units, id) != null:
+				_follow(Vector2(path[-1][0], path[-1][1]) * T)
+			return
+		# Only a path the viewer sees all of is walked; otherwise the unit just moves.
+		for p in path:
+			if _seen_in(before, p) or _seen_in(after, p):
+				continue
+			return
+		_follow(Vector2(path[-1][0], path[-1][1]) * T)
+		var done := [false]
+		node.walk(path, func(): done[0] = true)
+		while not done[0]:
+			await get_tree().process_frame
+	elif kind == "Attack":
+		var attacker_unit = _find_by_id(before.units, int(c.attacker_id))
+		var target_id := -1
+		var target_before = null
+		var target_after = null
+		if c.target.has("Unit"):
+			target_id = int(c.target.Unit)
+			target_before = _find_by_id(before.units, target_id)
+			target_after = _find_by_id(after.units, target_id)
+		elif c.target.has("Building"):
+			target_before = _find_by_id(before.buildings, int(c.target.Building))
+			target_after = _find_by_id(after.buildings, int(c.target.Building))
+		if attacker_unit == null and target_before == null:
+			return
+		var attacker: Node2D = board.unit_nodes.get(int(c.attacker_id))
+		var defender: Node2D = board.unit_nodes.get(target_id)
+		var attacker_pos := Vector2(attacker_unit.x, attacker_unit.y) * T if attacker_unit != null else Vector2.ZERO
+		var target_pos := Vector2(target_before.x, target_before.y) * T if target_before != null else attacker_pos
+		if attacker_unit == null:
+			attacker_pos = target_pos
+		_follow(target_pos)
+		var attacker_after = _find_by_id(after.units, int(c.attacker_id))
+		var attacker_loss := 0
+		if attacker_unit != null:
+			attacker_loss = (int(attacker_after.hp) if attacker_after != null else 0) - int(attacker_unit.hp)
+		var defender_loss := 0
+		if target_before != null:
+			defender_loss = (int(target_after.hp) if target_after != null else 0) - int(target_before.hp)
+		var length := _strike(attacker, attacker, target_pos, attacker_pos, 0, defender_loss)
+		if attacker_loss != 0:
+			await get_tree().create_timer(COUNTER_DELAY).timeout
+			length = maxf(length - COUNTER_DELAY, _strike(defender, attacker, target_pos, attacker_pos, attacker_loss, 0))
+		await get_tree().create_timer(maxf(length, 0.45)).timeout
+	else:
+		# Anything else (training, building, healing, …): look where it happened.
+		for u in after.units:
+			if _find_by_id(before.units, int(u.id)) == null:
+				_follow(Vector2(u.x, u.y) * T)
+				return
+
+
+func _find_by_id(list: Array, id: int):
+	for e in list:
+		if int(e.id) == id:
+			return e
+	return null
+
+
+func _seen_in(v: Dictionary, p: Array) -> bool:
+	var w := int(terrain.width)
+	var i := int(p[1]) * w + int(p[0])
+	return i >= 0 and i < String(v.visibility).length() and String(v.visibility)[i] == "V"
+
+
+## Pans the camera to `world` if it is off screen (or near the edge).
+func _follow(world: Vector2) -> void:
+	var size := get_viewport().get_visible_rect().size / camera.zoom
+	var view_rect := Rect2(camera.get_screen_center_position() - size / 2, size).grow(-T)
+	if not view_rect.has_point(world + Vector2(T, T) / 2):
+		camera.focus(world)
+
+
+## Step mode's Next: the AI plays on to its next command the viewer can see.
+func ai_next() -> void:
+	if not _ai_hold:
+		return
+	_ai_hold = false
+	hud.update_ai_bar(true)
+
+
+## Finish Turn: the rest of the AI's turn plays at once.
+func ai_finish() -> void:
+	_ai_finishing = true
+	_ai_hold = false
+	_ai_wait = 0.0
+	hud.update_ai_bar(true, false, true)
+
+
+## The AI bar's speed changed: out of Step mode, a held command goes on.
+func ai_speed_changed() -> void:
+	if Session.AI_SPEEDS[Session.ai_speed()][1] >= 0.0:
+		_ai_hold = false
+	_ai_wait = minf(_ai_wait, Session.AI_SPEEDS[Session.ai_speed()][1])
+	hud.update_ai_bar(ai_running, _ai_hold, _ai_finishing)
 
 
 func _poll_claude() -> void:
@@ -470,6 +637,12 @@ func _focus_on_own() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if hud.overlay != null:
+		return
+	# Step mode: Space / Enter plays the AI's next command.
+	if _ai_hold and not _dialog_open() and (event.is_action_pressed("map_select") \
+			or event.is_action_pressed("ui_accept")):
+		get_viewport().set_input_as_handled()
+		ai_next()
 		return
 	# A mission script's line is open: answer it first (the camera rig still pans and zooms).
 	if _dialog_open() and (event is InputEventMouseButton or event is InputEventKey \

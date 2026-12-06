@@ -367,6 +367,34 @@ func ai_step() -> Dictionary:
 	return JSON.parse_string(engine.ai_step())
 
 
+## How an AI seat's turn plays out on screen: [name, seconds to hold after each command the
+## viewer can see]. Instant plays one command a frame without animation; Step (-1) waits for
+## the player to ask for the next one.
+const AI_SPEEDS := [["Instant", 0.0], ["Fast", 0.15], ["Normal", 0.5], ["Slow", 1.2], ["Step", -1.0]]
+const AI_SPEED_DEFAULT := 1
+
+
+## The chosen AI playback speed: an index into AI_SPEEDS, kept in the profile.
+func ai_speed() -> int:
+	return clampi(int(profile.get("ai_speed", AI_SPEED_DEFAULT)), 0, AI_SPEEDS.size() - 1)
+
+
+func set_ai_speed(i: int) -> void:
+	profile.ai_speed = clampi(i, 0, AI_SPEEDS.size() - 1)
+	save_profile()
+
+
+## An option list of the AI playback speeds, showing and setting the chosen one.
+func ai_speed_option() -> OptionButton:
+	var o := OptionButton.new()
+	for sp in AI_SPEEDS:
+		o.add_item(sp[0])
+	o.select(ai_speed())
+	o.tooltip_text = "How fast computer players' turns play out. Step: one move or attack at a time; press Next (Space) for the next."
+	o.item_selected.connect(set_ai_speed)
+	return o
+
+
 func view(viewer: int) -> Dictionary:
 	return JSON.parse_string(engine.get_view(viewer))
 

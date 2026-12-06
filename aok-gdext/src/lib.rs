@@ -289,9 +289,10 @@ impl GameEngine {
 
     /// Plays one command of the AI or RL seat whose turn it is; call once per frame while
     /// `is_ai_turn`. Returns `{"ok": bool, "error": String, "events": [...], "ended": bool,
-    /// "failure": String}`: `ok` is false when the engine refused the command (the AI moves on),
-    /// `ended` once it ended its turn, `failure` when the RL sidecar failed (its seats are then
-    /// played by hand). An RL seat whose policy is still thinking returns no events.
+    /// "failure": String, "command": Command}`: `ok` is false when the engine refused the command
+    /// (the AI moves on), `ended` once it ended its turn, `failure` when the RL sidecar failed
+    /// (its seats are then played by hand), `command` what it played (null while an RL seat's
+    /// policy is still thinking, which returns no events).
     #[func]
     fn ai_step(&mut self) -> GString {
         let Some(step) = self.inner.as_mut().and_then(Frontend::ai_step) else {
@@ -306,6 +307,7 @@ impl GameEngine {
             "events": events_json(&step.events),
             "ended": ended,
             "failure": step.failure,
+            "command": step.command,
         }))
     }
 

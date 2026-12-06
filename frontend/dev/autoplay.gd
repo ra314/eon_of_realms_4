@@ -29,6 +29,9 @@ extends Node
 ##                         offered action, then end the turn
 ##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
 ##                         turns play through the game screen as in a match
+##       [--ai_speed=NAME] the AI turns' playback speed (Instant, Fast, Normal, Slow, Step) for
+##                         this run only; in Step mode each hold is answered with Next, and
+##                         [--stop_at_hold=N] stops at the Nth hold instead (for a screenshot)
 ##       [--options=fire,walls,wrap,garrison,convert]  switch on optional rules
 ##       [--online]        host the match online with seat 2 an online player; prints
 ##                         "HOSTING" (at the engine's fixed port)
@@ -49,6 +52,8 @@ extends Node
 ## Exits with code 1 if any engine call failed.
 
 var args := {}
+## Step mode's holds so far (--ai_speed=Step).
+var _holds := 0
 var failures := 0
 var rng := RandomNumberGenerator.new()
 
@@ -58,6 +63,11 @@ func _ready() -> void:
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else ""
 	rng.seed = int(args.get("seed", "1"))
+	if args.has("ai_speed"):
+		# This run only: the profile on disk keeps the player's choice.
+		for i in Session.AI_SPEEDS.size():
+			if Session.AI_SPEEDS[i][0] == args.ai_speed:
+				Session.profile.ai_speed = i
 	_run.call_deferred()
 
 
@@ -366,6 +376,12 @@ func _play_turn(game) -> void:
 func _wait_others(game, remote := true) -> void:
 	var until := Time.get_ticks_msec() + 120000
 	while (game.ai_running or (remote and game.remote_running)) and Time.get_ticks_msec() < until:
+		if game._ai_hold:
+			_holds += 1
+			print("AI hold %d" % _holds)
+			if _holds == int(args.get("stop_at_hold", "0")):
+				return
+			game.ai_next()
 		await _frames(1)
 	if game.ai_running:
 		_fail("the AI did not finish its turn")

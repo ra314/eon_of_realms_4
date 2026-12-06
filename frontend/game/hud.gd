@@ -49,6 +49,11 @@ var objectives_box: VBoxContainer
 var task_label: Label
 var objectives_open := true
 var _last_mission = null
+## While a computer player has its turn: its playback speed, and in Step mode Next.
+var ai_bar: PanelContainer
+var ai_speed_option: OptionButton
+var ai_next_button: Button
+var ai_finish_button: Button
 
 
 func _ready() -> void:
@@ -67,6 +72,54 @@ func _ready() -> void:
 	add_child(toast)
 	status = _banner(96, Color("9ec9ff"))
 	speech = _banner(126, Color("ffe7a0"))
+	_build_ai_bar()
+
+
+## Top right, below the top bar, while a computer player has its turn: how fast it plays, and
+## in Step mode Next (Space / Enter) for its next move or attack. Finish Turn plays the rest of
+## its turn at once.
+func _build_ai_bar() -> void:
+	ai_bar = PanelContainer.new()
+	ai_bar.add_theme_stylebox_override("panel", Ui.panel_style())
+	ai_bar.anchor_left = 1.0
+	ai_bar.anchor_right = 1.0
+	ai_bar.offset_right = -12
+	ai_bar.offset_left = -12
+	ai_bar.offset_top = 76
+	ai_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	ai_bar.visible = false
+	add_child(ai_bar)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	ai_bar.add_child(h)
+	h.add_child(Ui.label("AI speed", 16))
+	ai_speed_option = Session.ai_speed_option()
+	ai_speed_option.focus_mode = Control.FOCUS_NONE
+	ai_speed_option.item_selected.connect(func(_i): game.ai_speed_changed())
+	h.add_child(ai_speed_option)
+	ai_next_button = Ui.button("Next ▸")
+	ai_next_button.focus_mode = Control.FOCUS_NONE
+	ai_next_button.tooltip_text = "Play the computer player's next move or attack (Space / Enter)"
+	ai_next_button.pressed.connect(func(): game.ai_next())
+	h.add_child(ai_next_button)
+	ai_finish_button = Ui.button("Finish Turn")
+	ai_finish_button.focus_mode = Control.FOCUS_NONE
+	ai_finish_button.tooltip_text = "Play the rest of the computer player's turn at once"
+	ai_finish_button.pressed.connect(func(): game.ai_finish())
+	h.add_child(ai_finish_button)
+
+
+## Shows the AI bar (or hides it, `on` false); `waiting`: Step mode is waiting for Next.
+func update_ai_bar(on: bool, waiting := false, finishing := false) -> void:
+	ai_bar.visible = on
+	if not on:
+		return
+	var speed := Session.ai_speed()
+	ai_speed_option.select(speed)
+	var step: bool = Session.AI_SPEEDS[speed][1] < 0.0
+	ai_next_button.visible = step and not finishing
+	ai_next_button.disabled = not waiting
+	ai_finish_button.visible = speed != 0 and not finishing
 
 
 ## A centred line of text below the top bar.

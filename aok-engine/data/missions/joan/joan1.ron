@@ -34,7 +34,7 @@
         ),
         (
             civ: "BRITONS",
-            controller: Script,
+            controller: Ai(personality: DsAttila, difficulty: Easy),
             team: 2,
             resources: Some((food: 0, gold: 0)),
             age: Some(Dark),

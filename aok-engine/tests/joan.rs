@@ -90,3 +90,99 @@ fn every_mission_starts_and_talks() {
         println!("== {}\n{}", m.id, play.log.join("\n"));
     }
 }
+
+/// The enemy seats are DS AIs (Attila Easy) that carry out the script's orders: in mission 2 the
+/// script sets its men on Joan's party and they attack, and the enemy keeps fighting after.
+#[test]
+fn enemy_attacks() {
+    let mut play = Play::start("joan2");
+    let mut attacks = 0;
+    for _ in 0..6 {
+        for _ in 0..4000 {
+            if play.state.outcome.is_some() {
+                break;
+            }
+            if play.state.mission.script.dialog.is_some() {
+                assert!(play.cmd(Command::ScriptReply { yes: false }));
+                continue;
+            }
+            let p = play.state.active_player;
+            let Some(ai) = play.ai.get_mut(&p) else {
+                break;
+            };
+            let c = ai.next_command(&play.state, &DATA);
+            if apply_command(&mut play.state, &DATA, &c).is_err() {
+                ai.refused(&play.state, &DATA, &c);
+            } else if matches!(c, Command::Attack { .. }) {
+                attacks += 1;
+            }
+        }
+        if play.state.outcome.is_some() {
+            break;
+        }
+        play.cmd(Command::EndTurn);
+    }
+    assert!(attacks >= 4, "the enemy attacked {attacks} times in 6 days");
+}
+
+/// After a load the enemy AI catches up on the log (`ai::catch_up`), dialogue replies included,
+/// and plays on as it would have.
+#[test]
+fn a_loaded_mission_plays_on_as_before() {
+    let m = mission::lesson("joan5").unwrap();
+    let (state, _) = setup_match(m.match_config(1), &map_for(&m), &DATA).unwrap();
+    let mut session = aok_engine::replay::GameSession::new(state, None);
+    let seats = |s: &aok_engine::state::GameState| -> BTreeMap<PlayerId, AiPlayer> {
+        (0..s.players.len())
+            .map(|i| PlayerId(i as u8))
+            .filter_map(|p| AiPlayer::for_seat(s, p, &AI).map(|a| (p, a)))
+            .collect()
+    };
+    let mut live = seats(&session.state);
+    // The person answers every line and ends each turn; the enemy plays 8 days.
+    while session.state.round_number < 8 && session.state.outcome.is_none() {
+        let c = if session.state.mission.script.dialog.is_some() {
+            Command::ScriptReply { yes: false }
+        } else if let Some(ai) = live.get_mut(&session.state.active_player) {
+            ai.next_command(&session.state, &DATA)
+        } else {
+            Command::EndTurn
+        };
+        if session.submit(&DATA, c.clone()).is_err()
+            && let Some(ai) = live.get_mut(&session.state.active_player)
+        {
+            ai.refused(&session.state, &DATA, &c);
+        }
+    }
+    let mut loaded = seats(&session.state);
+    assert!(aok_engine::ai::catch_up(&mut loaded, &session.log, &DATA).is_empty());
+    let (mut a, mut b) = (session.state.clone(), session.state);
+    for i in 0..1500 {
+        if a.outcome.is_some() {
+            break;
+        }
+        let x;
+        let y;
+        if a.mission.script.dialog.is_some() {
+            x = Command::ScriptReply { yes: false };
+            y = x.clone();
+        } else if let (Some(p), Some(q)) = (live.get_mut(&a.active_player), loaded.get_mut(&b.active_player)) {
+            x = p.next_command(&a, &DATA);
+            y = q.next_command(&b, &DATA);
+        } else {
+            x = Command::EndTurn;
+            y = Command::EndTurn;
+        }
+        assert_eq!(x, y, "command {i} after the load");
+        if apply_command(&mut a, &DATA, &x).is_err() {
+            if let Some(p) = live.get_mut(&a.active_player) {
+                p.refused(&a, &DATA, &x);
+            }
+            if let Some(q) = loaded.get_mut(&b.active_player) {
+                q.refused(&b, &DATA, &y);
+            }
+        } else {
+            apply_command(&mut b, &DATA, &y).unwrap();
+        }
+    }
+}

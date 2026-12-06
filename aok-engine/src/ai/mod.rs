@@ -94,6 +94,57 @@ struct Turn {
     military_left: u32,
 }
 
+/// After a load, plays the DS AIs in `ais` alongside the match's log, as the frontend plays them
+/// (`next_command`, and `refused` for a command the engine refuses), so each rebuilds the memory
+/// it had: its villager projects, battle groups and their targets, enemy sightings (the ROM saves
+/// these, `TacticalManager::Load`). The DS AI is deterministic, so it chooses again exactly the
+/// commands it chose then. A seat whose logged commands its AI does not choose (another controller
+/// had it for a while) stops being followed and is returned: give it a fresh AI.
+pub fn catch_up(
+    ais: &mut std::collections::BTreeMap<PlayerId, AiPlayer>,
+    log: &crate::replay::ActionLog,
+    data: &GameData,
+) -> Vec<PlayerId> {
+    /// More refusals than any turn makes: past this the AI is not the one that played.
+    const MAX_TRIES: usize = 10_000;
+    let mut following: BTreeSet<PlayerId> = ais
+        .iter()
+        .filter(|(_, a)| a.ds.is_some())
+        .map(|(p, _)| *p)
+        .collect();
+    let mut lost = Vec::new();
+    let mut state = log.seed_state.clone();
+    for entry in &log.entries {
+        let p = entry.player;
+        // A dialogue reply is the person's, whoever's turn it is.
+        if following.contains(&p)
+            && !matches!(entry.command, Command::ScriptReply { .. })
+            && let Some(ai) = ais.get_mut(&p)
+        {
+            let mut matched = false;
+            for _ in 0..MAX_TRIES {
+                let c = ai.next_command(&state, data);
+                if c == entry.command {
+                    matched = true;
+                    break;
+                }
+                if validate_command(&state, data, &c).is_ok() {
+                    break;
+                }
+                ai.refused(&state, data, &c);
+            }
+            if !matched {
+                following.remove(&p);
+                lost.push(p);
+            }
+        }
+        if crate::mutation::apply_command(&mut state, data, &entry.command).is_err() {
+            break;
+        }
+    }
+    lost
+}
+
 impl AiPlayer {
     pub fn new(
         player: PlayerId,
@@ -166,7 +217,8 @@ impl AiPlayer {
             return script.next_command(state, data, self.player);
         }
         if let Some(ds) = self.ds.as_mut() {
-            // Like the ROM's AI, the DS port reads the whole state, fog or not.
+            // Like the ROM's AI, the DS port reads the whole state for its economy; its army
+            // knows only the enemies it sees, except at Hard.
             return ds.next_command(state, data);
         }
         self.memory.observe(state, data, self.player);

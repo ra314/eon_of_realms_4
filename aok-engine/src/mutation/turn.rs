@@ -126,6 +126,7 @@ pub fn end_turn(state: &mut GameState, data: &GameData, events: &mut Vec<GameEve
     state.players[player.index()].turn_cost_mods.clear();
     refresh_markets(state, data, player);
     update_score(state, data, player, state.round_number);
+    script::release_movers(state, player);
     events.push(GameEvent::TurnEnded { player_id: player });
 
     let n = state.players.len();

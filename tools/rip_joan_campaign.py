@@ -102,8 +102,8 @@ PRIMS = {
     0x020c70bc: ('Lose', 0, {}),
     0x020c6e9c: ('AiMove', 3, {}),
     0x020c6ad0: ('AiAttack', 2, {}),
-    0x020c6620: ('AiAttackTagged', 2, {}),
-    0x020c6348: ('AiMoveTagged', 2, {}),
+    0x020c6620: ('AiGuard', 2, {}),
+    0x020c6348: ('AiGuardPoint', 2, {}),
     0x020c6068: ('AiBuild', 3, {1: 'building'}),
     0x020c5588: ('SetCanTrain', 2, {}),
     0x020c5460: ('SetCanResearch', 2, {}),
@@ -589,7 +589,10 @@ def ron_mission(mid, number, title, players, goals):
             switches.append('unit_cap: Some(%d)' % p['unit_cap'])
         lines = ['        (']
         lines.append('            civ: "%s",' % ('FRANKS' if i == 0 else 'BRITONS'))
-        lines.append('            controller: %s,' % ('Human' if i == 0 else 'Script'))
+        # Every computer seat runs the original's AI with the default personality
+        # (AIManager ctor 0x021717b4: table entry 0, Attila1 = Attila Easy).
+        lines.append('            controller: %s,' % (
+            'Human' if i == 0 else 'Ai(personality: DsAttila, difficulty: Easy)'))
         lines.append('            team: %d,' % (i + 1))
         lines.append('            resources: Some((food: %d, gold: %d)),' % (p['food'], p['gold']))
         lines.append('            age: Some(%s),' % p['age'])

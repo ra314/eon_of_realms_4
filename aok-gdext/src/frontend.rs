@@ -363,7 +363,15 @@ impl Frontend {
             }
         }
         let session = GameSession::from_log(log, &data, None);
-        Ok(Self::with_ai(data, session))
+        let mut this = Self::with_ai(data, session);
+        // The DS AIs rebuild their memory by playing along the log; a seat another controller
+        // had for a while starts afresh.
+        for p in aok_engine::ai::catch_up(&mut this.ai, &this.session.log, &this.data) {
+            if let Some(a) = AiPlayer::for_seat(&this.session.state, p, &AI) {
+                this.ai.insert(p, a);
+            }
+        }
+        Ok(this)
     }
 
     /// A command from a player at this screen. Online, a remote seat's turn is not this

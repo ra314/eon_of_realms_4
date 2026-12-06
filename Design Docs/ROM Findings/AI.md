@@ -226,14 +226,18 @@ Projects (factory `FUN_0216f170`): 0 MOVE, 2 BATTLE, 3 PROTECT, 4 BUILD, 5 CAPTU
   posts BuildCommand when it stands on the site and can pay.
 
 ## 6. Attack decision (`FUN_0214851c` state 2)
-Five battle projects + one protect project.
+Five battle projects + one home project (a battle project with +0x10c clear; §9).
 - A battle project whose members (HP > threshold) are < 4 and fewer than the enemies around it is disbanded.
 - strength(team) = Σ (unit+0x80 + HP) over combat units that are not Villagers.
 - Attack when own strength > 1.2 × enemy strength. Otherwise: attack if the AI has no buildings
-  (or, in the regicide-like mode world+0xf0 == 1, no villagers and no buildings); with fewer than 3
-  buildings never; else attack with probability aggression (rand%100 < aggr×100/256).
+  (outside missions: no villagers and no buildings); with fewer than 3 buildings never (this rule is
+  skipped in campaign missions, world+0xf0 == 1); else attack with probability aggression
+  (rand%100 < aggr×100/256).
 - Wonder victory: attack when the highest-progress Wonder (visible; Hard AI sees through fog) is an enemy's.
-- Even when attacking, wait while own healthy military < min(enemy military, 4 + 6×(1 − skill)).
+- Even when attacking, wait while own healthy military < min(enemy military, 4 + 6×(1 − aggression)).
+  The factor reads personality +0x20 (aggression; the copy `FUN_0214a90c` of AIManager +0x1c, field +4),
+  not skill: an earlier reading of this note had skill. Own units counted: HP > 30, and in a project or
+  HP > 90; enemy units: HP > 30, all of them (not fog-limited).
 - The attacking project is picked at random 0..4 when none is active or the active one has > 10 members.
 - Free military: HP below the project's threshold → protect project; else → the chosen project (attack)
   or protect. Monks likewise, except the first one is kept for relics while < 2 relic projects exist.
@@ -243,8 +247,9 @@ Project types (`FUN_02157030` names): 0 MOVE, 1 GROUP_MOVE, 2 BATTLE, 3 PROTECT,
 6 CAPTURE_RELIC, 7 FINISH_BUILD, 8 REPAIR. Project HP thresholds (ctor `FUN_0216e5d8`): +0xfc = 30 (low),
 +0x100 = 90 (healthy).
 
-Battle mode (`FUN_0216d78c`): attack when own strength > enemy strength × (1.5 − skill), else 10% attack /
-90% regroup at the gathering point.
+Battle mode (`FUN_0216d78c`): attack when own strength > enemy strength × (1.5 − aggression), else 10%
+attack / 90% regroup at the gathering point (full rule in §9). The factor is aggression (+0x20, read as
+field +4 of the `FUN_0214a90c` copy at sp+0xcc, `ldr [sp,#0xd0]`), not skill as first noted.
 
 Retreat (`FUN_02168e58`): a unit at HP ≤ 30 (battle) or < 90 (protect, gathering) retreats unless the enemy
 team's strength < its HP × attack ("decided not to get heal") or the nearest enemy cannot reach it ("seems safe
@@ -289,18 +294,96 @@ own AIs keep their behaviour; the menu shows them as "Attila-Eon"… The difficu
 (Easy = 1, Medium = 2, Hard = 3). The ROM's cheats (+0/10/20 income, +0/1/3 unit cap) always apply to a DS
 seat, on top of the match setup's (`PlayerConfig::effective_ai_cheats`).
 
-Like the ROM, the port reads the whole state; it checks exploration only where the ROM does (relics, flags,
-resource sites). Modules: `data` (§2–3 tables), `info` (§4 maps, danger, choke points, path steps), `economy`
+Like the ROM, the port reads the whole state for its economy; it checks exploration only where the ROM does
+(relics, flags, resource sites). Its army knows only the enemies it can see, except at Hard (`FUN_0216d00c`). Modules: `data` (§2–3 tables), `info` (§4 maps, danger, choke points, path steps), `economy`
 (§3, §5 including rule 22), `sites` (§5a), `mod` (§5b projects, turn order), `tactics` (§6–7).
 
 Ported as decoded: personality data and flags, favourite class, resource tree (data and weights), strategy rules
 1–22, picking, age-up reserve with Market top-up, the Market rule, the cheats, the site chooser and site test,
 villager projects (BUILD, REPAIR, MOVE; free villagers to resources, Farms and pickups), CAPTURE_RELIC, the
-attack decision, battle mode, the attack score (with choke points and the Farm/town-building rules), target
-thresholds, retreat thresholds, the Monk's heal/convert order and the hero-power chooser.
-Approximated (our engine differs): unit movement uses this game's pathfinding; one battle plan stands for the
-ROM's five battle projects and the protect project, so a Monk's "project members" are the own units within its
-reach; flags and placeables are taken in tile order (the ROM's list is in creation order); the map-point
-choke test and mission priority-target lists have no equivalent; a ranged attacker always has a tile to shoot
+five battle groups and the home group with their targets, break-ups, leader, destination and exploring (§9),
+the attack decision (§6), battle mode, the attack score (with choke points and the Farm/town-building rules),
+target thresholds, retreat (§9), the Monk's heal/convert order and the hero-power chooser.
+Approximated (our engine differs): unit movement uses this game's pathfinding; a Monk's "project members" are
+the own units within its reach; a Wonder's progress (+0x5c) is taken as complete first, then rounds counted,
+then HP; flags and placeables are taken in tile order (the ROM's list is in creation order); the map-point
+choke test has no equivalent; a ranged attacker always has a tile to shoot
 from (its strikes are scored from tiles it reaches), so the ÷5 never applies; a villager project that makes no
-progress for 6 rounds is dropped (the ROM retries).
+progress for 6 rounds is dropped (the ROM retries; in missions the port keeps it too).
+
+## 9. Battle groups, unit orders and campaign missions (world +0xf0 == 1)
+**Seats.** `Player::SetType` (`0x0210119c`) gives every AI seat an AIManager; `AIManager::ctor`
+(`0x021717b4`) sets personality table[0] = Attila1 (Attila, Easy). Only the SetPersonality action (6,
+`0x020c7a60`; maps 2790030a–c only) changes it. Joan seats 1+ are therefore `Ai(DsAttila, Easy)`.
+
+**Script orders** (`Script::RunAction` `0x020c9f44`) become TacticalManager projects of priority 10. The AI
+hands out only units in no project (unit +0xb4 == 0), and adding a unit to a project takes it out of its old
+one (`0x0216e1a4`).
+
+| Action | Queue / exec | Project |
+|---|---|---|
+| 0xf `AiMove` | `0x020c6e9c` / `0x020c6d34` | New GROUP_MOVE (battle type 1) to a point; arg3 == 0 sets +8: each unit is released after one update |
+| 0x11 `AiAttack` | `0x020c6ad0` / `0x020c692c` | BATTLE (type 2) found by tag or made; group B's objects become priority targets; ends when the last dies (`0x0216de34`) |
+| 0x13 `AiGuard` | `0x020c6620` / `0x020c63f8` | PROTECT of the first live object tagged B (+0x114); AI owners only; ends when it dies (`0x02165184`) |
+| 0x14 `AiGuardPoint` | `0x020c6348` / `0x020c6124` | PROTECT of a point (+0x118) |
+| 0x15 `AiBuild` | `0x020c5f48` | BUILD: the group's first unit, a kind, a site |
+
+Ending a project frees its members (vt+0x18, `0x0216dfc0`). 0x2a `SetFocus` only moves the camera
+(player +0x4554).
+
+**BattleProject::Update** (`0x0216d78c`). State 0 picks the mode: type 1 gathers; the home project (+0x10c
+clear) attacks only when an own building is threatened (`FUN_0216cc1c`); else attack if an enemy
+stands where own melee units can strike (+0xd8 list); else if own > enemy × (384 − aggression)/256; else if an
+own building has EnemyThreatAt > 10; else if a member is threatened (`FUN_0216cb4c`) and own > enemy × (307 −
+aggression)/256 (`DAT_0216dd48`); else 10% attack. State 2: with known enemies (`0x0216d00c`: alive and visible; Hard sees
+through fog) or type 1, gather heads for the destination and attack runs AttackMode; with none, the units
+explore (`0x0216af4c`: the nearest of five remembered sightings not in view (`0x0214b22c`, filled by
+`0x0214b0c4`, 5-tile spacing); else `FUN_020cc778`: with tact +0xd9 set (Medium, Hard) nothing, else of the
+tiles the unit reaches this turn the farthest never explored, else the farthest not in view, else the
+farthest; the path is cut short before an enemy unit or building (tile status 2/3, `0x0215c5a8`)).
+
+**Groups** (`FUN_0214b494`): five BATTLE projects (+0xb8..+0xc8, priority 3, +0x10c = 1) and a home project
+(+0xcc, priority 6, +0x10c = 0). Groups 1–4 each may hold a target building (+0x110): `FUN_02145ecc` gives a
+newly revealed enemy building (`FUN_020ee574`; at Hard also one built out of sight, `FUN_0214621c`) to the
+last group among 1–4 with none, unless any group's target is within 6 tiles; it is cleared when the
+building is destroyed (`FUN_0216de34`) or turns friendly. State 2 of `FUN_0214851c` each turn: empty the
+home group; break up any group with < 4 members of HP > 30 that are also fewer than its known enemy units of
+HP > 30 (not Villagers), and if it was the attack group (+0xfa) do not attack this turn; the attack decision
+(§6); when attacking with no attack group or one of > 10, pick `rand % 5`, group 0 if that one has no target;
+units in no project go to the attack group (HP ≥ 90, when attacking) or home. Monks likewise, the first held
+back for relics while < 2 CAPTURE_RELIC projects.
+
+**Leader** (`FUN_0216cf1c`, recomputed on every `FUN_0216cfdc`): the last member with HP > 30 and more than 5
+move points left (+0xf7), else the first member.
+
+**Destination** (`0x0216bb7c`, per member as it acts): the leader's tile when the leader has moved (+0xf9) or
+acted (+0xc7), or when no own unit with ATK > 50 that has not moved stands within 3 tiles of it; else the
+nearest known enemy unit that is not a Villager, else the known enemy the list scan keeps (a closer one, or
+any one while the pick is a building); a priority target that is visible (any, at Hard) overrides; with
+none, the group's target building (+0x110); else the leader's tile. Its non-mission branches (fewer than 6
+buildings, Wonder) are skipped.
+
+**Attack score** with priority targets: +200000 on a listed target; −99999 on unlisted buildings and villagers.
+
+**Guard** (`InterceptUpdate` `0x02164bf4`): retreat; Monks their own logic; each known enemy combat unit the
+member can strike is skipped if it cannot strike the point, is no nearer the point than the member, and the
+detour is over 5; score ×10 if it can strike the point, ×5 if nearer; the last above −99999 is attacked
+(constant `0xfffe7961`). Else at HP < 30 AttackMode, else back to the point.
+
+**Retreat** (`0x02168e58`), characters = heroes and the C_ units (`FUN_020cc5b4`): a side with no buildings
+does not retreat unless the unit is a character in a mission; a character retreats at HP ≤ 49 attacking, and in
+a mission at HP ≤ 69 when its project has ≤ 3 members; "decided not to get heal" does not apply to characters.
+
+**Elsewhere:** attack decision (§6) attacks with no buildings and skips the "< 3 buildings" rule; no Wonder
+logic; no heroes trained (`0x02150360`); a BUILD project is not ended when the builder cannot reach or cannot
+build (`0x02159d84`), only by the seat's can't-build switch (player +0x43b5).
+
+**Port** (`script.rs` `ScriptProject`, `mutation/script.rs`, `ai/ds/mod.rs` `assign_groups`,
+`member_commands`, `ai/ds/tactics.rs` `group_plan`, `project_plan`, `leader`, `project_destination`,
+`attack_decision`, `guard_commands`, `explore_commands`). The groups run in every DS game; only the branches
+the ROM gates on world +0xf0 differ. A GROUP_MOVE with release
+frees its units at the seat's turn end: the ROM frees each after its first update, which comes to the same.
+Left out: the leader test's +0xe4 / +0xf0 bit 2 (unknown, taken as true / clear); a save holds no AI state (it is the action
+log), so on load `ai::catch_up` plays each DS AI along the log, which rebuilds its memory exactly (projects,
+groups and targets, sightings), as the ROM's save does (`TacticalManager::Load`); a seat another controller
+had for a while gets a fresh AI.

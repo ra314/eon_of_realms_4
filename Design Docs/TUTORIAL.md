@@ -28,7 +28,7 @@ Generated files are not edited by hand; rerun the tool. One fix is applied in th
 - While a line is open, only `ScriptReply` is accepted (`CommandError::DialogOpen`); `is_ai_turn` is false.
 - Per-seat switches from the script (can train, research, build; no income; unit and Town Center caps; hero powers) gate commands with `CommandError::NotNow`.
 - Script goals map to objectives (`ObjectiveKind::Script { key }`). The mission is won when every primary goal is met and the queue is empty; the script's Lose action loses it. Elimination is not checked in scripted missions.
-- AI seats get orders from the script (move to area, attack tag, build); the `Script` controller in `ai::scripted` follows them, else attacks what it can reach. The original drives these through its TacticalManager; this is an approximation.
+- Every computer seat is a DS AI with the ROM's default personality, Attila Easy (`AIManager::ctor`), as in the original. Script orders (`AiMove`, `AiAttack`, `AiGuard`, `AiGuardPoint`, `AiBuild`) become `ScriptProject`s in `MissionProgress.script.projects`, which the seat's AI carries out on top of its own play; the mission rules of the ROM's AI apply (`ROM Findings/AI.md` §9).
 - Campaign characters (Jean de Metz, Earl Talbot, the Dauphin, the Trade Cart) are existing unit kinds with the ROM's attack, defence, speed and sight applied by `StatOverride` and a display name. No unit kinds were added, so the RL encoders are unchanged.
 - Script state (`MissionProgress.script`) is saved; older saves load through the `NO_SCRIPTS` shape in `serial`.
 
@@ -36,7 +36,7 @@ Generated files are not edited by hand; rerun the tool. One fix is applied in th
 
 **Known gaps.**
 - Dialogue refers to the DS controls (e.g. "Select DONE").
-- Enemy behaviour follows the script's orders only approximately (see above).
+- What the enemy AI leaves out of the ROM is listed in `ROM Findings/AI.md` §9 (Port).
 - `Mark`'s second argument is read as a group id when above 4, else as an area; not confirmed.
 - Missions 4 and 6 have a third, allied seat in the ROM that no script line refers to; it is left out.
 

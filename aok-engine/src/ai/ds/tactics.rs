@@ -9,10 +9,12 @@ use crate::data::GameData;
 use crate::data::building::BuildingKind;
 use crate::data::hero_power::{PowerEffect, PowerScope};
 use crate::data::map::TilePos;
-use crate::data::unit::{Ability, MAX_HP, UnitCategory};
+use crate::data::unit::{Ability, UnitCategory};
 use crate::mutation::{apply_command, validate_command};
 use crate::prng::PrngState;
-use crate::state::{AttackTarget, GameState, PlayerId, UnitId, VictoryCondition};
+use crate::script::{ProjectKind, ScriptProject, Target};
+use crate::state::map_state::VisibilityState;
+use crate::state::{AttackTarget, BuildingId, GameState, PlayerId, UnitId, VictoryCondition};
 use crate::systems::combat::preview_battle;
 use crate::systems::movement::{effective_speed, reachable_paths};
 use crate::systems::{target_tiles, visible_to};
@@ -24,8 +26,6 @@ const HP_HEALTHY: u32 = 90;
 /// What the military does this turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Protect project: stay home, fight what comes.
-    Protect,
     /// Battle project, regrouping at the leader.
     Gather,
     /// Battle project, attacking.
@@ -40,6 +40,16 @@ pub struct Plan {
     /// The battle project's leader position (the member nearest the destination).
     pub gather: Option<TilePos>,
     pub home: Option<TilePos>,
+}
+
+/// What a unit's project knows and wants: the enemies the AI knows of (`FUN_0216d00c`, the
+/// TacticalManager's list +0xa4), the project's priority targets (+0xac), its size, and whether
+/// the match is a campaign mission (world +0xf0 == 1).
+pub struct Squad<'a> {
+    pub known: &'a [AttackTarget],
+    pub priority: &'a [AttackTarget],
+    pub members: usize,
+    pub mission: bool,
 }
 
 fn is_military(state: &GameState, data: &GameData, id: UnitId) -> bool {
@@ -60,122 +70,6 @@ fn strength(state: &GameState, data: &GameData, me: PlayerId, own_side: bool) ->
         .sum()
 }
 
-/// The attack decision and the battle project's mode (`FUN_0214851c` state 2, `FUN_0216d78c`).
-pub fn plan(
-    state: &GameState,
-    data: &GameData,
-    me: PlayerId,
-    pers: &Personality,
-    prng: &mut PrngState,
-) -> Plan {
-    let own = strength(state, data, me, true);
-    let enemy = strength(state, data, me, false);
-    let own_buildings = state.buildings.values().filter(|b| b.owner == me).count();
-    let mut attack = if f64::from(enemy) * 1.2 < f64::from(own) || own_buildings == 0 {
-        true
-    } else if own_buildings < 3 {
-        false
-    } else {
-        prng.pick_one(100) < pers.aggression * 100 / 256
-    };
-    // Wonder victory: an enemy Wonder must be fought (the Hard AI sees it through fog).
-    if matches!(
-        state.config.victory_condition,
-        VictoryCondition::Wonder { .. }
-    ) && state.buildings.values().any(|b| {
-        b.kind == BuildingKind::Wonder
-            && !state.are_friendly(b.owner, me)
-            && (pers.hard_flag || visible_to(state, me, b.pos))
-    }) {
-        attack = true;
-    }
-    // Wait for enough units: 4 + 6 × (1 − skill).
-    if attack {
-        let need = 4 + (256 - pers.skill.min(256)) * 6 / 256;
-        let healthy = |own_side: bool| {
-            state
-                .units
-                .values()
-                .filter(|u| state.are_friendly(u.owner, me) == own_side)
-                .filter(|u| is_military(state, data, u.id) && u.hp > HP_LOW)
-                .count() as u32
-        };
-        if healthy(true) < healthy(false).min(need) {
-            attack = false;
-        }
-    }
-    let home = state
-        .buildings
-        .values()
-        .filter(|b| b.owner == me && b.kind == BuildingKind::TownCenter)
-        .map(|b| b.pos)
-        .min()
-        .or_else(|| {
-            state
-                .buildings
-                .values()
-                .filter(|b| b.owner == me)
-                .map(|b| b.pos)
-                .min()
-        });
-    if !attack {
-        return Plan {
-            mode: Mode::Protect,
-            destination: None,
-            gather: None,
-            home,
-        };
-    }
-    let army: Vec<TilePos> = state
-        .units
-        .values()
-        .filter(|u| u.owner == me && is_military(state, data, u.id) && u.hp >= HP_HEALTHY)
-        .filter_map(|u| u.pos)
-        .collect();
-    let from = army.first().copied().or(home);
-    let destination = from.and_then(|f| {
-        let enemy_tc = state
-            .buildings
-            .values()
-            .filter(|b| !state.are_friendly(b.owner, me) && b.kind == BuildingKind::TownCenter)
-            .map(|b| b.pos)
-            .min_by_key(|p| (state.map.manhattan(f, *p), *p));
-        enemy_tc.or_else(|| {
-            state
-                .buildings
-                .values()
-                .filter(|b| !state.are_friendly(b.owner, me))
-                .map(|b| b.pos)
-                .chain(
-                    state
-                        .units
-                        .values()
-                        .filter(|u| !state.are_friendly(u.owner, me))
-                        .filter_map(|u| u.pos),
-                )
-                .min_by_key(|p| (state.map.manhattan(f, *p), *p))
-        })
-    });
-    let gather = destination.and_then(|d| {
-        army.iter()
-            .copied()
-            .min_by_key(|p| (state.map.manhattan(*p, d), *p))
-    });
-    // Battle mode: attack when own > enemy × (1.5 − skill), else 10% attack, 90% regroup.
-    let factor = (384.0 - f64::from(pers.skill)) / 256.0;
-    let mode = if f64::from(own) > f64::from(enemy) * factor || prng.pick_one(100) < 10 {
-        Mode::Attack
-    } else {
-        Mode::Gather
-    };
-    Plan {
-        mode,
-        destination,
-        gather,
-        home,
-    }
-}
-
 fn unit_cost(data: &GameData, state: &GameState, id: UnitId) -> i64 {
     let r = &data.units[&state.units[&id].kind];
     i64::from(r.cost_food + r.cost_gold)
@@ -183,6 +77,7 @@ fn unit_cost(data: &GameData, state: &GameState, id: UnitId) -> i64 {
 
 /// The attack score of `unit` striking `target` from where it stands in `s`
 /// (`FUN_0216613c`).
+#[allow(clippy::too_many_arguments)]
 fn attack_score(
     s: &GameState,
     data: &GameData,
@@ -190,6 +85,7 @@ fn attack_score(
     unit: UnitId,
     target: AttackTarget,
     mode: Mode,
+    priority_targets: &[AttackTarget],
     prng: &mut PrngState,
 ) -> Option<i64> {
     let me = s.units[&unit].owner;
@@ -224,6 +120,11 @@ fn attack_score(
             (cost, true, false, false, false, cost)
         }
     };
+    let listed = priority_targets.contains(&target);
+    // A project with priority targets leaves other buildings and Villagers alone.
+    if !priority_targets.is_empty() && !listed && (building || villager) {
+        return Some(-99_999);
+    }
     let mut score = dealt * target_value - taken * atk_cost;
     if r.attacker_killed {
         score -= 5 * atk_cost + 1000;
@@ -232,7 +133,8 @@ fn attack_score(
         }
     }
     let wonder_game = matches!(s.config.victory_condition, VictoryCondition::Wonder { .. });
-    let priority = matches!(target, AttackTarget::Building(id) if wonder_game && s.buildings[&id].kind == BuildingKind::Wonder);
+    let priority = listed
+        || matches!(target, AttackTarget::Building(id) if wonder_game && s.buildings[&id].kind == BuildingKind::Wonder);
     if priority {
         score += 200_000;
     }
@@ -351,7 +253,7 @@ fn attack_score(
 }
 
 /// Every enemy (the ROM's AI scores all world objects it can target): units, then buildings.
-fn targets(state: &GameState, me: PlayerId) -> Vec<AttackTarget> {
+pub fn targets(state: &GameState, me: PlayerId) -> Vec<AttackTarget> {
     let units = state
         .units
         .values()
@@ -366,7 +268,7 @@ fn targets(state: &GameState, me: PlayerId) -> Vec<AttackTarget> {
 }
 
 /// The best attack from any tile the unit reaches this turn: the move (if any) and the
-/// attack. Protect units only strike from tiles within `leash` of home.
+/// attack.
 #[allow(clippy::too_many_arguments)]
 fn best_attack(
     state: &GameState,
@@ -374,13 +276,68 @@ fn best_attack(
     info: &Info,
     unit: UnitId,
     mode: Mode,
-    home: Option<TilePos>,
-    leash: u32,
+    squad: &Squad,
     prng: &mut PrngState,
 ) -> Option<Vec<Command>> {
+    best_attack_on(
+        state,
+        data,
+        info,
+        unit,
+        mode,
+        squad,
+        squad.known,
+        prng,
+    )
+}
+
+/// `best_attack` among `candidates` only.
+#[allow(clippy::too_many_arguments)]
+fn best_attack_on(
+    state: &GameState,
+    data: &GameData,
+    info: &Info,
+    unit: UnitId,
+    mode: Mode,
+    squad: &Squad,
+    candidates: &[AttackTarget],
+    prng: &mut PrngState,
+) -> Option<Vec<Command>> {
+    // `FUN_021682d8`: the best target above −99999 (any damage dealt); a hero declines one
+    // below −8000.
+    let floor = if data.units[&state.units[&unit].kind].is_hero {
+        -8000
+    } else {
+        -99_999
+    };
+    let mut best: Option<(i64, Vec<Command>)> = None;
+    for (_, score, cmds) in strikes(
+        state, data, info, unit, mode, squad, candidates, prng,
+    ) {
+        if score > floor && best.as_ref().is_none_or(|(b, _)| score > *b) {
+            best = Some((score, cmds));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// Each of `candidates` the unit can strike this turn, in order: its attack score from the
+/// nearest tile within range (fewest steps), and the move and attack. Protect units only
+#[allow(clippy::too_many_arguments)]
+fn strikes(
+    state: &GameState,
+    data: &GameData,
+    info: &Info,
+    unit: UnitId,
+    mode: Mode,
+    squad: &Squad,
+    candidates: &[AttackTarget],
+    prng: &mut PrngState,
+) -> Vec<(AttackTarget, i64, Vec<Command>)> {
     let u = &state.units[&unit];
-    let me = u.owner;
-    let pos = u.pos?;
+    let Some(pos) = u.pos else {
+        return Vec::new();
+    };
     let range = u32::from(data.units[&u.kind].attack_range.max(1));
     let mut paths = if u.has_moved {
         Default::default()
@@ -388,16 +345,16 @@ fn best_attack(
         reachable_paths(state, data, unit)
     };
     paths.insert(pos, Vec::new());
-    let mut best: Option<(i64, Vec<Command>)> = None;
-    for target in targets(state, me) {
+    let mut out = Vec::new();
+    for &target in candidates {
+        // The list was made at turn start; some have fallen since.
+        if target_pos(state, target).is_none() {
+            continue;
+        }
         let tiles = target_tiles(state, data, target);
-        // The nearest strike tile (fewest steps) within range of the target.
         let Some((tile, path)) = paths
             .iter()
             .filter(|(t, _)| tiles.iter().any(|x| state.map.manhattan(**t, *x) <= range))
-            .filter(|(t, _)| {
-                home.is_none_or(|h| mode != Mode::Protect || state.map.manhattan(**t, h) <= leash)
-            })
             .min_by_key(|(t, p)| (p.len(), **t))
             .map(|(t, p)| (*t, p.clone()))
         else {
@@ -412,7 +369,7 @@ fn best_attack(
             if validate_command(state, data, &attack).is_err() {
                 continue;
             }
-            attack_score(state, data, info, unit, target, mode, prng)
+            attack_score(state, data, info, unit, target, mode, squad.priority, prng)
         } else {
             let mv = Command::MoveUnit {
                 unit_id: unit,
@@ -425,22 +382,13 @@ fn best_attack(
                 continue;
             }
             cmds.push(mv);
-            attack_score(&s, data, info, unit, target, mode, prng)
+            attack_score(&s, data, info, unit, target, mode, squad.priority, prng)
         };
         let Some(score) = score else { continue };
         cmds.push(attack);
-        // `FUN_021682d8`: the best target above −99999 (any damage dealt); a hero declines one
-        // below −8000.
-        let floor = if data.units[&u.kind].is_hero {
-            -8000
-        } else {
-            -99_999
-        };
-        if score > floor && best.as_ref().is_none_or(|(b, _)| score > *b) {
-            best = Some((score, cmds));
-        }
+        out.push((target, score, cmds));
     }
-    best.map(|(_, c)| c)
+    out
 }
 
 /// A move as far down `goal`'s distance field as the unit gets this turn.
@@ -475,18 +423,64 @@ pub fn move_toward(
 
 /// Retreat (`FUN_02168e58`): at low HP, unless no enemy can reach it, go to the nearest own
 /// Church, else the nearest own building.
-fn retreat(state: &GameState, data: &GameData, unit: UnitId, mode: Mode) -> Option<Vec<Command>> {
+fn retreat(
+    state: &GameState,
+    data: &GameData,
+    unit: UnitId,
+    mode: Mode,
+    squad: &Squad,
+) -> Option<Vec<Command>> {
+    mission_retreat(state, data, unit, mode, squad)
+}
+
+/// A hero or campaign character (`FUN_020cc5b4`: the hero class, or one of the ten `C_` units).
+pub fn is_character(state: &GameState, data: &GameData, unit: UnitId) -> bool {
+    data.units[&state.units[&unit].kind].is_hero || state.mission.script.names.contains_key(&unit)
+}
+
+/// `BattleProject::Retreat` (`FUN_02168e58`). Attacking, a unit retreats at
+/// HP ≤ 30, a hero or character at ≤ 49, and in a campaign mission at ≤ 69 when its project has at most 3 members;
+/// regrouping (or guarding), at HP < 90. A side with no buildings does not retreat, except, in a
+/// mission, its heroes and characters. A unit that is not a hero stays when the enemy's whole strength is
+/// below its HP × DEF ("decided not to get heal").
+fn mission_retreat(
+    state: &GameState,
+    data: &GameData,
+    unit: UnitId,
+    mode: Mode,
+    squad: &Squad,
+) -> Option<Vec<Command>> {
     let u = &state.units[&unit];
     let pos = u.pos?;
-    let threshold = if mode == Mode::Protect {
-        HP_HEALTHY
-    } else {
-        HP_LOW
-    };
-    if u.hp > threshold.min(MAX_HP) || mode == Mode::Protect && u.hp >= HP_HEALTHY {
+    let me = u.owner;
+    let hero = is_character(state, data, unit);
+    if !(hero && squad.mission) && !state.buildings.values().any(|b| b.owner == me) {
         return None;
     }
-    let me = u.owner;
+    let attacking = mode == Mode::Attack;
+    let low = (u.hp <= HP_LOW && attacking)
+        || (u.hp < HP_HEALTHY && !attacking)
+        || (hero && u.hp <= 49 && attacking)
+        || (squad.mission && hero && u.hp <= 69 && attacking && squad.members <= 3);
+    if !low {
+        return None;
+    }
+    let enemy = strength(state, data, me, false);
+    if !hero && enemy < u.hp * data.units[&u.kind].defense_stat {
+        return None;
+    }
+    retreat_to(state, data, unit, me, pos)
+}
+
+/// The retreat itself: unless no enemy can reach the unit, to the nearest own Church, else the
+/// nearest own building.
+fn retreat_to(
+    state: &GameState,
+    data: &GameData,
+    unit: UnitId,
+    me: PlayerId,
+    pos: TilePos,
+) -> Option<Vec<Command>> {
     let threatened = state.units.values().any(|e| {
         !state.are_friendly(e.owner, me)
             && e.pos.is_some_and(|p| {
@@ -526,6 +520,7 @@ pub fn unit_commands(
     info: &Info,
     unit: UnitId,
     plan: &Plan,
+    squad: &Squad,
     prng: &mut PrngState,
 ) -> Vec<Command> {
     let u = &state.units[&unit];
@@ -533,13 +528,8 @@ pub fn unit_commands(
         return Vec::new();
     }
     let rec = &data.units[&u.kind];
-    // Each unit is in the battle project only while healthy (HP ≥ 90); else it protects.
-    let mode = if plan.mode != Mode::Protect && u.hp >= HP_HEALTHY {
-        plan.mode
-    } else {
-        Mode::Protect
-    };
-    if let Some(cmds) = retreat(state, data, unit, mode) {
+    let mode = plan.mode;
+    if let Some(cmds) = retreat(state, data, unit, mode, squad) {
         return cmds;
     }
     if rec.category == UnitCategory::Monk
@@ -547,8 +537,7 @@ pub fn unit_commands(
     {
         return cmds;
     }
-    let leash = 8;
-    if let Some(cmds) = best_attack(state, data, info, unit, mode, plan.home, leash, prng) {
+    if let Some(cmds) = best_attack(state, data, info, unit, mode, squad, prng) {
         return cmds;
     }
     let mut cmds = Vec::new();
@@ -566,9 +555,6 @@ pub fn unit_commands(
             .gather
             .filter(|g| Some(*g) != u.pos)
             .or(plan.destination),
-        Mode::Protect => plan
-            .home
-            .filter(|h| u.pos.is_some_and(|p| state.map.manhattan(p, *h) > 3)),
     };
     cmds.extend(goal.and_then(|g| move_toward(state, data, unit, g)));
     cmds
@@ -736,4 +722,547 @@ fn monk_commands(
         }
     }
     move_toward(state, data, unit, goal).map(|c| vec![c])
+}
+
+// --- Script projects (ROM Findings/AI.md §9) -----------------------------------------------------
+
+/// A project's turn: its mode (`BattleProject::Update` state 0), its priority targets and, for a
+/// guard project, the point it guards. Where its units head is worked out for each unit as it
+/// acts (`project_destination`), since it follows the leader.
+pub struct ProjectPlan {
+    pub plan: Plan,
+    pub priority: Vec<AttackTarget>,
+    pub guard: Option<TilePos>,
+    /// A move order's point: the GROUP_MOVE project heads there, not to `FUN_0216bb7c`'s goal.
+    pub move_to: Option<TilePos>,
+    /// No enemy known: the units explore (`FUN_0216af4c`).
+    pub explore: bool,
+}
+
+pub fn attack_target(t: Target) -> AttackTarget {
+    match t {
+        Target::Unit(id) => AttackTarget::Unit(id),
+        Target::Building(id) => AttackTarget::Building(id),
+    }
+}
+
+/// The enemy teams' threat on `t` (`Player::EnemyThreatAt`): the sum of their InfoManager maps.
+fn enemy_threat(state: &GameState, info: &Info, me: PlayerId, t: TilePos) -> u32 {
+    state
+        .players
+        .iter()
+        .map(|p| p.id)
+        .filter(|p| !state.are_friendly(*p, me))
+        .map(|p| info.threat(p, t))
+        .sum()
+}
+
+fn target_pos(state: &GameState, t: AttackTarget) -> Option<TilePos> {
+    match t {
+        AttackTarget::Unit(id) => state.units.get(&id).and_then(|u| u.pos),
+        AttackTarget::Building(id) => state.buildings.get(&id).map(|b| b.pos),
+    }
+}
+
+/// The plan of a script project for this turn.
+#[allow(clippy::too_many_arguments)]
+pub fn project_plan(
+    state: &GameState,
+    data: &GameData,
+    info: &Info,
+    me: PlayerId,
+    pers: &Personality,
+    project: &ScriptProject,
+    known: &[AttackTarget],
+    prng: &mut PrngState,
+) -> ProjectPlan {
+    let priority: Vec<AttackTarget> = match &project.kind {
+        ProjectKind::Battle { targets } => targets
+            .iter()
+            .filter(|t| t.alive(state))
+            .map(|t| attack_target(*t))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let guard = match &project.kind {
+        ProjectKind::Protect { object, point } => object.and_then(|o| o.pos(state)).or(*point),
+        _ => None,
+    };
+    let move_to = match &project.kind {
+        ProjectKind::GroupMove { to, .. } => Some(*to),
+        _ => None,
+    };
+    let mode = if move_to.is_some() {
+        Mode::Gather
+    } else {
+        group_mode(state, data, info, me, pers, &project.members, known, false, prng)
+    };
+    let explore = known.is_empty() && move_to.is_none();
+    ProjectPlan {
+        plan: Plan {
+            mode,
+            destination: None,
+            gather: None,
+            home: guard,
+        },
+        priority,
+        guard,
+        move_to,
+        explore,
+    }
+}
+
+/// The plan of one of the AI's own groups (TacticalManager +0xb8..+0xcc) for this turn.
+#[allow(clippy::too_many_arguments)]
+pub fn group_plan(
+    state: &GameState,
+    data: &GameData,
+    info: &Info,
+    me: PlayerId,
+    pers: &Personality,
+    members: &[UnitId],
+    known: &[AttackTarget],
+    home: bool,
+    prng: &mut PrngState,
+) -> ProjectPlan {
+    let mode = group_mode(state, data, info, me, pers, members, known, home, prng);
+    ProjectPlan {
+        plan: Plan {
+            mode,
+            destination: None,
+            gather: None,
+            home: None,
+        },
+        priority: Vec::new(),
+        guard: None,
+        move_to: None,
+        explore: known.is_empty(),
+    }
+}
+
+/// `BattleProject::Update` state 0. The home group (+0x10c clear) attacks only when an own
+/// building is threatened (`FUN_0216cc1c`). Any other attacks when an enemy stands where own melee
+/// units can strike; else when own strength > enemy × (384 − aggression)/256, or an own building
+/// is threatened, or a member is threatened (`FUN_0216cb4c`) and own > enemy × (307 −
+/// aggression)/256; else 10% attack, 90% regroup. Both factors read personality +0x20.
+#[allow(clippy::too_many_arguments)]
+fn group_mode(
+    state: &GameState,
+    data: &GameData,
+    info: &Info,
+    me: PlayerId,
+    pers: &Personality,
+    members: &[UnitId],
+    known: &[AttackTarget],
+    home: bool,
+    prng: &mut PrngState,
+) -> Mode {
+    let building_threatened = state
+        .buildings
+        .values()
+        .filter(|b| state.are_friendly(b.owner, me))
+        .any(|b| enemy_threat(state, info, me, b.pos) > 10);
+    if home {
+        return if building_threatened {
+            Mode::Attack
+        } else {
+            Mode::Gather
+        };
+    }
+    let near = known.iter().any(|t| {
+        target_pos(state, *t).is_some()
+            && target_tiles(state, data, *t)
+                .iter()
+                .any(|p| info.melee(me, *p) > 0)
+    });
+    if near {
+        return Mode::Attack;
+    }
+    let own = u64::from(strength(state, data, me, true));
+    let enemy = u64::from(strength(state, data, me, false));
+    let aggr = u64::from(pers.aggression.min(256));
+    if own > enemy * (384 - aggr) / 256 || building_threatened {
+        return Mode::Attack;
+    }
+    let member_threatened = members
+        .iter()
+        .filter_map(|m| state.units.get(m).and_then(|u| u.pos))
+        .any(|p| enemy_threat(state, info, me, p) > 10);
+    if member_threatened && own > enemy * (307 - aggr) / 256 {
+        return Mode::Attack;
+    }
+    if prng.pick_one(100) < 10 {
+        Mode::Attack
+    } else {
+        Mode::Gather
+    }
+}
+
+/// A project's leader (`FUN_0216cf1c`, worked out afresh on every use by `FUN_0216cfdc`): the
+/// last member with HP > 30 and more than 5 move points left, else the first member.
+pub fn leader(state: &GameState, members: &[UnitId]) -> Option<UnitId> {
+    let on_map: Vec<&crate::state::unit_state::UnitInstance> = members
+        .iter()
+        .filter_map(|m| state.units.get(m))
+        .filter(|u| u.pos.is_some())
+        .collect();
+    on_map
+        .iter()
+        .rev()
+        .find(|u| u.hp > HP_LOW && u.move_points > 5)
+        .or(on_map.first())
+        .map(|u| u.id)
+}
+
+/// Where a battle project's unit heads (`FUN_0216bb7c`). Outside missions, a regrouping project
+/// with no buildings holds at the leader and with fewer than 6 gathers at the first own building;
+/// in Wonder-victory games it heads for the leading Wonder. Then: the leader's tile
+/// when the leader has moved or acted, or when no own unit of ATK > 50 that has not moved stands
+/// within 3 tiles of it; else the first priority target the side can see (any, at Hard); else
+/// the nearest known enemy unit that is not a Villager, else the known enemy the list scan
+/// settles on; else the group's target building (+0x110); else the leader's tile.
+#[allow(clippy::too_many_arguments)]
+pub fn project_destination(
+    state: &GameState,
+    data: &GameData,
+    me: PlayerId,
+    pers: &Personality,
+    members: &[UnitId],
+    priority: &[AttackTarget],
+    known: &[AttackTarget],
+    target: Option<BuildingId>,
+    mode: Mode,
+    mission: bool,
+) -> Option<TilePos> {
+    let lead = &state.units[&leader(state, members)?];
+    let at = lead.pos?;
+    if !mission {
+        // Regrouping outside missions: with no buildings at the leader, with fewer than 6 at
+        // the first own building.
+        if mode == Mode::Gather {
+            let mut own = state.buildings.values().filter(|b| b.owner == me);
+            let first = own.next().map(|b| b.pos);
+            match own.count() + usize::from(first.is_some()) {
+                0 => return Some(at),
+                n if n < 6 => return first,
+                _ => {}
+            }
+        }
+        // Wonder victory: the leading Wonder, whoever's.
+        if let Some(w) = leading_wonder(state, me, pers) {
+            return Some(w.pos);
+        }
+    }
+    if lead.has_moved || lead.has_acted {
+        return Some(at);
+    }
+    let escorted = state.units.values().any(|u| {
+        u.owner == lead.owner
+            && !u.has_moved
+            && u.pos.is_some_and(|p| state.map.manhattan(p, at) < 4)
+            && data.units[&u.kind].attack_stat > 50
+    });
+    if !escorted {
+        return Some(at);
+    }
+    let is_villager = |t: &AttackTarget| match t {
+        AttackTarget::Unit(id) => {
+            data.units[&state.units[id].kind].abilities.contains(Ability::Build)
+        }
+        AttackTarget::Building(_) => false,
+    };
+    // The scan of the known list: a closer object replaces the pick, and so does any object while
+    // the pick is a building; the nearest non-Villager unit, if any, wins.
+    let mut pick: Option<(AttackTarget, u32)> = None;
+    let mut soldier: Option<(AttackTarget, u32)> = None;
+    for t in known.iter().copied() {
+        if state.are_friendly(target_owner(state, t).unwrap_or(me), me) {
+            continue;
+        }
+        let Some(p) = target_pos(state, t) else {
+            continue;
+        };
+        let d = state.map.manhattan(at, p);
+        if pick.is_none_or(|(b, bd)| d < bd || matches!(b, AttackTarget::Building(_))) {
+            pick = Some((t, d));
+        }
+        if matches!(t, AttackTarget::Unit(_))
+            && !is_villager(&t)
+            && soldier.is_none_or(|(_, sd)| d < sd)
+        {
+            soldier = Some((t, d));
+        }
+    }
+    let mut goal = soldier.or(pick).map(|(t, _)| t);
+    if let Some(t) = priority.iter().copied().find(|t| {
+        pers.hard_flag || target_pos(state, *t).is_some_and(|p| visible_to(state, me, p))
+    }) {
+        goal = Some(t);
+    }
+    let goal = goal.or_else(|| {
+        target
+            .filter(|b| {
+                state
+                    .buildings
+                    .get(b)
+                    .is_some_and(|b| !state.are_friendly(b.owner, me))
+            })
+            .map(AttackTarget::Building)
+    });
+    Some(goal.and_then(|t| target_pos(state, t)).unwrap_or(at))
+}
+
+fn target_owner(state: &GameState, t: AttackTarget) -> Option<PlayerId> {
+    match t {
+        AttackTarget::Unit(id) => state.units.get(&id).map(|u| u.owner),
+        AttackTarget::Building(id) => state.buildings.get(&id).map(|b| b.owner),
+    }
+}
+
+/// The Wonder with the most progress the side can see (all of them at Hard), in Wonder-victory
+/// games (`FUN_0214851c` state 2, `FUN_0216bb7c`; object +0x5c): complete before unfinished,
+/// then rounds counted, then HP; the first built wins a tie.
+fn leading_wonder<'a>(
+    state: &'a GameState,
+    me: PlayerId,
+    pers: &Personality,
+) -> Option<&'a crate::state::building_state::BuildingInstance> {
+    if !matches!(
+        state.config.victory_condition,
+        VictoryCondition::Wonder { .. }
+    ) {
+        return None;
+    }
+    let elapsed = |id: BuildingId| {
+        state
+            .wonder_timers
+            .values()
+            .find(|t| t.building_id == id)
+            .map_or(0, |t| t.rounds_elapsed)
+    };
+    state
+        .buildings
+        .values()
+        .filter(|b| b.kind == BuildingKind::Wonder)
+        .filter(|b| pers.hard_flag || visible_to(state, me, b.pos))
+        .max_by_key(|b| {
+            (
+                b.is_complete,
+                elapsed(b.id),
+                b.hp,
+                std::cmp::Reverse(b.id),
+            )
+        })
+}
+
+/// The attack decision (`FUN_0214851c` state 2). Attack when own strength > 1.2 × enemy.
+/// Otherwise, in a campaign mission (world +0xf0 == 1): attack with no buildings, else with
+/// chance aggression × 100/256. Outside: attack with no buildings and no Villagers; with fewer
+/// than 3 buildings, not; else the chance. Not when a group broke up this turn; but outside
+/// missions, always when the leading Wonder is an enemy's. Then not while the own units that
+/// count (non-Villager, HP > 30, in a project or HP > 90) are fewer than both the enemy's
+/// (non-Villager, HP > 30) and 4 + (256 − aggression) × 6/256.
+#[allow(clippy::too_many_arguments)]
+pub fn attack_decision(
+    state: &GameState,
+    data: &GameData,
+    me: PlayerId,
+    pers: &Personality,
+    mission: bool,
+    broke_up: bool,
+    in_project: &dyn Fn(UnitId) -> bool,
+    prng: &mut PrngState,
+) -> bool {
+    let own = strength(state, data, me, true);
+    let enemy = strength(state, data, me, false);
+    let own_buildings = state.buildings.values().filter(|b| b.owner == me).count();
+    let villagers = state
+        .units
+        .values()
+        .any(|u| u.owner == me && data.units[&u.kind].abilities.contains(Ability::Build));
+    let aggr = pers.aggression.min(256);
+    let mut attack = if f64::from(enemy) * 1.2 < f64::from(own)
+        || own_buildings == 0 && (mission || !villagers)
+    {
+        true
+    } else if own_buildings < 3 && !mission {
+        false
+    } else {
+        prng.pick_one(100) < aggr * 100 / 256
+    };
+    if broke_up {
+        attack = false;
+    }
+    if !mission && leading_wonder(state, me, pers).is_some_and(|w| !state.are_friendly(w.owner, me))
+    {
+        attack = true;
+    }
+    if attack {
+        let cap = (256 - aggr) * 6 / 256 + 4;
+        let (mut mine, mut theirs) = (0u32, 0u32);
+        for u in state.units.values() {
+            if !is_military(state, data, u.id) || u.hp <= HP_LOW {
+                continue;
+            }
+            if state.are_friendly(u.owner, me) {
+                if in_project(u.id) || u.hp > HP_HEALTHY {
+                    mine += 1;
+                }
+            } else {
+                theirs += 1;
+            }
+        }
+        if mine < theirs.min(cap) {
+            attack = false;
+        }
+    }
+    attack
+}
+
+/// A guard project's unit (`BattleProject::InterceptUpdate`, `FUN_02164bf4`): retreat; a Monk's
+/// own logic; else each known enemy combat unit it can strike this turn is scored, ×10 when
+/// the enemy can strike the guarded point, ×5 when it is nearer the point than the unit; one
+/// that is neither is skipped when the unit would go more than 5 tiles round. The last enemy
+/// scoring above −99999 is attacked; with none, at HP < 30 the best attack, else back to the
+/// point.
+#[allow(clippy::too_many_arguments)]
+pub fn guard_commands(
+    state: &GameState,
+    data: &GameData,
+    info: &Info,
+    unit: UnitId,
+    plan: &ProjectPlan,
+    squad: &Squad,
+    prng: &mut PrngState,
+) -> Vec<Command> {
+    let u = &state.units[&unit];
+    let Some(pos) = u.pos else {
+        return Vec::new();
+    };
+    if u.has_acted || u.is_newly_trained {
+        return Vec::new();
+    }
+    let mode = plan.plan.mode;
+    if let Some(cmds) = retreat(state, data, unit, mode, squad) {
+        return cmds;
+    }
+    if data.units[&u.kind].category == UnitCategory::Monk
+        && let Some(cmds) = monk_commands(state, data, unit, &plan.plan, mode)
+    {
+        return cmds;
+    }
+    let Some(point) = plan.guard else {
+        return Vec::new();
+    };
+    let enemies: Vec<AttackTarget> = squad
+        .known
+        .iter()
+        .copied()
+        .filter(|t| match t {
+            AttackTarget::Unit(id) => state
+                .units
+                .get(id)
+                .is_some_and(|e| data.units[&e.kind].combat_unit),
+            AttackTarget::Building(_) => false,
+        })
+        .collect();
+    let du = state.map.manhattan(point, pos);
+    let mut pick: Option<Vec<Command>> = None;
+    for (target, score, cmds) in strikes(
+        state, data, info, unit, mode, squad, &enemies, prng,
+    ) {
+        let Some(e) = target_pos(state, target) else {
+            continue;
+        };
+        let AttackTarget::Unit(id) = target else {
+            continue;
+        };
+        let range = u32::from(data.units[&state.units[&id].kind].attack_range.max(1));
+        let threatening = state.map.manhattan(e, point) <= range;
+        let de = state.map.manhattan(point, e);
+        if !threatening && de >= du && du + state.map.manhattan(e, pos) > 5 {
+            continue;
+        }
+        let mut score = score;
+        if threatening {
+            score = score.saturating_mul(10);
+        }
+        if de < du {
+            score = score.saturating_mul(5);
+        }
+        if score > -99_999 {
+            pick = Some(cmds);
+        }
+    }
+    if let Some(cmds) = pick {
+        return cmds;
+    }
+    if u.hp < HP_LOW
+        && let Some(cmds) = best_attack(state, data, info, unit, mode, squad, prng)
+    {
+        return cmds;
+    }
+    if pos == point {
+        return Vec::new();
+    }
+    move_toward(state, data, unit, point).into_iter().collect()
+}
+
+/// A project's unit when the side knows no enemy (`FUN_0216af4c`): retreat; else toward the
+/// nearest remembered sighting it cannot see now (`FUN_0214b22c`); else, unless `site_flag`
+/// (TacticalManager +0xd9), to the farthest tile it reaches this turn that it has never explored,
+/// else the farthest it cannot see, else the farthest (`FUN_020cc778`).
+pub fn explore_commands(
+    state: &GameState,
+    data: &GameData,
+    unit: UnitId,
+    mode: Mode,
+    sightings: &[TilePos],
+    site_flag: bool,
+    squad: &Squad,
+) -> Vec<Command> {
+    let u = &state.units[&unit];
+    let Some(pos) = u.pos else {
+        return Vec::new();
+    };
+    if u.has_acted || u.has_moved || u.is_newly_trained {
+        return Vec::new();
+    }
+    if let Some(cmds) = retreat(state, data, unit, mode, squad) {
+        return cmds;
+    }
+    let me = u.owner;
+    if let Some(goal) = sightings
+        .iter()
+        .copied()
+        .filter(|p| !visible_to(state, me, *p))
+        .min_by_key(|p| (state.map.manhattan(pos, *p), *p))
+    {
+        return move_toward(state, data, unit, goal).into_iter().collect();
+    }
+    if site_flag {
+        return Vec::new();
+    }
+    let team = state.team_of(me);
+    let paths = reachable_paths(state, data, unit);
+    let farthest = |keep: &dyn Fn(TilePos) -> bool| {
+        paths
+            .keys()
+            .copied()
+            .filter(|p| keep(*p))
+            .filter(|p| state.map.manhattan(pos, *p) > 0)
+            .max_by_key(|p| (state.map.manhattan(pos, *p), std::cmp::Reverse(*p)))
+    };
+    let goal = farthest(&|p| {
+        state.visibility[&team].get(&state.map, p) == VisibilityState::Blackmap
+    })
+    .or_else(|| farthest(&|p| !visible_to(state, me, p)))
+    .or_else(|| farthest(&|_| true));
+    let Some(goal) = goal else {
+        return Vec::new();
+    };
+    vec![Command::MoveUnit {
+        unit_id: unit,
+        path: paths[&goal].clone(),
+    }]
 }

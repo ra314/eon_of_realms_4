@@ -185,10 +185,15 @@ pub enum Prim {
     CameraGroup,
     CameraArea,
     Lose,
+    /// The group heads for a point (a GROUP_MOVE project, action 0xf).
     AiMove,
+    /// The group fights, the second group its priority targets (a BATTLE project, 0x11).
     AiAttack,
-    AiAttackTagged,
-    AiMoveTagged,
+    /// The tagged units guard the object with the second tag (a PROTECT project, 0x13).
+    AiGuard,
+    /// The tagged units guard a point (a PROTECT project, 0x14).
+    AiGuardPoint,
+    /// The group's first unit builds a building on a point (a BUILD project, 0x15).
     AiBuild,
     SetCanTrain,
     SetCanResearch,
@@ -251,8 +256,8 @@ impl Prim {
             "Lose" => Lose,
             "AiMove" => AiMove,
             "AiAttack" => AiAttack,
-            "AiAttackTagged" => AiAttackTagged,
-            "AiMoveTagged" => AiMoveTagged,
+            "AiGuard" => AiGuard,
+            "AiGuardPoint" => AiGuardPoint,
             "AiBuild" => AiBuild,
             "SetCanTrain" => SetCanTrain,
             "SetCanResearch" => SetCanResearch,
@@ -463,8 +468,8 @@ pub struct ScriptState {
     /// Per seat (0-based): a building or unit was made since the script last asked.
     pub created: Vec<bool>,
     pub seats: Vec<SeatSwitches>,
-    /// Orders for the scripted seats' units.
-    pub orders: BTreeMap<UnitId, Order>,
+    /// The AI projects the script's orders made (`ScriptProject`), in the order made.
+    pub projects: Vec<ScriptProject>,
     /// Stat overrides: a campaign character's, or set by `SetStat`.
     pub stats: BTreeMap<UnitId, StatOverride>,
     /// The campaign characters' names.
@@ -511,14 +516,68 @@ pub struct StatOverride {
     pub speed: Option<u32>,
 }
 
+/// A script order to a seat's units: one of the original's TacticalManager projects, which the
+/// seat's AI carries out (`ai::ds`, ROM Findings/AI.md §9). Script projects have priority 10.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Order {
-    /// Go to the area.
-    Move(Vec<TilePos>),
-    /// Go after the units and buildings with this tag.
-    Attack(u32),
-    /// Build `kind` on the area.
-    Build(BuildingKind, Vec<TilePos>),
+pub struct ScriptProject {
+    pub seat: PlayerId,
+    /// The script tag the order named (+0x50); a later order for the same tag joins it.
+    pub tag: u32,
+    pub kind: ProjectKind,
+    /// The units in the project, in the order they joined. A unit is in one move, battle or
+    /// guard project at a time.
+    pub members: Vec<UnitId>,
+    /// Ended: its members are free for the AI's own projects.
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectKind {
+    /// GROUP_MOVE (type 1): head for `to`. With `release`, a unit leaves the project after one
+    /// turn's move.
+    GroupMove { to: TilePos, release: bool },
+    /// BATTLE (type 2): fight; `targets` are priority targets, and the project ends once the
+    /// last of them falls.
+    Battle { targets: Vec<Target> },
+    /// PROTECT (type 3): guard an object (the project ends when it falls) or a point.
+    Protect {
+        object: Option<Target>,
+        point: Option<TilePos>,
+    },
+    /// BUILD (type 4): `builder` builds `kind` at `site`, or where the AI chooses when `site`
+    /// is no longer usable.
+    Build {
+        builder: UnitId,
+        kind: BuildingKind,
+        site: Option<TilePos>,
+    },
+}
+
+/// A unit or building a project aims at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Target {
+    Unit(UnitId),
+    Building(BuildingId),
+}
+
+impl Target {
+    /// Whether it still stands.
+    pub fn alive(self, state: &GameState) -> bool {
+        match self {
+            Target::Unit(id) => state
+                .units
+                .get(&id)
+                .is_some_and(|u| u.hp > 0 && u.pos.is_some()),
+            Target::Building(id) => state.buildings.get(&id).is_some_and(|b| b.hp > 0),
+        }
+    }
+
+    pub fn pos(self, state: &GameState) -> Option<TilePos> {
+        match self {
+            Target::Unit(id) => state.units.get(&id).and_then(|u| u.pos),
+            Target::Building(id) => state.buildings.get(&id).map(|b| b.pos),
+        }
+    }
 }
 
 /// A queued action: the primitive and its arguments.
@@ -571,6 +630,22 @@ pub fn group_buildings(state: &GameState, tag: u32) -> Vec<BuildingId> {
         .filter(|(id, t)| t.contains(&tag) && state.buildings.get(id).is_some_and(|b| b.hp > 0))
         .map(|(id, _)| *id)
         .collect()
+}
+
+/// The group's living members: units, then buildings.
+pub fn group_targets(state: &GameState, tag: u32) -> Vec<Target> {
+    let units = group_units(state, tag).into_iter().map(Target::Unit);
+    let buildings = group_buildings(state, tag)
+        .into_iter()
+        .map(Target::Building);
+    units.chain(buildings).collect()
+}
+
+/// The unit's move, battle or guard project, if it is in one that has not ended.
+pub fn unit_project(state: &GameState, unit: UnitId) -> Option<usize> {
+    state.mission.script.projects.iter().position(|p| {
+        !p.done && !matches!(p.kind, ProjectKind::Build { .. }) && p.members.contains(&unit)
+    })
 }
 
 /// Where the group's members stand: each unit's tile, each building's footprint.

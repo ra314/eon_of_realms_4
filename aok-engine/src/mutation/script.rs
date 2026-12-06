@@ -13,13 +13,14 @@ use crate::data::map::TilePos;
 use crate::events::GameEvent;
 use crate::mission::ObjectiveRole;
 use crate::script::{
-    Action, Arg, Cond, Dialog, FAR, Kind, Op, Order, Prim, ScriptFile, SeatSwitches, StatOverride,
-    average_hp,
-    count_kind, distance, group_buildings, group_tiles, group_units, relics_held, script, seat,
+    Action, Arg, Cond, Dialog, FAR, Kind, Op, Prim, ProjectKind, ScriptFile, ScriptProject,
+    SeatSwitches, StatOverride, average_hp, count_kind, distance, group_buildings, group_targets,
+    group_tiles, group_units, relics_held, script, seat, unit_project,
 };
 use crate::state::map_state::VisibilityState;
 use crate::state::{GameState, PlayerId, UnitId};
 use crate::systems::movement::{effective_speed, reachable_paths};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Script runs per `drive` at most: a script that keeps queueing would otherwise never stop.
@@ -153,6 +154,7 @@ pub fn drive(state: &mut GameState, data: &GameData, events: &mut Vec<GameEvent>
     let Some(file) = file(state) else {
         return;
     };
+    update_projects(state);
     let mut runs = 0;
     while state.outcome.is_none() && !waiting(state) {
         if let Some(action) = state.mission.script.queue.pop_front() {
@@ -513,23 +515,60 @@ fn apply(
         }
         Prim::CameraArea => camera(state, file.area(a(0)).to_vec()),
         Prim::Lose => state.mission.script.lost = true,
-        Prim::AiMove | Prim::AiMoveTagged => {
-            order(state, a(0), Order::Move(file.area(a(1)).to_vec()));
+        Prim::AiMove => {
+            if let Some(&to) = file.area(a(1)).first() {
+                let release = a(2) == 0;
+                let units = group_units(state, a(0));
+                join(
+                    state,
+                    units,
+                    a(0),
+                    ProjectKind::GroupMove { to, release },
+                    false,
+                );
+            }
         }
-        Prim::AiAttack => order(state, a(0), Order::Attack(a(1))),
-        Prim::AiAttackTagged => {
-            // An area: attack-move there; else the tag of what to attack.
-            let area = file.area(a(1)).to_vec();
-            let o = if area.is_empty() {
-                Order::Attack(a(1))
-            } else {
-                Order::Move(area)
+        Prim::AiAttack => {
+            let targets = group_targets(state, a(1));
+            let units = group_units(state, a(0));
+            join(state, units, a(0), ProjectKind::Battle { targets }, true);
+        }
+        Prim::AiGuard => {
+            let object = group_targets(state, a(1)).first().copied();
+            let units = group_units(state, a(0));
+            let kind = ProjectKind::Protect {
+                object,
+                point: None,
             };
-            order(state, a(0), o);
+            join(state, units, a(0), kind, true);
+        }
+        Prim::AiGuardPoint => {
+            let point = file.area(a(1)).first().copied();
+            let units = group_units(state, a(0));
+            let kind = ProjectKind::Protect {
+                object: None,
+                point,
+            };
+            join(state, units, a(0), kind, true);
         }
         Prim::AiBuild => {
-            if let Some(Kind::Building(k)) = action.kind {
-                order(state, a(0), Order::Build(k, file.area(a(2)).to_vec()));
+            // `FUN_020c5f48`: the group's first unit, the building and the point.
+            if let Some(Kind::Building(kind)) = action.kind
+                && let Some(&builder) = group_units(state, a(0)).first()
+            {
+                let seat = state.units[&builder].owner;
+                let site = file.area(a(2)).first().copied();
+                state.mission.script.projects.push(ScriptProject {
+                    seat,
+                    tag: a(0),
+                    kind: ProjectKind::Build {
+                        builder,
+                        kind,
+                        site,
+                    },
+                    members: Vec::new(),
+                    done: false,
+                });
             }
         }
         Prim::SetCanTrain => switch(state, a(0), |s| s.can_train = a(1) != 0),
@@ -599,9 +638,101 @@ fn switch(state: &mut GameState, player: u32, f: impl FnOnce(&mut SeatSwitches))
     }
 }
 
-fn order(state: &mut GameState, tag: u32, order: Order) {
-    for id in group_units(state, tag) {
-        state.mission.script.orders.insert(id, order.clone());
+/// The original's project bookkeeping, done here after every command: a member that died or
+/// changed sides leaves its project (`FUN_02169d18`); a battle project ends when its last
+/// priority target falls (`FUN_0216de34`), a guard project when the object it guards falls
+/// (`FUN_02165184`), a build project when its building is placed or it cannot be. An ended project frees its
+/// members (`FUN_0216dfc0`).
+fn update_projects(state: &mut GameState) {
+    let mut projects = std::mem::take(&mut state.mission.script.projects);
+    for p in projects.iter_mut().filter(|p| !p.done) {
+        p.members.retain(|m| {
+            state
+                .units
+                .get(m)
+                .is_some_and(|u| u.owner == p.seat && u.hp > 0 && u.pos.is_some())
+        });
+        let ended = match &p.kind {
+            ProjectKind::Battle { targets } => {
+                !targets.is_empty() && !targets.iter().any(|t| t.alive(state))
+            }
+            ProjectKind::Protect {
+                object: Some(o), ..
+            } => !o.alive(state),
+            // Ended when the builder is gone, has placed the building (it stands on it), or
+            // the seat may not build (`BuildProject::Update`, player +0x43b5).
+            ProjectKind::Build { builder, kind, .. } => {
+                let placed = |pos| {
+                    state
+                        .building_at(pos)
+                        .is_some_and(|b| b.kind == *kind && b.owner == p.seat)
+                };
+                !state.units.get(builder).is_some_and(|u| {
+                    u.owner == p.seat && u.hp > 0 && u.pos.is_some_and(|pos| !placed(pos))
+                }) || !switches(state, p.seat).can_build
+            }
+            _ => false,
+        };
+        if ended {
+            p.done = true;
+            p.members.clear();
+        }
+    }
+    state.mission.script.projects = projects;
+}
+
+/// The end of `player`'s turn: each unit of a move project made to let its units go
+/// (`AiMove` with 0) has had its move and leaves the project (`BattleProject::Update`, type 1
+/// with +8 set).
+pub fn release_movers(state: &mut GameState, player: PlayerId) {
+    for p in &mut state.mission.script.projects {
+        if p.seat == player && matches!(p.kind, ProjectKind::GroupMove { release: true, .. }) {
+            p.members.clear();
+        }
+    }
+}
+
+/// Each unit joins its owner's project for the order (`FUN_020c6d34`, `FUN_020c692c`,
+/// `FUN_020c63f8`, `FUN_020c6124`), leaving the move, battle or guard project it was in
+/// (`FUN_0216e1a4`). A move order makes one new project for the whole group; the others join
+/// the owner's open project of the same type and tag, made with the first unit's order.
+fn join(state: &mut GameState, units: Vec<UnitId>, tag: u32, kind: ProjectKind, by_tag: bool) {
+    let same = |p: &ScriptProject, seat: PlayerId| {
+        p.seat == seat
+            && p.tag == tag
+            && !p.done
+            && std::mem::discriminant(&p.kind) == std::mem::discriminant(&kind)
+    };
+    let mut made: BTreeMap<PlayerId, usize> = BTreeMap::new();
+    for unit in units {
+        let seat = state.units[&unit].owner;
+        if let Some(i) = unit_project(state, unit) {
+            state.mission.script.projects[i]
+                .members
+                .retain(|m| *m != unit);
+        }
+        let projects = &mut state.mission.script.projects;
+        let i = match made.get(&seat) {
+            Some(&i) => i,
+            None => {
+                let found = by_tag
+                    .then(|| projects.iter().position(|p| same(p, seat)))
+                    .flatten();
+                let i = found.unwrap_or_else(|| {
+                    projects.push(ScriptProject {
+                        seat,
+                        tag,
+                        kind: kind.clone(),
+                        members: Vec::new(),
+                        done: false,
+                    });
+                    projects.len() - 1
+                });
+                made.insert(seat, i);
+                i
+            }
+        };
+        projects[i].members.push(unit);
     }
 }
 

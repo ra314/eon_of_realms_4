@@ -45,7 +45,9 @@ impl Tag {
 pub struct Personality {
     /// Key bca178bb: how often it attacks and how much it builds army over economy.
     pub aggression: u32,
-    /// Key 31a7c76f: rises with difficulty; how many units it waits for, how bold in battle.
+    /// Key 31a7c76f: rises with difficulty. The battle rules once thought to read it read
+    /// aggression (ROM Findings/AI.md §6–7); kept for the data tables.
+    #[allow(dead_code)]
     pub skill: u32,
     /// Key bcde71b1 (TacticalManager +0xd8): Hard only; sees Wonders and relics through fog.
     pub hard_flag: bool,

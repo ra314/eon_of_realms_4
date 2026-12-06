@@ -120,9 +120,6 @@ pub enum Controller {
     Scripted {
         groups: Vec<ScriptedGroup>,
     },
-    /// Moves as the mission script orders (`crate::script::Order`); units without orders attack
-    /// what they can reach from where they stand.
-    Script,
 }
 
 /// Some of a scripted player's units and how they act.
@@ -338,9 +335,7 @@ impl MissionFile {
                         personality,
                         difficulty,
                     } => (true, Some(*personality), Some(*difficulty)),
-                    Controller::Dormant | Controller::Scripted { .. } | Controller::Script => {
-                        (true, None, None)
-                    }
+                    Controller::Dormant | Controller::Scripted { .. } => (true, None, None),
                 };
                 PlayerConfig {
                     civ: p.civ,

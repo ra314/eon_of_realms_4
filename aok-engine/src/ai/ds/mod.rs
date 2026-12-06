@@ -22,12 +22,15 @@ use crate::data::{GameData, ResourceCost};
 use crate::modifier::cost::{CostKind, effective_cost, repair_cost};
 use crate::mutation::{apply_command, validate_command};
 use crate::prng::PrngState;
-use crate::state::{AiPersonality, BuildingId, Difficulty, GameState, PlayerId, UnitId};
+use crate::script::{ProjectKind, unit_project};
+use crate::state::{
+    AiPersonality, AttackTarget, BuildingId, Difficulty, GameState, PlayerId, UnitId,
+};
 use crate::systems::building::site_valid;
 use crate::systems::movement::reachable_paths;
 use economy::{Ctx, Economy, Job, Leaf, Project, Tree};
 use info::{Info, explored, steps};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Trades and research at the start of a turn, at most (a guard against loops).
 const MAX_START_COMMANDS: u32 = 12;
@@ -54,7 +57,6 @@ pub struct DsAi {
     phase: Phase,
     start_commands: u32,
     picks: Vec<Leaf>,
-    plan: Option<tactics::Plan>,
     info: Option<Info>,
     reserve: Option<ResourceCost>,
     /// The CAPTURE_RELIC project: a Monk and the relic it goes for (at most one at a time).
@@ -63,6 +65,28 @@ pub struct DsAi {
     follow_up: VecDeque<Command>,
     used: BTreeSet<BuildingId>,
     aged: bool,
+    /// A campaign mission (world +0xf0 == 1).
+    mission: bool,
+    /// The enemies the AI knows of this turn (`FUN_0216d00c`, TacticalManager +0xa4).
+    known: Vec<AttackTarget>,
+    /// This turn's plan of each of the seat's script projects, by index.
+    projects: BTreeMap<usize, tactics::ProjectPlan>,
+    /// Up to five places enemies were seen (TacticalManager +0xfc, `FUN_0214b0c4`).
+    sightings: Vec<TilePos>,
+    /// Sites the AI chose for script build projects whose own site was not usable.
+    script_sites: BTreeMap<usize, TilePos>,
+    /// The five battle groups (TacticalManager +0xb8..+0xc8) ...
+    groups: [Vec<UnitId>; 5],
+    /// ... the enemy building each of groups 1–4 is set on (+0x110, `FUN_02145ecc`) ...
+    group_targets: [Option<BuildingId>; 5],
+    /// ... the group that attacks (+0xfa) ...
+    attack_group: Option<usize>,
+    /// ... the home group (+0xcc), filled afresh each turn ...
+    home_group: Vec<UnitId>,
+    /// ... this turn's plan of each: groups 0–4, then home ...
+    group_plans: Vec<tactics::ProjectPlan>,
+    /// ... and the enemy buildings already offered to the groups.
+    seen_buildings: BTreeSet<BuildingId>,
 }
 
 impl DsAi {
@@ -92,7 +116,6 @@ impl DsAi {
             phase: Phase::Done,
             start_commands: 0,
             picks: Vec::new(),
-            plan: None,
             info: None,
             reserve: None,
             relic: None,
@@ -100,6 +123,17 @@ impl DsAi {
             follow_up: VecDeque::new(),
             used: BTreeSet::new(),
             aged: false,
+            mission: false,
+            known: Vec::new(),
+            projects: BTreeMap::new(),
+            sightings: Vec::new(),
+            script_sites: BTreeMap::new(),
+            groups: Default::default(),
+            group_targets: [None; 5],
+            attack_group: None,
+            home_group: Vec::new(),
+            group_plans: Vec::new(),
+            seen_buildings: BTreeSet::new(),
         })
     }
 
@@ -137,16 +171,16 @@ impl DsAi {
                         continue;
                     };
                     let rec = &data.units[&u.kind];
-                    let cmds = if rec.abilities.contains(Ability::Build) {
+                    let cmds = if let Some(cmds) = self.script_commands(state, data, unit) {
+                        cmds
+                    } else if rec.abilities.contains(Ability::Build) {
                         self.villager_commands(state, data, unit)
                     } else if rec.category == UnitCategory::Monk
                         && let Some(cmds) = self.relic_commands(state, data, unit)
                     {
                         cmds
                     } else {
-                        let plan = self.plan.as_ref().expect("made at turn start");
-                        let info = self.info.as_ref().expect("made at turn start");
-                        tactics::unit_commands(state, data, info, unit, plan, &mut self.prng)
+                        self.group_commands(state, data, unit)
                     };
                     self.follow_up.extend(cmds);
                 }
@@ -173,6 +207,9 @@ impl DsAi {
         // InfoManager (`FUN_02161908`).
         let info = Info::new(state, data);
         self.prune_projects(state);
+        self.mission = state.config.mission.is_some();
+        self.known = known_enemies(state, me, !self.pers.hard_flag);
+        self.note_sighting(state);
         // Strategy (`FUN_0214d210`) and the resource tree (`FUN_021564c8`).
         let ctx = Ctx::new(state, data, me);
         let mut tree = Tree::new(&ctx, &self.pers, self.favourite);
@@ -214,8 +251,28 @@ impl DsAi {
         // TacticalManager (`FUN_0214851c`), states 1–5.
         let mut free = self.free_villagers(state, data);
         self.assign_projects(state, data, &info, &mut free);
-        self.plan = Some(tactics::plan(state, data, me, &self.pers, &mut self.prng));
+        self.projects.clear();
+        for (i, p) in state.mission.script.projects.iter().enumerate() {
+            if p.seat == me
+                && !p.done
+                && !p.members.is_empty()
+                && !matches!(p.kind, ProjectKind::Build { .. })
+            {
+                let plan = tactics::project_plan(
+                    state,
+                    data,
+                    &info,
+                    me,
+                    &self.pers,
+                    p,
+                    &self.known,
+                    &mut self.prng,
+                );
+                self.projects.insert(i, plan);
+            }
+        }
         self.relic_project(state, data);
+        self.assign_groups(state, data, &info);
         self.repair_projects(state, data, &mut free);
         self.free_villager_projects(state, data, &info, &free);
         self.info = Some(info);
@@ -265,6 +322,7 @@ impl DsAi {
             .filter(|u| u.owner == self.player && u.pos.is_some())
             .filter(|u| data.units[&u.kind].abilities.contains(Ability::Build))
             .filter(|u| !self.eco.in_project(u.id))
+            .filter(|u| !in_script_project(state, self.player, u.id))
             .map(|u| u.id)
             .collect()
     }
@@ -551,6 +609,10 @@ impl DsAi {
             .position(|l| matches!(l, Leaf::Train(_) | Leaf::Hire | Leaf::Hero))
         {
             let leaf = self.picks.remove(i);
+            // `FUN_02150360`: no heroes in a campaign mission.
+            if leaf == Leaf::Hero && self.mission {
+                continue;
+            }
             let found = match leaf {
                 Leaf::Train(line) => {
                     economy::train_site(state, data, me, &economy::line_kinds(line), &self.used)
@@ -588,6 +650,379 @@ impl DsAi {
             }
         }
         None
+    }
+
+    /// A unit in one of the seat's script projects acts for it (ROM Findings/AI.md §9): the
+    /// builder of a build project builds; a member of a move or battle project fights its way
+    /// to the project's goal (`BattleProject::UnitUpdate`), of a guard project guards
+    /// (`InterceptUpdate`); with no enemy known, it explores. `None` for any other unit.
+    fn script_commands(
+        &mut self,
+        state: &GameState,
+        data: &GameData,
+        unit: UnitId,
+    ) -> Option<Vec<Command>> {
+        let me = self.player;
+        let projects = &state.mission.script.projects;
+        if let Some((i, (kind, site))) =
+            projects
+                .iter()
+                .enumerate()
+                .find_map(|(i, p)| match &p.kind {
+                    ProjectKind::Build {
+                        builder,
+                        kind,
+                        site,
+                    } if p.seat == me && !p.done && *builder == unit => Some((i, (*kind, *site))),
+                    _ => None,
+                })
+        {
+            return Some(self.script_build_commands(state, data, i, unit, kind, site));
+        }
+        let i = unit_project(state, unit).filter(|i| projects[*i].seat == me)?;
+        let plan = self.projects.get(&i)?;
+        let guard = matches!(projects[i].kind, ProjectKind::Protect { .. });
+        let mut prng = self.prng;
+        let cmds = self.member_commands(
+            state,
+            data,
+            unit,
+            plan,
+            &projects[i].members,
+            None,
+            guard,
+            &mut prng,
+        );
+        self.prng = prng;
+        Some(cmds)
+    }
+
+    /// A member of a project (a script's or one of the groups) acts: it explores when the side
+    /// knows no enemy; a guard project's member guards (`InterceptUpdate`); any other heads for
+    /// the project's goal and fights (`BattleProject::UnitUpdate`, `AttackMode`).
+    #[allow(clippy::too_many_arguments)]
+    fn member_commands(
+        &self,
+        state: &GameState,
+        data: &GameData,
+        unit: UnitId,
+        plan: &tactics::ProjectPlan,
+        members: &[UnitId],
+        target: Option<BuildingId>,
+        guard: bool,
+        prng: &mut PrngState,
+    ) -> Vec<Command> {
+        let info = self.info.as_ref().expect("made at turn start");
+        let squad = tactics::Squad {
+            known: &self.known,
+            priority: &plan.priority,
+            members: members.len(),
+            mission: self.mission,
+        };
+        if plan.explore {
+            return tactics::explore_commands(
+                state,
+                data,
+                unit,
+                plan.plan.mode,
+                &self.sightings,
+                self.pers.site_flag,
+                &squad,
+            );
+        }
+        if guard {
+            return tactics::guard_commands(state, data, info, unit, plan, &squad, prng);
+        }
+        let destination = plan.move_to.or_else(|| {
+            tactics::project_destination(
+                state,
+                data,
+                self.player,
+                &self.pers,
+                members,
+                &plan.priority,
+                &self.known,
+                target,
+                plan.plan.mode,
+                self.mission,
+            )
+        });
+        let step = tactics::Plan {
+            mode: plan.plan.mode,
+            destination,
+            gather: None,
+            home: plan.plan.home,
+        };
+        tactics::unit_commands(state, data, info, unit, &step, &squad, prng)
+    }
+
+    /// A military unit or Monk acts for its group; one in no group waits.
+    fn group_commands(&mut self, state: &GameState, data: &GameData, unit: UnitId) -> Vec<Command> {
+        let Some(g) = (0..5)
+            .find(|g| self.groups[*g].contains(&unit))
+            .or_else(|| self.home_group.contains(&unit).then_some(5))
+        else {
+            return Vec::new();
+        };
+        let Some(plan) = self.group_plans.get(g) else {
+            return Vec::new();
+        };
+        let (members, target) = if g == 5 {
+            (&self.home_group, None)
+        } else {
+            (&self.groups[g], self.group_targets[g])
+        };
+        let mut prng = self.prng;
+        let cmds = self.member_commands(state, data, unit, plan, members, target, false, &mut prng);
+        self.prng = prng;
+        cmds
+    }
+
+    /// TacticalManager state 2 (`FUN_0214851c`): newly seen enemy buildings
+    /// go to groups 1–4 as targets; a group with fewer than 4 members of HP > 30, and fewer than
+    /// the known enemy units of HP > 30 that are not Villagers, breaks up; the attack decision;
+    /// a new attack group (at random, group 0 unless the pick has a target) when there is none or
+    /// it has more than 10; then each unit in no project joins the attack group, or the home
+    /// group when not attacking or below HP 90.
+    fn assign_groups(&mut self, state: &GameState, data: &GameData, info: &Info) {
+        let me = self.player;
+        // Targets (`FUN_020ee574` on a revealed tile, `FUN_0214621c` on a building seen at Hard).
+        for b in state.buildings.values() {
+            if state.are_friendly(b.owner, me) || self.seen_buildings.contains(&b.id) {
+                continue;
+            }
+            if self.pers.hard_flag || crate::systems::visible_to(state, me, b.pos) {
+                self.seen_buildings.insert(b.id);
+                self.offer_target(state, b.id);
+            }
+        }
+        for t in &mut self.group_targets {
+            if t.is_some_and(|b| {
+                state
+                    .buildings
+                    .get(&b)
+                    .is_none_or(|b| state.are_friendly(b.owner, me))
+            }) {
+                *t = None;
+            }
+        }
+        // A unit taken by a script order, dead or converted leaves its group.
+        let taken = |u: &UnitId| {
+            state.units.get(u).is_none_or(|x| x.owner != me || x.pos.is_none())
+                || in_script_project(state, me, *u)
+        };
+        for g in &mut self.groups {
+            g.retain(|u| !taken(u));
+        }
+        self.home_group.clear();
+        let enemies = self
+            .known
+            .iter()
+            .filter(|t| match t {
+                AttackTarget::Unit(id) => state.units.get(id).is_some_and(|u| {
+                    u.hp > 30 && !data.units[&u.kind].abilities.contains(Ability::Build)
+                }),
+                AttackTarget::Building(_) => false,
+            })
+            .count();
+        let mut broke_up = false;
+        for g in 0..5 {
+            let fit = self.groups[g]
+                .iter()
+                .filter(|u| state.units[u].hp > 30)
+                .count();
+            if fit < 4 && fit < enemies {
+                self.groups[g].clear();
+                if self.attack_group == Some(g) {
+                    self.attack_group = None;
+                    broke_up = true;
+                }
+            }
+        }
+        let grouped: BTreeSet<UnitId> = self.groups.iter().flatten().copied().collect();
+        let in_project =
+            |u: UnitId| grouped.contains(&u) || in_script_project(state, me, u);
+        let attack = tactics::attack_decision(
+            state,
+            data,
+            me,
+            &self.pers,
+            self.mission,
+            broke_up,
+            &in_project,
+            &mut self.prng,
+        );
+        if attack && self.attack_group.is_none_or(|g| self.groups[g].len() > 10) {
+            let g = self.prng.pick_one(5) as usize;
+            self.attack_group = Some(if self.group_targets[g].is_some() { g } else { 0 });
+        }
+        let relic_monk = self.relic.map(|(m, _)| m);
+        let mut held_monk = false;
+        let free: Vec<UnitId> = state
+            .units
+            .values()
+            .filter(|u| u.owner == me && u.pos.is_some() && !u.carried_relic)
+            .filter(|u| Some(u.id) != relic_monk && !in_project(u.id))
+            .filter(|u| {
+                let r = &data.units[&u.kind];
+                if r.category == UnitCategory::Monk {
+                    // The first free Monk is kept back for relics while fewer than 2
+                    // CAPTURE_RELIC projects run.
+                    let keep = !held_monk;
+                    held_monk = true;
+                    !keep
+                } else {
+                    r.combat_unit && !r.abilities.contains(Ability::Build)
+                }
+            })
+            .map(|u| u.id)
+            .collect();
+        for u in free {
+            match self.attack_group {
+                Some(g) if attack && state.units[&u].hp >= 90 => self.groups[g].push(u),
+                _ => self.home_group.push(u),
+            }
+        }
+        self.group_plans.clear();
+        for g in 0..6 {
+            let members = if g == 5 {
+                &self.home_group
+            } else {
+                &self.groups[g]
+            };
+            let plan = tactics::group_plan(
+                state,
+                data,
+                info,
+                me,
+                &self.pers,
+                members,
+                &self.known,
+                g == 5,
+                &mut self.prng,
+            );
+            self.group_plans.push(plan);
+        }
+    }
+
+    /// `FUN_02145ecc`: an enemy building becomes the target of a group among 1–4 that has none
+    /// (the last such), unless a group's target is within 6 tiles of it.
+    fn offer_target(&mut self, state: &GameState, building: BuildingId) {
+        let at = state.buildings[&building].pos;
+        let mut free = None;
+        for g in 1..5 {
+            if let Some(t) = self.group_targets[g] {
+                if state
+                    .buildings
+                    .get(&t)
+                    .is_some_and(|b| state.map.manhattan(b.pos, at) < 7)
+                {
+                    return;
+                }
+            } else {
+                free = Some(g);
+            }
+        }
+        if let Some(g) = free {
+            self.group_targets[g] = Some(building);
+        }
+    }
+
+    /// A script build project (`FUN_020c5f48`, `BuildProject::Update`): its site, or one the AI
+    /// chooses when that is no longer usable; the builder walks there and builds when it can
+    /// pay. In a campaign mission a builder that cannot get there waits.
+    fn script_build_commands(
+        &mut self,
+        state: &GameState,
+        data: &GameData,
+        project: usize,
+        unit: UnitId,
+        kind: BuildingKind,
+        site: Option<TilePos>,
+    ) -> Vec<Command> {
+        let me = self.player;
+        let u = &state.units[&unit];
+        if u.has_acted || u.is_newly_trained {
+            return Vec::new();
+        }
+        let Some(pos) = u.pos else {
+            return Vec::new();
+        };
+        let info = self.info.as_ref().expect("made at turn start");
+        let usable = |t: TilePos| {
+            site_valid(state, data, me, kind, t, Some(unit)).is_ok()
+                && state.building_at(t).is_none()
+                && !info.dangerous(state, data, unit, t)
+        };
+        let site = self
+            .script_sites
+            .get(&project)
+            .copied()
+            .or(site)
+            .filter(|t| usable(*t))
+            .or_else(|| {
+                sites::choose_site(
+                    state, data, info, &self.pers, me, kind, unit, &self.eco, None,
+                )
+            });
+        let Some(site) = site else {
+            return Vec::new();
+        };
+        self.script_sites.insert(project, site);
+        let build = Command::BuildBuilding {
+            builder_id: unit,
+            kind,
+            pos: site,
+        };
+        let footprint = state.map.footprint(site, data.buildings[&kind].footprint);
+        if footprint.contains(&pos) {
+            return if validate_command(state, data, &build).is_ok() {
+                vec![build]
+            } else {
+                Vec::new()
+            };
+        }
+        let paths = reachable_paths(state, data, unit);
+        if let Some(path) = footprint.iter().find_map(|t| paths.get(t)) {
+            let mv = Command::MoveUnit {
+                unit_id: unit,
+                path: path.clone(),
+            };
+            let mut s = state.clone();
+            if apply_command(&mut s, data, &mv).is_ok() {
+                if validate_command(&s, data, &build).is_ok() {
+                    return vec![mv, build];
+                }
+                return vec![mv];
+            }
+        }
+        tactics::move_toward(state, data, unit, site)
+            .into_iter()
+            .collect()
+    }
+
+    /// `FUN_0214b0c4`: where the first known enemy stands is remembered, unless within 5 tiles
+    /// of a place already remembered; up to five, then over a random one.
+    fn note_sighting(&mut self, state: &GameState) {
+        let Some(p) = self.known.iter().find_map(|t| match t {
+            AttackTarget::Unit(id) => state.units.get(id).and_then(|u| u.pos),
+            AttackTarget::Building(id) => state.buildings.get(id).map(|b| b.pos),
+        }) else {
+            return;
+        };
+        if self
+            .sightings
+            .iter()
+            .any(|s| state.map.manhattan(*s, p) < 6)
+        {
+            return;
+        }
+        if self.sightings.len() < 5 {
+            self.sightings.push(p);
+        } else {
+            let i = self.prng.pick_one(5) as usize;
+            self.sightings[i] = p;
+        }
     }
 
     /// A villager works its project; one in no project waits.
@@ -694,6 +1129,8 @@ impl DsAi {
                 self.eco.projects[idx].stale = 0;
                 vec![mv]
             }
+            // `BuildProject::Update`: in a campaign mission the project waits instead.
+            None if self.mission => Vec::new(),
             None => {
                 self.eco.projects.remove(idx);
                 Vec::new()
@@ -771,6 +1208,36 @@ impl DsAi {
         mv.into_iter().collect()
     }
 }
+
+/// The enemies the AI knows of (`FUN_0216d00c`): every living enemy unit and building; with
+/// `fog`, only those in the side's sight (Easy and Medium in a campaign mission; the ROM's
+/// Hard sees through fog).
+fn known_enemies(state: &GameState, me: PlayerId, fog: bool) -> Vec<AttackTarget> {
+    tactics::targets(state, me)
+        .into_iter()
+        .filter(|t| {
+            !fog || match t {
+                AttackTarget::Unit(id) => state.units[id]
+                    .pos
+                    .is_some_and(|p| crate::systems::visible_to(state, me, p)),
+                AttackTarget::Building(id) => {
+                    crate::systems::visible_to(state, me, state.buildings[id].pos)
+                }
+            }
+        })
+        .collect()
+}
+
+/// Whether the unit is in one of the seat's script projects, as a member or a builder.
+fn in_script_project(state: &GameState, me: PlayerId, unit: UnitId) -> bool {
+    state.mission.script.projects.iter().any(|p| {
+        p.seat == me
+            && !p.done
+            && (p.members.contains(&unit)
+                || matches!(p.kind, ProjectKind::Build { builder, .. } if builder == unit))
+    })
+}
+
 
 /// Heroes, ranged, melee, Monks, then Villagers; units on own buildings first, to free the
 /// spawn tiles for training.

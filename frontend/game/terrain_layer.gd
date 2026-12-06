@@ -102,21 +102,14 @@ func _cell_for(x: int, y: int) -> Vector2i:
 	return _single(t if table.single.has(t) else "PLAINS", p)
 
 
-## A bridge is drawn as open water under it with the deck of the atlas's bridge cell on top. The
-## water reaches the tile's edges at both ends of the bridge, so no bank or shore shows beside
-## the deck; on its sides it joins the water around it. Of the cell only the planks are taken:
+## A bridge is drawn as the water under it, joined to the water around it and with a shore where
+## the bridge lands, and the deck of the atlas's bridge cell on top. Of the cell only the planks
+## are taken:
 ## its rails run over grass on the cell's banks, so each rail is drawn by stretching a slice of
 ## it from over the water along the whole tile.
 func _add_bridge(p: Vector2i, dest: Rect2) -> void:
 	var runs_ns := _bridge_runs_ns(p)
-	var ends := [N, NE, NW, S, SE, SW] if runs_ns else [E, NE, SE, W, NW, SW]
 	var mask := _mask(p, func(o): return o == "" or o in WATER, true)
-	for b in ends:
-		mask |= b
-	# A corner is water only if both its sides are.
-	for c in [[NE, N, E], [SE, S, E], [SW, S, W], [NW, N, W]]:
-		if not (mask & c[1] and mask & c[2]):
-			mask &= ~c[0]
 	var set_name := "water_desert" if _desert_side(p) else "water_plains"
 	var w := _lookup(table.blob[set_name], mask, p)
 	_draws.append([dest, Rect2(w.x * cell, w.y * cell, cell, cell)])

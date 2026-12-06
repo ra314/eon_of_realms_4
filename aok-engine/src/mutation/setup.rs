@@ -80,7 +80,7 @@ pub fn setup_match(
     for i in 0..state.players.len() {
         refresh_markets(&mut state, data, PlayerId(i as u8));
     }
-    setup_mission(&mut state);
+    setup_mission(&mut state, data);
     // Who moves first: as configured, else player 1, but drawn on a map with fixed positions so
     // a fixed side does not also fix the turn order (REQUIREMENTS.md §13.2).
     let players = state.players.len();
@@ -99,6 +99,7 @@ pub fn setup_match(
     state.active_player = first;
     start_of_turn(&mut state, data, first, &mut events);
     check_objectives(&mut state, data, &mut events);
+    super::script::drive(&mut state, data, &mut events);
     Ok((state, events))
 }
 

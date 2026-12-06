@@ -270,7 +270,8 @@ fn apply_sight_changes(
 /// unfinished ones included (REQUIREMENTS.md §13.6). The match ends when only one team has
 /// players left, or when no human is left; a mission with goals only in the second case.
 pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    if state.outcome.is_some() {
+    // A mission script decides who has lost, and may give a seat with nothing units later.
+    if state.outcome.is_some() || super::script::has_script(state) {
         return;
     }
     let round = state.round_number;

@@ -309,8 +309,8 @@ func mark_lesson_done(id: String) -> void:
 	var done: Array = tutorial().completed
 	if not done.has(id):
 		done.append(id)
-	# Finishing the core lessons turns the tips off by default (TUTORIAL.md §6).
-	if id == "05_new_age" and not tutorial().has("tips_chosen"):
+	# Finishing the campaign turns the tips off by default (TUTORIAL.md §6).
+	if id == "joan6" and not tutorial().has("tips_chosen"):
 		tutorial().tips_enabled = false
 	save_profile()
 

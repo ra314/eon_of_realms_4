@@ -19,6 +19,7 @@ use aok_engine::modifier::{
 };
 use aok_engine::mutation::{setup_match, validate_command};
 use aok_engine::query;
+use aok_engine::script;
 use aok_engine::replay::{ActionLog, GameSession};
 use aok_engine::serial;
 use aok_engine::state::{
@@ -179,7 +180,9 @@ impl Frontend {
     /// Whether the player to act now is an AI or an RL seat.
     pub fn is_ai_turn(&self) -> bool {
         let s = &self.session.state;
+        // A mission script's dialogue waits for the person playing, whoever's turn it is.
         s.outcome.is_none()
+            && !aok_engine::mutation::script::waiting(s)
             && (self.ai.contains_key(&s.active_player) || self.is_rl_seat(s.active_player))
     }
 
@@ -601,7 +604,7 @@ impl Frontend {
                     json!({
                         "id": u.id.0,
                         "kind": u.kind.as_str(),
-                        "name": pretty(u.kind.as_str()),
+                        "name": unit_name(s, u),
                         "owner": u.owner.0,
                         "civ": s.player(u.owner).civ.as_str(),
                         "hp": u.hp,
@@ -740,6 +743,39 @@ impl Frontend {
             "met": s.mission.met,
             "spawned": s.mission.spawned,
             "goals": m.has_goals(),
+            "script": self.script_view(),
+        })
+    }
+
+    /// A mission script's dialogue, camera and marks (`aok_engine::script`), or null.
+    fn script_view(&self) -> Value {
+        let s = self.state();
+        let Some(file) = s.config.mission.as_ref().and_then(|m| m.script.as_deref()).and_then(script::script) else {
+            return Value::Null;
+        };
+        let sc = &s.mission.script;
+        let tiles = |ts: &[TilePos]| ts.iter().map(|t| [t.x, t.y]).collect::<Vec<_>>();
+        let marked_tiles: Vec<[u16; 2]> = sc
+            .marked_areas
+            .iter()
+            .flat_map(|a| tiles(file.area(*a)))
+            .collect();
+        let marked_units: Vec<u32> = sc
+            .marked_groups
+            .iter()
+            .flat_map(|g| script::group_units(s, *g))
+            .map(|id| id.0)
+            .collect();
+        json!({
+            "dialog": sc.dialog.as_ref().map(|d| json!({
+                "speaker": d.speaker,
+                "text": d.text,
+                "ask": d.ask.is_some(),
+            })),
+            "camera_seq": sc.camera_seq,
+            "camera": tiles(&sc.camera),
+            "marked_tiles": marked_tiles,
+            "marked_units": marked_units,
         })
     }
 
@@ -776,7 +812,7 @@ impl Frontend {
         let info = json!({
             "id": id.0,
             "kind": u.kind.as_str(),
-            "name": pretty(u.kind.as_str()),
+            "name": unit_name(s, u),
             "owner": u.owner.0,
             "civ": s.player(u.owner).civ.as_str(),
             "hp": u.hp,
@@ -1322,6 +1358,16 @@ pub fn events_json(events: &[GameEvent]) -> Value {
 /// The static records the frontend shows: unit, building, terrain, tech and civ tables, and the
 /// library text.
 /// The shipped tutorial lessons, in order: id, title, summary and map.
+/// A unit's name: a campaign character's own, else its kind's.
+fn unit_name(s: &GameState, u: &aok_engine::state::UnitInstance) -> String {
+    s.mission
+        .script
+        .names
+        .get(&u.id)
+        .cloned()
+        .unwrap_or_else(|| pretty(u.kind.as_str()))
+}
+
 pub fn lessons() -> Value {
     let lessons = mission::lessons().unwrap_or_default();
     Value::Array(
@@ -1332,6 +1378,8 @@ pub fn lessons() -> Value {
                     "id": m.id,
                     "title": m.title,
                     "summary": m.summary,
+                    "briefing": m.briefing,
+                    "debriefing": m.debriefing,
                     "map": m.map,
                     "objectives": m.objectives.iter()
                         .filter(|o| o.role != ObjectiveRole::Hidden)
@@ -1719,7 +1767,17 @@ while line := f.readline():
     fn lessons_start_and_play() {
         let data = Arc::new(GameData::load_test());
         let lessons = lessons();
-        assert_eq!(lessons.as_array().unwrap().len(), 8);
+        assert_eq!(lessons.as_array().unwrap().len(), 6);
+        // Answers the mission script's lines (no to its questions, as yes repeats a lesson).
+        let talk = |f: &mut Frontend| {
+            let mut lines = 0;
+            while aok_engine::mutation::script::waiting(&f.session.state) {
+                let ask = f.session.state.mission.script.dialog.as_ref().unwrap().ask.is_some();
+                f.submit(Command::ScriptReply { yes: !ask }).unwrap();
+                lines += 1;
+                assert!(lines < 500, "a dialogue that never ends");
+            }
+        };
         for l in lessons.as_array().unwrap() {
             let id = l["id"].as_str().unwrap();
             let map = l["map"].as_str().unwrap();
@@ -1728,9 +1786,15 @@ while line := f.readline():
             let v = f.view(PlayerId(0));
             assert_eq!(v["mission"]["id"], id);
             assert!(!v["mission"]["objectives"].as_array().unwrap().is_empty());
+            assert!(v["mission"]["script"]["dialog"]["text"].is_string(), "{id}: no opening line");
+            talk(&mut f);
             f.submit(Command::EndTurn).unwrap();
             let mut steps = 0;
-            while f.is_ai_turn() {
+            loop {
+                talk(&mut f);
+                if !f.is_ai_turn() {
+                    break;
+                }
                 f.ai_step().expect("an AI turn");
                 steps += 1;
                 assert!(steps < 500, "{id}: a seat never ended its turn");
@@ -1744,9 +1808,8 @@ while line := f.readline():
         }
     }
 
-    /// The advisor's scripts (frontend/tutorial): every lesson has one; each step has an id and a
-    /// short line; triggers are ones the director knows; marked tiles are on the lesson's map and
-    /// objective indices exist.
+    /// The advisor's tips (frontend/tutorial/tips.json): each has an id and a short line, and its
+    /// triggers are ones the director knows.
     #[test]
     fn lesson_scripts_are_valid() {
         const TRIGGERS: &[&str] = &[
@@ -1839,40 +1902,6 @@ while line := f.readline():
         .unwrap();
         for t in tips["tips"].as_array().unwrap() {
             check_step(t, (u64::MAX, u64::MAX), 0, 0, "tips.json");
-        }
-        for m in mission::lessons().unwrap() {
-            let file = format!("../frontend/tutorial/lessons/{}.json", m.id);
-            let script: Value = serde_json::from_str(
-                &std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}")),
-            )
-            .unwrap_or_else(|e| panic!("{file}: {e}"));
-            let map: Value = serde_json::from_str(
-                &std::fs::read_to_string(format!("../Maps/{}.txt", m.map)).unwrap(),
-            )
-            .unwrap();
-            let size: Vec<u64> = map["map_size"]
-                .as_str()
-                .unwrap()
-                .trim_matches(|c| c == '(' || c == ')')
-                .split(", ")
-                .map(|n| n.parse().unwrap())
-                .collect();
-            let mut ids = std::collections::BTreeSet::new();
-            for group in ["steps", "reactive"] {
-                for s in script[group].as_array().unwrap() {
-                    check_step(
-                        s,
-                        (size[0], size[1]),
-                        m.objectives.len(),
-                        m.spawns.len(),
-                        &file,
-                    );
-                    assert!(
-                        ids.insert(s["id"].as_str().unwrap().to_owned()),
-                        "{file}: duplicate id"
-                    );
-                }
-            }
         }
     }
 

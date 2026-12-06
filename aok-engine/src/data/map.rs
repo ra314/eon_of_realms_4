@@ -137,6 +137,10 @@ struct RawMap {
     hold_out: Option<RawHoldOut>,
     #[serde(default)]
     fixed_positions: bool,
+    /// A mission script's map (`crate::script`): a position may start empty, the script putting
+    /// its units there later.
+    #[serde(default)]
+    scripted: bool,
 }
 
 impl MapFile {
@@ -296,7 +300,7 @@ fn build(id: MapId, raw: RawMap, data: &GameData, p: &mut Vec<String>) -> Option
     let mut unit_tiles = BTreeSet::new();
     let mut building_tiles = BTreeSet::new();
     for (i, spawn) in raw.spawn_positions.iter().enumerate() {
-        if spawn.is_empty() {
+        if spawn.is_empty() && !raw.scripted {
             p.push(format!("starting position {i} is empty"));
         }
         let mut objects = Vec::new();

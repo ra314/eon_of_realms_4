@@ -956,7 +956,9 @@ func show_results(outcome: Dictionary) -> void:
 ## The end of a lesson: its objectives, then the next lesson, a retry or the tutorial menu.
 func _lesson_results(won: bool) -> void:
 	var v := _overlay(0.8, false)
-	var t := Ui.heading("Lesson complete!" if won else "Lesson failed")
+	var campaign: bool = game.script_dialog != null
+	var t := Ui.heading(("Mission complete!" if won else "Mission failed") if campaign \
+		else ("Lesson complete!" if won else "Lesson failed"))
 	t.add_theme_font_size_override("font_size", 36)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
@@ -975,6 +977,14 @@ func _lesson_results(won: bool) -> void:
 		var l := Ui.label("%s  %s%s" % [mark, o.text, "  (bonus)" if o.bonus else ""], 16)
 		l.add_theme_color_override("font_color", Color("8fe07a") if o.met else Ui.TEXT_DIM)
 		v.add_child(l)
+	# The original's closing story for a won mission.
+	if won:
+		for para in Session.lesson.get("debriefing", []):
+			var story := Ui.label(para, 15)
+			story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			story.custom_minimum_size = Vector2(640, 0)
+			story.add_theme_color_override("font_color", Color("d8cfb8"))
+			v.add_child(story)
 	var id: String = Session.lesson.id
 	if won:
 		Session.mark_lesson_done(id)
@@ -983,7 +993,7 @@ func _lesson_results(won: bool) -> void:
 	h.add_theme_constant_override("separation", 12)
 	var next_id := Session.next_lesson(id)
 	if won and next_id != "":
-		var next := Ui.button("  Next Lesson  ")
+		var next := Ui.button("  Next Mission  " if campaign else "  Next Lesson  ")
 		next.pressed.connect(func(): Session.start_lesson(next_id, Session.lesson.get("advisor", true)))
 		h.add_child(next)
 		next.grab_focus.call_deferred()

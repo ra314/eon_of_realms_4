@@ -3,6 +3,7 @@
 
 use super::economy::{cancel_research, complete_building};
 use super::mission;
+use super::script;
 use super::random::explore_ruin;
 use super::turn::end_turn;
 use super::units::{activate_power, convert, merge};
@@ -43,6 +44,7 @@ use crate::systems::target_owner;
 
 /// What a passed check hands to `apply`.
 pub(super) enum Checked {
+    Reply,
     Build {
         cost: ResourceCost,
     },
@@ -105,7 +107,9 @@ pub(super) fn check(
     if state.outcome.is_some() {
         return Err(CommandError::MatchOver);
     }
+    script::gate(state, cmd)?;
     match cmd {
+        Command::ScriptReply { .. } => Ok(Checked::Reply),
         Command::MoveUnit { unit_id, path } => {
             own_unit(state, *unit_id)?;
             check_path(state, data, *unit_id, path)?;
@@ -344,6 +348,7 @@ pub(super) fn apply(
     events: &mut Vec<GameEvent>,
 ) {
     match (cmd, checked) {
+        (Command::ScriptReply { yes }, Checked::Reply) => script::reply(state, *yes),
         (Command::MoveUnit { unit_id, path }, Checked::Move) => {
             move_unit_unseen(state, data, *unit_id, path, events);
             refresh_visibility(state, data, events);
@@ -382,7 +387,10 @@ pub(super) fn apply(
                 pos,
             },
             Checked::Build { cost },
-        ) => build(state, data, *builder_id, *kind, *pos, cost, events),
+        ) => {
+            build(state, data, *builder_id, *kind, *pos, cost, events);
+            script::note_created(state, state.active_player);
+        }
         (Command::FinishBuilding { builder_id }, Checked::Finish { building }) => {
             act(state, *builder_id);
             complete_building(state, data, building, events);
@@ -409,6 +417,7 @@ pub(super) fn apply(
             pay(state, cost);
             train(state, data, building, *kind);
             mission::note_trained(state, *kind);
+            script::note_created(state, state.active_player);
             refresh_visibility(state, data, events);
         }
         (Command::StartResearch { tech_id, .. }, Checked::Research { cost }) => {
@@ -496,6 +505,7 @@ pub(super) fn apply(
         _ => unreachable!("check returned a result for another command"),
     }
     mission::check_objectives(state, data, events);
+    script::drive(state, data, events);
 }
 
 fn own_unit(state: &GameState, id: UnitId) -> Result<&UnitInstance, CommandError> {

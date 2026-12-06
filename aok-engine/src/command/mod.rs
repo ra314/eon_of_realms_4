@@ -105,6 +105,11 @@ pub enum Command {
         unit_id: UnitId,
     },
     EndTurn,
+    /// Closes the mission script's dialogue; for a question, `yes` is the answer
+    /// (`mutation::script`). Any seat may send it.
+    ScriptReply {
+        yes: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +129,12 @@ pub enum RelicSource {
 /// Why a command was rejected. Nothing changes when a command is rejected.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum CommandError {
+    #[error("the mission is waiting for its dialogue to be answered")]
+    DialogOpen,
+    #[error("no dialogue is waiting")]
+    NoDialog,
+    #[error("the mission does not allow that now")]
+    NotNow,
     #[error("the match is over")]
     MatchOver,
     #[error("it is not this player's turn")]

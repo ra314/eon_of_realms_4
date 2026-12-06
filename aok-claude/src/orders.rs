@@ -1181,6 +1181,7 @@ fn describe(
             after.buildings.get(building_id).map_or(0, |b| b.wall_level)
         ),
         Command::Wait { unit_id } => format!("u{} holds for the turn", unit_id.0),
+        Command::ScriptReply { yes } => format!("answered {}", if *yes { "yes" } else { "no" }),
         Command::MoveUnit { .. } | Command::EndTurn => {
             let _ = data;
             "done".into()

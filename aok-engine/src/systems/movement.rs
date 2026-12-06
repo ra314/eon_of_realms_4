@@ -73,7 +73,14 @@ pub fn effective_speed(state: &GameState, data: &GameData, unit: &UnitInstance) 
         })
         .sum();
     let power = unit.stat_mod.as_ref().map_or(0, |m| m.move_delta);
-    (i64::from(rec.speed) + i64::from(techs) + i64::from(power)).max(0) as u32
+    let base = state
+        .mission
+        .script
+        .stats
+        .get(&unit.id)
+        .and_then(|o| o.speed)
+        .unwrap_or(u32::from(rec.speed));
+    (i64::from(base) + i64::from(techs) + i64::from(power)).max(0) as u32
 }
 
 /// Why a planned path is not allowed.

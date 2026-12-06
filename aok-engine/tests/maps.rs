@@ -12,7 +12,7 @@ static MAPS: LazyLock<BTreeMap<String, MapFile>> = LazyLock::new(|| {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../Maps");
     let mut maps = BTreeMap::new();
     let mut errors = Vec::new();
-    // The freeplay maps, then the tutorial's, as "tutorial/<name>".
+    // The freeplay maps, then the tutorial campaign's, as "joan/<name>".
     let files = |sub: &str| {
         let prefix = if sub.is_empty() {
             String::new()
@@ -31,7 +31,7 @@ static MAPS: LazyLock<BTreeMap<String, MapFile>> = LazyLock::new(|| {
             })
             .collect::<Vec<_>>()
     };
-    for (id, path) in files("").into_iter().chain(files("tutorial")) {
+    for (id, path) in files("").into_iter().chain(files("joan")) {
         let text = std::fs::read_to_string(&path).unwrap();
         match MapFile::from_json(MapId::new(&id), &text, &DATA) {
             Ok(map) => {
@@ -54,10 +54,10 @@ fn map(id: &str) -> &'static MapFile {
 
 #[test]
 fn every_map_loads() {
-    assert_eq!(MAPS.len(), 39);
+    assert_eq!(MAPS.len(), 38);
     let new: Vec<&str> = MAPS
         .values()
-        .filter(|m| !m.legacy && !m.id.as_str().starts_with("tutorial/"))
+        .filter(|m| !m.legacy && !m.id.as_str().starts_with("joan/"))
         .map(|m| m.id.as_str())
         .collect();
     // Besides bastion and proving_grounds: the RL benchmark's battle maps (germania_battle,

@@ -1,10 +1,46 @@
 # Age of Empires: The Age of Kings — PC Clone
 ## Tutorial Design
-**Version:** 1.2 | **Status:** Implemented; §11 lists where the build differs from this design
+**Version:** 2.0 | **Status:** The eight designed lessons (§3–5, §7.2–7.4) were replaced on 2026-12-06 by the original game's tutorial campaign, ported from the ROM (§0). The advisor tips in ordinary games (§6) remain.
 
 **Companion documents:** `REQUIREMENTS.md`, `ARCHITECTURE.md` (§22 Campaign System)
 
 ---
+
+## 0. The Tutorial Campaign (as built)
+
+The tutorial is the original DS game's tutorial campaign, Joan of Arc, in six missions: Escort to Chinon, Sword of the Saint, From Peasant to General, Breakthrough to Orleans, Lifting the Siege of Orleans, Crowning of King Charles. Maps, units, objectives, dialogue, story text and mission logic all come from the ROM.
+
+**Extraction.** `tools/rip_joan_campaign.py [DECOMP_DIR]` (default `../Decomp`) reads the decompilation's ARM9 binary and data files and writes, per mission N:
+
+| File | Contents |
+|---|---|
+| `Maps/joan/joanN.txt` | Terrain, resources, buildings; `scripted: true` allows empty start positions; `fixed_positions: true` |
+| `aok-engine/data/missions/joan/joanN.ron` | Seats (civ, controller, resources, age, techs, switches), objectives as `Script(key)`, title, goal summary, briefing and debriefing text |
+| `aok-engine/data/missions/joan/joanN.script.json` | The mission's script: its ARM code translated to a small op list, the areas and map tags it refers to, strings, and campaign characters |
+
+The original runs each mission's script function (table at arm9 `0x0219e828`) whenever its action queue is empty. The tool disassembles each function by following control flow, does constant propagation, and rewrites each call to a known primitive (condition or action) as `call`, keeping compares, branches and the flag/memory loads and stores. Unit, building and tech arguments are resolved to engine kinds through `Design Docs/units.csv`, `buildings.csv` and `techs.csv`.
+
+Generated files are not edited by hand; rerun the tool. One fix is applied in the tool: a line in mission 2 credited to Jelme (Genghis Khan campaign) is given to Jean de Metz.
+
+**Engine.** `aok_engine::script` loads the script files; `mutation::script` runs them:
+
+- A VM executes the op list with ARM condition flags. Conditions read the state immediately; actions are queued and applied one at a time; a dialogue line blocks the queue until the player answers it with `Command::ScriptReply { yes }`.
+- While a line is open, only `ScriptReply` is accepted (`CommandError::DialogOpen`); `is_ai_turn` is false.
+- Per-seat switches from the script (can train, research, build; no income; unit and Town Center caps; hero powers) gate commands with `CommandError::NotNow`.
+- Script goals map to objectives (`ObjectiveKind::Script { key }`). The mission is won when every primary goal is met and the queue is empty; the script's Lose action loses it. Elimination is not checked in scripted missions.
+- AI seats get orders from the script (move to area, attack tag, build); the `Script` controller in `ai::scripted` follows them, else attacks what it can reach. The original drives these through its TacticalManager; this is an approximation.
+- Campaign characters (Jean de Metz, Earl Talbot, the Dauphin, the Trade Cart) are existing unit kinds with the ROM's attack, defence, speed and sight applied by `StatOverride` and a display name. No unit kinds were added, so the RL encoders are unchanged.
+- Script state (`MissionProgress.script`) is saved; older saves load through the `NO_SCRIPTS` shape in `serial`.
+
+**Frontend.** `frontend/tutorial/script_dialog.gd` shows the open line with the speaker's portrait and Continue, or Yes / No (Space/Enter, Y/N), pans to the script's camera target and marks its highlighted areas and units with the coach. `tutorial_menu.gd` lists the six missions with their briefing; the results card shows the debriefing after a win.
+
+**Known gaps.**
+- Dialogue refers to the DS controls (e.g. "Select DONE").
+- Enemy behaviour follows the script's orders only approximately (see above).
+- `Mark`'s second argument is read as a group id when above 4, else as an area; not confirmed.
+- Missions 4 and 6 have a third, allied seat in the ROM that no script line refers to; it is left out.
+
+**Tests.** `aok-engine/tests/joan.rs` starts every mission and plays its dialogue; `aok-gdext` `lessons_start_and_play` starts each mission through the frontend and plays a day.
 
 ## Table of Contents
 

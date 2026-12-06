@@ -5,22 +5,22 @@
 
 use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
-use crate::data::{Age, CivId, ExperimentFlags, MapId, ResourceCost, UnitKind};
+use crate::data::{Age, CivId, ExperimentFlags, MapId, ResourceCost, TechId, UnitKind};
+use crate::script::SeatSwitches;
 use crate::state::{
     AiPersonality, Difficulty, MatchConfig, MatchMode, PlayerConfig, PlayerId, VictoryCondition,
 };
 use serde::{Deserialize, Serialize};
 
-/// The shipped missions: the tutorial lessons, in order.
+/// The shipped missions: the tutorial, in order. It is the original game's tutorial campaign,
+/// Joan of Arc, ripped by `tools/rip_joan_campaign.py` (`Design Docs/TUTORIAL.md`).
 pub const LESSONS: &[&str] = &[
-    include_str!("../data/missions/01_road.ron"),
-    include_str!("../data/missions/02_bandits.ron"),
-    include_str!("../data/missions/03_town.ron"),
-    include_str!("../data/missions/04_call_to_arms.ron"),
-    include_str!("../data/missions/05_new_age.ron"),
-    include_str!("../data/missions/06_faith.ron"),
-    include_str!("../data/missions/07_siege.ron"),
-    include_str!("../data/missions/08_first_match.ron"),
+    include_str!("../data/missions/joan/joan1.ron"),
+    include_str!("../data/missions/joan/joan2.ron"),
+    include_str!("../data/missions/joan/joan3.ron"),
+    include_str!("../data/missions/joan/joan4.ron"),
+    include_str!("../data/missions/joan/joan5.ron"),
+    include_str!("../data/missions/joan/joan6.ron"),
 ];
 
 /// Every shipped lesson, parsed.
@@ -40,6 +40,12 @@ pub struct MissionFile {
     pub title: String,
     /// One line on what the mission teaches.
     pub summary: String,
+    /// The story told before the mission, a paragraph each.
+    #[serde(default)]
+    pub briefing: Vec<String>,
+    /// The story told after it is won.
+    #[serde(default)]
+    pub debriefing: Vec<String>,
     /// The map file under `Maps/`, without the extension: `"tutorial/01_road"`, `"high_pass"`.
     pub map: String,
     /// Freeplay rules (random events, hero respawn), as lesson 8; otherwise campaign rules.
@@ -66,6 +72,9 @@ pub struct MissionFile {
     /// Start units not at full health: (tile, HP).
     #[serde(default)]
     pub start_hp: Vec<(TilePos, u32)>,
+    /// The mission script that runs it (`crate::script`), by id.
+    #[serde(default)]
+    pub script: Option<String>,
 }
 
 fn conquest() -> VictoryCondition {
@@ -86,6 +95,15 @@ pub struct MissionPlayer {
     /// Starting food and gold; 1500 each when unset.
     #[serde(default)]
     pub resources: Option<ResourceCost>,
+    /// The seat's own starting age, when not the mission's.
+    #[serde(default)]
+    pub age: Option<Age>,
+    /// Techs the seat starts with, besides the earlier ages'.
+    #[serde(default)]
+    pub techs: Vec<TechId>,
+    /// What a script lets the seat do (`crate::script::SeatSwitches`).
+    #[serde(default)]
+    pub switches: Option<SeatSwitches>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +120,9 @@ pub enum Controller {
     Scripted {
         groups: Vec<ScriptedGroup>,
     },
+    /// Moves as the mission script orders (`crate::script::Order`); units without orders attack
+    /// what they can reach from where they stand.
+    Script,
 }
 
 /// Some of a scripted player's units and how they act.
@@ -227,6 +248,10 @@ pub enum ObjectiveKind {
     },
     AnyOf(Vec<ObjectiveKind>),
     AllOf(Vec<ObjectiveKind>),
+    /// The mission script has set the goal `key` (`crate::script`).
+    Script {
+        key: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,12 +292,20 @@ pub struct MissionRules {
     pub start_hp: Vec<(TilePos, u32)>,
     /// Per player.
     pub seats: Vec<SeatRules>,
+    #[serde(default, deserialize_with = "crate::serial::before_scripts")]
+    pub script: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatRules {
     pub resources: Option<ResourceCost>,
     pub controller: Controller,
+    #[serde(default, deserialize_with = "crate::serial::before_scripts")]
+    pub age: Option<Age>,
+    #[serde(default, deserialize_with = "crate::serial::before_scripts")]
+    pub techs: Vec<TechId>,
+    #[serde(default, deserialize_with = "crate::serial::before_scripts")]
+    pub switches: Option<SeatSwitches>,
 }
 
 impl MissionRules {
@@ -305,7 +338,9 @@ impl MissionFile {
                         personality,
                         difficulty,
                     } => (true, Some(*personality), Some(*difficulty)),
-                    Controller::Dormant | Controller::Scripted { .. } => (true, None, None),
+                    Controller::Dormant | Controller::Scripted { .. } | Controller::Script => {
+                        (true, None, None)
+                    }
                 };
                 PlayerConfig {
                     civ: p.civ,
@@ -339,7 +374,8 @@ impl MissionFile {
             wrap_map: false,
             hero_conversion: false,
             experiments: ExperimentFlags::EMPTY,
-            first_player: None,
+            // The original's player always moves first in its missions.
+            first_player: self.script.as_ref().map(|_| PlayerId(0)),
             mission: Some(MissionRules {
                 id: self.id.clone(),
                 objectives: self.objectives.clone(),
@@ -351,8 +387,12 @@ impl MissionFile {
                     .map(|p| SeatRules {
                         resources: p.resources,
                         controller: p.controller.clone(),
+                        age: p.age,
+                        techs: p.techs.clone(),
+                        switches: p.switches.clone(),
                     })
                     .collect(),
+                script: self.script.clone(),
             }),
         }
     }

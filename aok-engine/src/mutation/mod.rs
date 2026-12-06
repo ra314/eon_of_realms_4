@@ -5,6 +5,7 @@ mod commands;
 pub mod economy;
 pub mod mission;
 pub mod random;
+pub mod script;
 pub mod setup;
 pub mod turn;
 mod undo;
@@ -47,5 +48,8 @@ pub fn apply_command(
 pub fn reveal(state: &mut GameState, data: &GameData) -> Vec<GameEvent> {
     let mut events = Vec::new();
     world::refresh_visibility(state, data, &mut events);
+    // As `apply_command` would have after the move.
+    mission::check_objectives(state, data, &mut events);
+    script::drive(state, data, &mut events);
     events
 }

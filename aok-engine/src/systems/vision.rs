@@ -96,7 +96,14 @@ pub fn unit_sight(state: &GameState, data: &GameData, unit: &UnitInstance, on_ti
         (true, Some(p)) => u32::from(data.terrain[state.map.terrain(p)].sight_boost),
         _ => 0,
     };
-    u32::from(rec.sight) + techs + tile
+    let base = state
+        .mission
+        .script
+        .stats
+        .get(&unit.id)
+        .and_then(|o| o.sight)
+        .unwrap_or(u32::from(rec.sight));
+    base + techs + tile
 }
 
 fn building_sight(state: &GameState, data: &GameData, owner: PlayerId, kind: BuildingKind) -> u32 {

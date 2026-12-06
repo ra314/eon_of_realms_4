@@ -59,7 +59,9 @@ pub fn type_index(cmd: &Command) -> usize {
         Command::CaptureRelic { .. } => 17,
         Command::DonateRelic { .. } => 18,
         Command::Wait { .. } => 19,
-        Command::EndTurn => 20,
+        // Only a mission script's dialogue asks for it, and RL plays no mission scripts; sharing
+        // EndTurn's index keeps the action encoding the trained models read.
+        Command::EndTurn | Command::ScriptReply { .. } => 20,
     }
 }
 
@@ -281,7 +283,7 @@ fn encode_action(
             target = building_pos(church_id);
         }
         Command::Wait { unit_id } => actor = unit_pos(unit_id),
-        Command::CancelResearch | Command::EndTurn => {}
+        Command::CancelResearch | Command::EndTurn | Command::ScriptReply { .. } => {}
     }
     let xy = |p: Option<TilePos>| p.map_or((-1, -1), |p| (p.x as i16, p.y as i16));
     let (ax, ay) = xy(actor);

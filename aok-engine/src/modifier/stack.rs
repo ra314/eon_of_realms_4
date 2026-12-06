@@ -441,14 +441,19 @@ pub fn effective_range(state: &GameState, data: &GameData, unit: UnitId) -> u32 
 }
 
 /// Base (ATK, DEF): the unit record's, or a hero's for its owner's current age (§8.2).
+/// A mission script may have set either (`crate::script::StatOverride`).
 pub fn base_stats(state: &GameState, data: &GameData, u: &UnitInstance) -> (u32, u32) {
     let rec = &data.units[&u.kind];
-    if rec.is_hero {
+    let (atk, def) = if rec.is_hero {
         let player = state.player(u.owner);
         let s = data.civs[&player.civ].hero_stats(player.age);
         (s.atk, s.def)
     } else {
         (rec.attack_stat, rec.defense_stat)
+    };
+    match state.mission.script.stats.get(&u.id) {
+        Some(o) => (o.atk.unwrap_or(atk), o.def.unwrap_or(def)),
+        None => (atk, def),
     }
 }
 

@@ -15,7 +15,7 @@ pub const PLAYER: PlayerId = PlayerId(0);
 
 /// After the start objects are placed, before the first turn: starting resources, the scripted
 /// groups of the units already on the map, and empty progress.
-pub fn setup_mission(state: &mut GameState) {
+pub fn setup_mission(state: &mut GameState, data: &GameData) {
     let Some(rules) = state.config.mission.clone() else {
         return;
     };
@@ -24,6 +24,15 @@ pub fn setup_mission(state: &mut GameState) {
             state.players[i].food = r.food;
             state.players[i].gold = r.gold;
         }
+        if let Some(age) = seat.age {
+            let p = &mut state.players[i];
+            p.age = age;
+            p.researched_techs
+                .extend(data.techs.values().filter(|t| t.min_age < age).map(|t| t.id));
+        }
+        state.players[i]
+            .researched_techs
+            .extend(seat.techs.iter().copied());
         if let Controller::Scripted { groups } = &seat.controller {
             for (g, group) in groups.iter().enumerate() {
                 for pos in &group.units {
@@ -44,6 +53,7 @@ pub fn setup_mission(state: &mut GameState) {
     }
     state.mission.met = vec![false; rules.objectives.len()];
     state.mission.spawned = vec![false; rules.spawns.len()];
+    super::script::setup_script(state, data);
 }
 
 /// At the start of player 0's turn: every spawn now due appears.
@@ -109,7 +119,9 @@ pub fn check_objectives(state: &mut GameState, data: &GameData, events: &mut Vec
     for (i, o) in rules.objectives.iter().enumerate() {
         let survives = matches!(o.kind, ObjectiveKind::UnitSurvives { .. });
         let was = state.mission.met.get(i).copied().unwrap_or(false);
-        if was && !survives {
+        // A script's goals may be unmet again ("We've lost the relic!").
+        let script = matches!(o.kind, ObjectiveKind::Script { .. });
+        if was && !survives && !script {
             continue;
         }
         let open = o.by_round.is_none_or(|r| state.round_number <= r)
@@ -125,7 +137,8 @@ pub fn check_objectives(state: &mut GameState, data: &GameData, events: &mut Vec
         }
         lost |= survives && !now && o.role == ObjectiveRole::Primary;
     }
-    if state.outcome.is_some() || !rules.has_goals() {
+    // A script ends its mission itself, once its dialogue is done (`mutation::script`).
+    if state.outcome.is_some() || !rules.has_goals() || rules.script.is_some() {
         return;
     }
     let won = rules
@@ -141,7 +154,7 @@ pub fn check_objectives(state: &mut GameState, data: &GameData, events: &mut Vec
 }
 
 /// Ends a mission: player 0 first if won, else after every other player.
-fn end_mission(state: &mut GameState, events: &mut Vec<GameEvent>, won: bool) {
+pub(super) fn end_mission(state: &mut GameState, events: &mut Vec<GameEvent>, won: bool) {
     if state.outcome.is_some() {
         return;
     }
@@ -224,6 +237,9 @@ fn holds(state: &GameState, data: &GameData, kind: &ObjectiveKind) -> bool {
             .values()
             .any(|b| b.owner == *player && b.kind == *kind && visible_to(state, PLAYER, b.pos)),
         ObjectiveKind::PlayerDefeated { player } => state.player(*player).defeated_round.is_some(),
+        ObjectiveKind::Script { key } => {
+            state.mission.script.goals.get(key).copied().unwrap_or(false)
+        }
         ObjectiveKind::AnyOf(kinds) => kinds.iter().any(|k| holds(state, data, k)),
         ObjectiveKind::AllOf(kinds) => kinds.iter().all(|k| holds(state, data, k)),
     }

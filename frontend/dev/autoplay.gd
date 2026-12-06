@@ -9,7 +9,7 @@ extends Node
 ##       [--settings]      with --menu: open the Settings popup
 ##       [--wait=SECONDS]  with --menu: wait first (the AIs play behind the menu); with
 ##                         [--players=N] the menu's player count, [--no_heroes] Heroes off
-##       [--lesson=ID]     play tutorial lesson ID (e.g. 01_road) instead; [--silent] without
+##       [--lesson=ID]     play tutorial lesson ID (e.g. joan1) instead; [--silent] without
 ##                         the advisor; [--next=N] read N advisor lines first; [--pan] pan the
 ##                         camera as a player would; [--results=won|lost] show the lesson's end card
 ##                         ([--retry]: then retry from this morning)
@@ -182,6 +182,9 @@ func _run() -> void:
 	for i in int(args.get("next", "0")):
 		if game.director != null:
 			game.director.next_line()
+		elif game.script_dialog != null and game.script_dialog.waiting():
+			# Continue, and no to questions (a yes to "explain that again?" repeats it).
+			game.script_dialog.answer(game.script_dialog.buttons.get_child_count() == 1)
 		await _frames(1)
 	for turn in int(args.get("turns", "0")):
 		await _wait_others(game)

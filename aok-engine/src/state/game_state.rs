@@ -265,6 +265,9 @@ pub struct MissionProgress {
     pub conversions: u32,
     /// Repairs player 0 has made.
     pub repairs: u32,
+    /// The mission script's state (`crate::script`).
+    #[serde(default, deserialize_with = "crate::serial::before_scripts")]
+    pub script: crate::script::ScriptState,
 }
 
 /// At most one per player (ARCHITECTURE.md §20).

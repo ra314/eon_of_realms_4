@@ -5,6 +5,7 @@ use super::economy::{
     complete_building, complete_with_builders, refresh_markets, resolve_research,
 };
 use super::mission::run_spawns;
+use super::script;
 use super::random::roll_random_event;
 use super::world::{
     add_food, add_gold, check_elimination, check_hold_out, check_time_limit, message,
@@ -76,12 +77,19 @@ pub fn start_of_turn(
             u.hp = (u.hp + READY_HP).min(MAX_HP);
         }
     }
-    // 5. Omen, income and the unit cap.
+    // 5. Omen, income and the unit cap (a mission script may switch income off or fix the cap).
     state.players[player.index()].omen_pct = 0;
-    let income = calculate_turn_income(state, data, player);
+    let switches = script::switches(state, player);
+    let mut income = calculate_turn_income(state, data, player);
+    if !switches.income {
+        income.food = 0;
+        income.gold = 0;
+    }
     add_food(state, player, income.food);
     add_gold(state, player, income.gold);
-    let cap = unit_cap(state, player, &income);
+    let cap = switches
+        .unit_cap
+        .unwrap_or_else(|| unit_cap(state, player, &income));
     let p = &mut state.players[player.index()];
     p.turn_income = income.food + income.gold;
     p.unit_cap = cap;
@@ -94,6 +102,7 @@ pub fn start_of_turn(
     roll_random_event(state, data, player, income.food, income.gold, events);
     // A mission's spawns now due, at the start of the human's turn.
     run_spawns(state, data, player);
+    script::clear_created(state);
     // 8. Visibility, and the income line of the message log.
     refresh_visibility(state, data, events);
     message(

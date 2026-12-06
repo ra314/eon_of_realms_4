@@ -220,7 +220,8 @@ fn tiles(s: &GameState, cmd: &Command) -> Value {
         Command::CancelResearch
         | Command::TradeResources { .. }
         | Command::BeginAgeAdvance
-        | Command::EndTurn => vec![],
+        | Command::EndTurn
+        | Command::ScriptReply { .. } => vec![],
     };
     json!(t.into_iter().flatten().collect::<Vec<_>>())
 }
@@ -330,6 +331,7 @@ fn describe(s: &GameState, cmd: &Command) -> String {
         }
         Command::Wait { unit_id } => format!("{} holds", unit(unit_id)),
         Command::EndTurn => "ends the turn".into(),
+        Command::ScriptReply { yes } => format!("answers {}", if *yes { "yes" } else { "no" }),
     }
 }
 

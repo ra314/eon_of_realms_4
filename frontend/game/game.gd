@@ -11,6 +11,7 @@ const FogLayer := preload("res://frontend/game/fog_layer.gd")
 const CameraRig := preload("res://frontend/game/camera.gd")
 const Hud := preload("res://frontend/game/hud.gd")
 const Director := preload("res://frontend/tutorial/director.gd")
+const ScriptDialog := preload("res://frontend/tutorial/script_dialog.gd")
 const T := Art.TILE
 
 const MOVE_COLOR := Color("3f8cff")
@@ -59,6 +60,8 @@ var targets := {}
 var build_choice = null
 ## The tutorial's advisor, in lessons and when advisor tips are on; null otherwise.
 var director: Node
+## A mission script's dialogue (the tutorial campaign); null in other matches.
+var script_dialog: Node
 
 
 func _ready() -> void:
@@ -140,6 +143,15 @@ func _start_director() -> void:
 			if l.id == mission.id:
 				Session.lesson = l.duplicate()
 				Session.lesson.advisor = true
+	# The tutorial campaign talks through its own script; no advisor beside it.
+	if mission != null and mission.get("script") != null:
+		Session.morning.erase("restore")
+		script_dialog = ScriptDialog.new()
+		script_dialog.game = self
+		add_child(script_dialog)
+		if not script_dialog.refocus():
+			_focus_on_own()
+		return
 	var tips: bool = Session.tutorial().tips_enabled and _humans().size() == 1
 	if Session.lesson.is_empty() and not tips:
 		return
@@ -248,6 +260,11 @@ func _turn_passed() -> void:
 	if view.outcome != null:
 		refresh()
 		return
+	# The mission script has something to say first; the turn carries on once it is answered.
+	if _dialog_open():
+		script_dialog.pass_deferred = true
+		refresh()
+		return
 	if Session.engine.is_ai_turn():
 		_start_ai()
 		return
@@ -265,6 +282,24 @@ func _turn_passed() -> void:
 	else:
 		viewer = next
 		begin_turn()
+
+
+func _dialog_open() -> bool:
+	var m = view.get("mission")
+	return script_dialog != null and m is Dictionary and m.get("script") is Dictionary \
+		and m.script.dialog != null
+
+
+## The player answered the mission script: carry on with whatever was waiting on it.
+func after_dialog(events: Array) -> void:
+	_after(events)
+	if _dialog_open():
+		return
+	if script_dialog.pass_deferred:
+		script_dialog.pass_deferred = false
+		_turn_passed()
+	elif Session.engine.is_ai_turn() and not ai_running:
+		_start_ai()
 
 
 func _start_ai() -> void:
@@ -410,7 +445,11 @@ func begin_turn() -> void:
 	fog.set_hidden(false)
 	refresh()
 	ui_event.emit("turn_started", {"round": int(view.round)})
-	_focus_on_own()
+	# A mission script may have pointed the camera somewhere.
+	if script_dialog == null or not script_dialog.refocus():
+		_focus_on_own()
+	if script_dialog != null:
+		script_dialog.snapshot_morning()
 	sound.play()
 
 
@@ -433,6 +472,10 @@ func _focus_on_own() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if hud.overlay != null:
+		return
+	# A mission script's line is open: answer it first (the camera rig still pans and zooms).
+	if _dialog_open() and (event is InputEventMouseButton or event is InputEventKey \
+			or event is InputEventJoypadButton):
 		return
 	if event is InputEventMouseMotion:
 		var t := _tile_at(event.position)

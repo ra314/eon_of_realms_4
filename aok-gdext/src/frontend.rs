@@ -795,11 +795,12 @@ impl Frontend {
         let rec = &d.units[&u.kind];
         // The tiles the unit sees from where it stands. For another team's unit, only the tiles
         // the viewer has explored: the rest would show terrain they have never seen.
-        // Not from a pending move, which reveals nothing until kept.
+        // Not from a pending move, which reveals nothing until kept, and not without fog of
+        // war, where every tile is in sight anyway.
         let viewer_map = &s.visibility[&s.team_of(viewer)];
         let vision = u
             .pos
-            .filter(|_| self.session.undoable_move() != Some(id))
+            .filter(|_| s.config.fog_of_war && self.session.undoable_move() != Some(id))
             .map(|p| {
                 let seen: Vec<TilePos> = sight_tiles(s, d, p, unit_sight(s, d, u, true))
                     .into_iter()
@@ -2284,6 +2285,10 @@ while line := f.readline():
             mine.get("moves").is_some() && mine["info"]["vision"].is_array(),
             "{mine}"
         );
+        // Without fog of war there is no vision outline to show.
+        f.session.state.config.fog_of_war = false;
+        assert!(f.unit_actions(own, PlayerId(0))["info"]["vision"].is_null());
+        f.session.state.config.fog_of_war = true;
         let other = f.session.state.units[&enemy].owner;
         let theirs = f.unit_actions(own, other);
         if theirs != Value::Null {

@@ -208,10 +208,8 @@ func submit_action(action: Dictionary) -> bool:
 	ui_event.emit("submitted", command_info(action.command))
 	var cmd = action.command
 	if cmd is Dictionary and (cmd.has("BuildBuilding") or cmd.has("RepairBuilding") or cmd.has("FinishBuilding")):
+		# No voice: the original's villagers say nothing when told to build.
 		var builder = board.unit_nodes.get(int(cmd.values()[0].builder_id))
-		var builder_unit = _view_unit(int(cmd.values()[0].builder_id))
-		if builder_unit != null:
-			Audio.unit_voice(builder_unit, "attack")
 		if builder:
 			builder.play_once(&"Build")
 	_after(r.events)

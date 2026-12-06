@@ -10,10 +10,14 @@ const DESERTISH := ["DESERT", "DESERT_ROAD", "DESERT_HILLS", "DESERT_MOUNTAIN"]
 const ROADISH := ["PLAINS_ROAD", "DESERT_ROAD", "HILLS_ROAD", "MOUNTAIN_ROAD", "BRIDGE"]
 ## Water a bridge crosses (a neighbouring bridge tile is more bridge, not water).
 const OPEN_WATER := ["OCEAN", "RIVER", "FORD"]
-## The deck of a bridge cell spans the whole tile along the bridge and these pixels of the
-## atlas cell across it; the rest of the cell is drawn river bank, replaced by real water.
+## Across a bridge cell of the atlas (pixels): the deck with its rails, and within it the planks,
+## which span the whole cell along the bridge. The rails cover grass on the cell's banks.
 const DECK_FROM := 19
 const DECK_TO := 109
+const PLANKS_FROM := 24
+const PLANKS_TO := 104
+## Along the deck, a pixel where the rails run over the water.
+const RAIL_SLICE := 64
 const N := 1
 const NE := 2
 const E := 4
@@ -98,28 +102,44 @@ func _cell_for(x: int, y: int) -> Vector2i:
 	return _single(t if table.single.has(t) else "PLAINS", p)
 
 
-## A bridge is drawn as the water under it, joined to the water around it, with the deck of the
-## atlas's bridge cell on top: a bridge longer than one tile or over open sea then reads as one
-## deck over water, without the single-tile cell's river banks repeating along it.
+## A bridge is drawn as open water under it with the deck of the atlas's bridge cell on top. The
+## water reaches the tile's edges at both ends of the bridge, so no bank or shore shows beside
+## the deck; on its sides it joins the water around it. Of the cell only the planks are taken:
+## its rails run over grass on the cell's banks, so each rail is drawn by stretching a slice of
+## it from over the water along the whole tile.
 func _add_bridge(p: Vector2i, dest: Rect2) -> void:
-	var set_name := "water_desert" if _desert_side(p) else "water_plains"
-	var w := _lookup(table.blob[set_name], _mask(p, func(o): return o == "" or o in WATER, true), p)
-	_draws.append([dest, Rect2(w.x * cell, w.y * cell, cell, cell)])
 	var runs_ns := _bridge_runs_ns(p)
+	var ends := [N, NE, NW, S, SE, SW] if runs_ns else [E, NE, SE, W, NW, SW]
+	var mask := _mask(p, func(o): return o == "" or o in WATER, true)
+	for b in ends:
+		mask |= b
+	# A corner is water only if both its sides are.
+	for c in [[NE, N, E], [SE, S, E], [SW, S, W], [NW, N, W]]:
+		if not (mask & c[1] and mask & c[2]):
+			mask &= ~c[0]
+	var set_name := "water_desert" if _desert_side(p) else "water_plains"
+	var w := _lookup(table.blob[set_name], mask, p)
+	_draws.append([dest, Rect2(w.x * cell, w.y * cell, cell, cell)])
 	var side := "_DESERT" if _desert_side(p) else "_PLAINS"
 	# The cell is named for the water's direction, across the deck.
 	var c := _single(("BRIDGE_EW" if runs_ns else "BRIDGE_NS") + side, p)
-	var src := Rect2(c.x * cell, c.y * cell, cell, cell)
+	var origin := Vector2(c.x * cell, c.y * cell)
 	var k := float(Art.TILE) / cell
-	if runs_ns:
-		src.position.x += DECK_FROM
-		src.size.x = DECK_TO - DECK_FROM
-		dest = Rect2(dest.position.x + DECK_FROM * k, dest.position.y, (DECK_TO - DECK_FROM) * k, dest.size.y)
-	else:
-		src.position.y += DECK_FROM
-		src.size.y = DECK_TO - DECK_FROM
-		dest = Rect2(dest.position.x, dest.position.y + DECK_FROM * k, dest.size.x, (DECK_TO - DECK_FROM) * k)
-	_draws.append([dest, src])
+	# [across from, across to, slice along the deck (-1: all of it)]
+	for band in [[DECK_FROM, PLANKS_FROM, RAIL_SLICE], [PLANKS_FROM, PLANKS_TO, -1],
+			[PLANKS_TO, DECK_TO, RAIL_SLICE]]:
+		var along_from := 0 if band[2] < 0 else int(band[2])
+		var along_len := cell if band[2] < 0 else 1
+		var across_len: int = band[1] - band[0]
+		var src: Rect2
+		var to: Rect2
+		if runs_ns:
+			src = Rect2(origin + Vector2(band[0], along_from), Vector2(across_len, along_len))
+			to = Rect2(dest.position + Vector2(band[0] * k, 0), Vector2(across_len * k, dest.size.y))
+		else:
+			src = Rect2(origin + Vector2(along_from, band[0]), Vector2(along_len, across_len))
+			to = Rect2(dest.position + Vector2(0, band[0] * k), Vector2(dest.size.x, across_len * k))
+		_draws.append([to, src])
 
 
 ## Whether the bridge at `p` runs north–south: water lies east and west of it, and the bridge

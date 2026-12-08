@@ -90,6 +90,20 @@ fn step_dict(py: Python<'_>, step: Step, version: u8) -> PyResult<PyObject> {
     Ok(d.into_any().unbind())
 }
 
+fn step_active_dict(py: Python<'_>, step: Step, version: u8) -> PyResult<PyObject> {
+    if step.obs.done {
+        let d = PyDict::new(py);
+        d.set_item("done", true)?;
+        d.set_item("seat", step.obs.seat)?;
+        match &step.ended {
+            Some(out) => d.set_item("ended", outcome_dict(py, out)?)?,
+            None => d.set_item("ended", py.None())?,
+        }
+        return Ok(d.into_any().unbind());
+    }
+    step_dict(py, step, version)
+}
+
 #[pymethods]
 impl VecEnv {
     #[new]
@@ -190,6 +204,47 @@ impl VecEnv {
     #[getter]
     fn start_failures(&self) -> u64 {
         self.inner.start_failures
+    }
+
+    /// Fast in-memory fork of `indices`, each cloned `k` times, with every seat set to Agent
+    /// for batched play-time turn search.
+    #[pyo3(signature = (indices, k, threads = None))]
+    fn fork_for_search(
+        &self,
+        py: Python<'_>,
+        indices: Vec<usize>,
+        k: usize,
+        threads: Option<usize>,
+    ) -> PyResult<Self> {
+        let threads =
+            threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        let inner = py
+            .allow_threads(|| self.inner.fork_for_search(&indices, k, threads))
+            .map_err(err)?;
+        Ok(Self {
+            inner,
+            size: self.size,
+            extras: self.extras,
+            version: self.version,
+        })
+    }
+
+    /// Steps only active (`Some(a)`) search branches without auto-resetting terminal ones.
+    fn step_active(
+        &mut self,
+        py: Python<'_>,
+        actions: Vec<Option<i64>>,
+    ) -> PyResult<Vec<Option<PyObject>>> {
+        let steps = py
+            .allow_threads(|| self.inner.step_active(&actions))
+            .map_err(err)?;
+        steps
+            .into_iter()
+            .map(|opt| match opt {
+                None => Ok(None),
+                Some(s) => Ok(Some(step_active_dict(py, s, self.version)?)),
+            })
+            .collect()
     }
 
     /// The command behind an action of an environment's current decision, for debugging.

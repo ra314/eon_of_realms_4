@@ -38,6 +38,7 @@ from .env import MultiEnv, VecEnv
 from .lr_bandit import LrBandit
 
 
+CANCEL_RESEARCH = 13  # the CancelResearch command's type in action_ints[:, 0] (aok-rl/src/action.rs)
 END_TURN = 20  # the EndTurn command's type in action_ints[:, 0] (aok-rl/src/action.rs)
 
 
@@ -170,6 +171,8 @@ def main(argv=None):
     p.add_argument("--balanced-ent", action="store_true",
                    help="with PolicyV3: regularise action-type-balanced entropy instead of flat entropy, "
                         "so high-count action types (MoveUnit) are never favoured over Build/Train/Attack")
+    p.add_argument("--item-ent-coef", type=float, default=0.0,
+                   help="with PolicyV3: bonus on normalized item-level entropy over distinct Build/Train/Research items")
     p.add_argument("--vf-coef", type=float, default=0.5)
     p.add_argument("--critic-warmup", type=int, default=0,
                    help="first updates that train only the value head (calibrates it for --init)")
@@ -197,6 +200,12 @@ def main(argv=None):
                         "the critic (the Polytopia bot's capped games; use with --draw-reward 0)")
     p.add_argument("--draw-reward", type=float, default=0.0,
                    help="a draw's fixed reward; below 0, holding out for the round limit costs")
+    p.add_argument("--step-penalty", type=float, default=0.0,
+                   help="small cost subtracted from every non-EndTurn decision's reward to discourage "
+                        "reversible no-op command loops (CancelResearch, Trade, Wait) inside a turn")
+    p.add_argument("--cancel-research-penalty", type=float, default=0.0,
+                   help="small reward penalty on CancelResearch (type 13) only, stopping zero-cost "
+                        "StartResearch<->CancelResearch loops without penalizing real actions")
     p.add_argument("--income-reward", type=float, default=0.0,
                    help="economy agent: each turn the agent earns this x its income / 1000 (env income_reward)")
     p.add_argument("--result-scale", type=float, default=1.0,
@@ -714,9 +723,16 @@ def main(argv=None):
                                 complete[i].setdefault(seat, []).append(tr)
                                 if dump:
                                     remember(i, seat, tr)
-                            open_tr[i][seat] = {"obs": o, "action": int(a[j]), "logp": float(logp[j]),
-                                                "value": float(v[j]), "reward": 0.0, "expert": int(o["expert"])}
                             types = o["action_ints"][:, 0]
+                            act_t = int(types[a[j]])
+                            is_et = act_t == END_TURN
+                            step_r = 0.0 if is_et else -args.step_penalty
+                            if act_t == CANCEL_RESEARCH:
+                                step_r -= args.cancel_research_penalty
+                            open_tr[i][seat] = {"obs": o, "action": int(a[j]), "logp": float(logp[j]),
+                                                "value": float(v[j]),
+                                                "reward": step_r,
+                                                "expert": int(o["expert"])}
                             if (types == 1).any():
                                 attack_legal.append(int(types[a[j]] == 1))
                             actions[i] = a[j]
@@ -799,6 +815,8 @@ def main(argv=None):
             net.train()
             sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "balanced_entropy": 0.0,
                     "expert": 0.0, "anchor": 0.0, "kl": 0.0, "clipfrac": 0.0}
+            ie_sums = {"item_entropy": 0.0, "build_item_entropy": 0.0, "train_item_entropy": 0.0, "research_item_entropy": 0.0}
+            ie_cnts = {k: 0 for k in ie_sums}
             count = nonfinite = 0
             warmup = update <= args.critic_warmup
             lt = dict.fromkeys(("collate", "policy_fwd", "critic", "policy_bwd", "stats"), 0.0)
@@ -848,6 +866,9 @@ def main(argv=None):
                     ent = dist.entropy().mean()
                     bent = net._balanced_ent.mean() if getattr(net, "_balanced_ent", None) is not None else ent
                     ent_for_loss = bent if args.balanced_ent else ent
+                    ie_t = getattr(net, "_item_ent", None)
+                    ie_m = getattr(net, "_item_ent_mask", None)
+                    ient = ie_t[ie_m].mean() if (ie_t is not None and ie_m is not None and ie_m.any()) else torch.zeros((), device=device)
                     if critic is not None and replay is None:
                         # The separate critic learns the same returns; the policy's own value head is out of the loss.
                         critic.train()
@@ -866,7 +887,7 @@ def main(argv=None):
                             sep_scaler.update()
                         vl = cvl.detach()
                         tl_ = mark("critic", tl_)
-                    loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent_for_loss
+                    loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent_for_loss - args.item_ent_coef * ient
                     exp_t = torch.tensor([tr["expert"] for tr in mb], device=device)
                     has = exp_t >= 0
                     el = torch.zeros((), device=device)
@@ -913,6 +934,16 @@ def main(argv=None):
                     sums["value"] += vl.item()
                     sums["entropy"] += ent.item()
                     sums["balanced_entropy"] += bent.item()
+                    if ie_t is not None and ie_m is not None and ie_m.any():
+                        ie_sums["item_entropy"] += float(ie_t[ie_m].sum().item())
+                        ie_cnts["item_entropy"] += int(ie_m.sum().item())
+                    ie_bt = getattr(net, "_item_ent_by_type", None) or {}
+                    for st_id, key_name in ((5, "build_item_entropy"), (9, "train_item_entropy"), (12, "research_item_entropy")):
+                        if st_id in ie_bt:
+                            v_st, m_st = ie_bt[st_id]
+                            if m_st.any():
+                                ie_sums[key_name] += float(v_st[m_st].sum().item())
+                                ie_cnts[key_name] += int(m_st.sum().item())
                     sums["expert"] += el.item()
                     sums["anchor"] += al.item()
                     count += 1
@@ -969,6 +1000,7 @@ def main(argv=None):
                 "wld_by_case": {c: [sum(x == 1 for x in d), sum(x == -1 for x in d), sum(x == 0 for x in d)]
                                 for c, d in sorted(by_case.items())},
                 **{k: v / max(count, 1) for k, v in sums.items()},
+                **{k: (ie_sums[k] / ie_cnts[k]) if ie_cnts[k] > 0 else None for k in ie_sums},
                 "expert_coef": args.expert_coef,
                 "anchor_coef": args.anchor_coef,
                 "lr": lr,

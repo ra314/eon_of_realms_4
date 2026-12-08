@@ -626,6 +626,7 @@ pub struct Observation {
     pub critic_planes: Option<Planes>,
 }
 
+#[derive(Clone)]
 struct Decision {
     seat: PlayerId,
     commands: Vec<Command>,
@@ -770,6 +771,52 @@ impl Env {
 
     pub fn state(&self) -> Option<&GameState> {
         self.state.as_ref()
+    }
+
+    /// Fast in-memory clone for play-time turn search: switches all seats to `Control::Agent`
+    /// (so our own policy models the opponent's reply fairly) and enables `critic_full`.
+    pub fn clone_for_search(&self) -> Result<Self, String> {
+        if self.state.is_none() || self.decision.is_none() {
+            return Err("cannot fork environment between episodes".into());
+        }
+        let n = self.controls.len();
+        let mut settings = self.settings.clone();
+        settings.controls = vec![Control::Agent; n];
+        settings.critic_full = true;
+        settings.expert = None;
+        Ok(Self {
+            settings,
+            controls: vec![Control::Agent; n],
+            data: self.data.clone(),
+            ai: self.ai.clone(),
+            shaping_eval: self.shaping_eval.clone(),
+            state: self.state.clone(),
+            scripted: (0..n).map(|_| None).collect(),
+            experts: (0..n).map(|_| None).collect(),
+            memory: self.memory.clone(),
+            last_seen: self.last_seen.clone(),
+            belief_prng: self.belief_prng.clone(),
+            potential: self.potential.clone(),
+            margin: self.margin.clone(),
+            pending_reward: self.pending_reward.clone(),
+            income_paid: self.income_paid.clone(),
+            map_id: self.map_id.clone(),
+            scenario: self.scenario.clone(),
+            pace: self.pace,
+            episode_seed: self.episode_seed,
+            entry: self.entry,
+            actions: Vec::new(),
+            forced_entry: self.forced_entry,
+            limit: self.limit,
+            positions: self.positions.clone(),
+            turn: self.turn,
+            turn_commands: self.turn_commands,
+            refused: self.refused.clone(),
+            decision: self.decision.clone(),
+            stats: self.stats,
+            trace: Vec::new(),
+            homes: self.homes.clone(),
+        })
     }
 
     /// The episode under way, to carry it over a restart: its seed, its entry of `maps` and the

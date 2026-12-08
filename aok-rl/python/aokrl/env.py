@@ -77,6 +77,19 @@ class VecEnv:
         """The command behind an action of an environment's current decision."""
         return self._inner.describe(env, action)
 
+    def fork_for_search(self, indices: list[int], k: int, threads: int | None = None) -> "VecEnv":
+        """Fast in-memory clone of `indices` (`k` copies each, all seats Agent) for turn search."""
+        out = VecEnv.__new__(VecEnv)
+        out.config = dict(self.config)
+        out._inner = self._inner.fork_for_search([int(i) for i in indices], int(k), threads)
+        out.spec = self.spec
+        out.num_envs = out._inner.num_envs
+        return out
+
+    def step_active(self, actions: list[int | None]) -> list[dict[str, Any] | None]:
+        """Steps only non-None branches without auto-resetting terminal search branches."""
+        return self._inner.step_active([None if a is None else int(a) for a in actions])
+
 
 class MultiEnv:
     """Several `VecEnv`s with different configs (e.g. opponents) stepped as one: environment

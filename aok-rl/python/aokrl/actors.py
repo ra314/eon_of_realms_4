@@ -37,6 +37,7 @@ from .env import MultiEnv
 PACK_KEYS = ("cat", "num", "globals", "action_ints", "action_floats")
 FULL_KEYS = ("full_cat", "full_num", "full_globals")
 STAT_KEYS = ("hidden_refusals", "forced_end_turns", "ai_failures", "agent_commands")
+CANCEL_RESEARCH = 13  # aokrl.ppo.CANCEL_RESEARCH
 END_TURN = 20  # aokrl.ppo.END_TURN
 
 
@@ -295,9 +296,16 @@ def actor_main(rank: int, a, config: dict, parts: list[tuple[str, int]], seed: i
                         tr["next_value"], tr["done"] = float(v[j]), False
                         complete[i].setdefault(seat, []).append(tr)
                     types = o["action_ints"][:, 0]
+                    act_t = int(types[act[j]])
+                    is_et = act_t == END_TURN
+                    step_r = 0.0 if is_et else -getattr(a, "step_penalty", 0.0)
+                    if act_t == CANCEL_RESEARCH:
+                        step_r -= getattr(a, "cancel_research_penalty", 0.0)
                     open_tr[i][seat] = {"obs": pack(o, a.critic_full), "action": int(act[j]), "logp": float(logp[j]),
-                                        "value": float(v[j]), "reward": 0.0, "expert": int(o["expert"]),
-                                        "et": bool(types[act[j]] == END_TURN),
+                                        "value": float(v[j]),
+                                        "reward": step_r,
+                                        "expert": int(o["expert"]),
+                                        "et": is_et,
                                         "area": int(o["cat"].shape[1] * o["cat"].shape[2])}
                     if (types == 1).any():
                         attack.append(int(types[act[j]] == 1))

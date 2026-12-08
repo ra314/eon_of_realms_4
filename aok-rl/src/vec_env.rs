@@ -99,6 +99,92 @@ impl VecEnv {
         self.envs.iter().map(Env::snapshot).collect()
     }
 
+    /// Clones each environment in `indices` `k` times into a new search `VecEnv` where every
+    /// seat is `Control::Agent`, for fast batched play-time turn search.
+    pub fn fork_for_search(
+        &self,
+        indices: &[usize],
+        k: usize,
+        threads: usize,
+    ) -> Result<Self, String> {
+        let k = k.max(1);
+        let mut envs = Vec::with_capacity(indices.len() * k);
+        for &idx in indices {
+            let src = self
+                .envs
+                .get(idx)
+                .ok_or_else(|| format!("no environment {idx}"))?;
+            for _ in 0..k {
+                envs.push(src.clone_for_search()?);
+            }
+        }
+        let n = envs.len();
+        Ok(Self {
+            envs,
+            episodes: vec![0; n],
+            starts: vec![None; n],
+            start_failures: 0,
+            seed: self.seed,
+            threads: threads.max(1),
+        })
+    }
+
+    /// Steps only the active (`Some(a)`) environments in parallel without auto-resetting
+    /// terminal episodes (for throwaway play-time search rollouts).
+    pub fn step_active(&mut self, actions: &[Option<i64>]) -> Result<Vec<Option<Step>>, String> {
+        if actions.len() != self.envs.len() {
+            return Err(format!(
+                "{} actions for {} environments",
+                actions.len(),
+                self.envs.len()
+            ));
+        }
+        let total = self.envs.len();
+        let mut jobs: Vec<(usize, &mut Env, Option<i64>)> = self
+            .envs
+            .iter_mut()
+            .zip(actions)
+            .enumerate()
+            .filter_map(|(i, (e, a))| a.map(|act| (i, e, Some(act))))
+            .collect();
+        let mut out: Vec<Option<Result<Step, String>>> = (0..total).map(|_| None).collect();
+        if jobs.is_empty() {
+            return Ok(vec![None; total]);
+        }
+        let chunk = jobs.len().div_ceil(self.threads);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = jobs
+                .chunks_mut(chunk)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter_mut()
+                            .map(|(i, env, a)| {
+                                let r = env.step(a.unwrap()).map(|obs| {
+                                    let ended = if obs.done { obs.outcome.clone() } else { None };
+                                    Step { obs, ended }
+                                });
+                                (*i, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for h in handles {
+                for (i, r) in h.join().expect("search thread") {
+                    out[i] = Some(r);
+                }
+            }
+        });
+        let mut steps = Vec::with_capacity(self.envs.len());
+        for r in out {
+            match r {
+                None => steps.push(None),
+                Some(res) => steps.push(Some(res?)),
+            }
+        }
+        Ok(steps)
+    }
+
     /// Starts every environment like `reset`, except that one given a snapshot replays that
     /// episode and continues it (`Env::replay`). A replay that fails starts a new episode
     /// instead; its error is returned beside the steps (None where nothing failed).

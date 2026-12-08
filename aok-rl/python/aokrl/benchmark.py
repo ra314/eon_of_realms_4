@@ -187,7 +187,8 @@ def seat_of(s: dict, side: int, first: bool) -> int:
     return side if fixed_positions(s["map"]) else (0 if first else 1)
 
 
-def config(s: dict, a: str, b: str, side: int, first: bool, spec: dict | None = None) -> dict:
+def config(s: dict, a: str, b: str, side: int, first: bool, spec: dict | None = None,
+           critic_full: bool = False) -> dict:
     """The env config of a game: player `a` (played by the agent seat, as its expert) starts
     on `side` (0 or 1) and moves first or second; `b` is the scripted seat. On a map with more
     than two starts the engine pairs opposite corners, so the side is left to the seed. On a
@@ -214,6 +215,8 @@ def config(s: dict, a: str, b: str, side: int, first: bool, spec: dict | None = 
         c.update(obs_version=spec.get("version", 1), obs_size=spec.get("size", 32),
                  score_globals=bool(spec.get("score_globals")), mode_globals=bool(spec.get("mode_globals")),
                  option_globals=bool(spec.get("option_globals")))
+        if critic_full:  # the true state alongside, for a critic judging capped games
+            c["critic_full"] = True
     return c
 
 
@@ -249,12 +252,18 @@ def play_item(item) -> list[dict]:
 def play_policy_item(item) -> list[dict]:
     """All games of one scenario for a checkpoint against every opponent, batched: one network
     call per step for each network. `refs` maps reference checkpoints' names to their paths."""
-    name, path, opponents, seeds, base, device, refs, policy_side = item
+    name, path, opponents, seeds, base, device, refs, policy_side, critic_path = item
     import torch
     from . import model as M
     device = M.pick_device(device)
     net, _ = M.load(path, device)
     net.eval()
+    # --critic: a full-board critic judges games cut at the round limit, as the training's
+    # --cap-bootstrap does: its value of each seat's last decision, from `a`'s side.
+    critic = None
+    if critic_path:
+        critic, _ = M.load(critic_path, device)
+        critic.eval()
     nets = {None: net}  # the acting network: None for `a`, else the reference's name
     for b in opponents:
         if b.startswith("rl:"):
@@ -270,15 +279,28 @@ def play_policy_item(item) -> list[dict]:
         # mirror's, so every second opponent played one side only (2026-10-29 to 2026-11-14).
         for side, first in mirrors(s["map"], policy_side):
             offset = 0 if starts(s["map"]) == 2 else 100_000 * side
-            env = VecEnv(config(s, a, b, side, first, net.spec), num_envs=len(seeds),
+            env = VecEnv(config(s, a, b, side, first, net.spec, critic is not None), num_envs=len(seeds),
                          seed=base + offset, threads=2)
-            parts.append([env, b, side, first, [None] * env.num_envs, env.reset()])
+            parts.append([env, b, side, first, [None] * env.num_envs, env.reset(),
+                          [{} for _ in range(env.num_envs)]])
+
+    def judge(last: dict, me: int) -> float | None:
+        """The critic's value of a capped game for seat `me`: the mean of its value of `me`'s
+        last decision and minus its value of the other seat's."""
+        seats = sorted(last)
+        if not seats:
+            return None
+        co = [{"cat": last[q]["full_cat"], "num": last[q]["full_num"], "globals": last[q]["full_globals"],
+               "action_ints": last[q]["action_ints"], "action_floats": last[q]["action_floats"]} for q in seats]
+        with torch.no_grad(), M.autocast(device):
+            v = critic.state_value(M.collate(co, device)).float().cpu().numpy()
+        return float(np.mean([v[j] if q == me else -v[j] for j, q in enumerate(seats)]))
     while True:
         live = [p for p in parts if any(r is None for r in p[4])]
         if not live:
             break
         for p in live:
-            env, b, side, first, res, obs = p
+            env, b, side, first, res, obs, last = p
             for i, o in enumerate(obs):
                 end = o["ended"]
                 if end is not None and res[i] is None:
@@ -289,6 +311,13 @@ def play_policy_item(item) -> list[dict]:
                               "a_start": end["positions"][me], "a_first": first,
                               "a_score": 0.5 if w is None else (1.0 if w == me else 0.0),
                               "rounds": end["rounds"]}
+                    if critic is not None and w is None:
+                        v = judge(last[i], me)
+                        res[i].update(capped=True, critic_a=v)
+                        if v is not None:
+                            res[i]["a_score"] = 1.0 if v > 0 else 0.0 if v < 0 else 0.5
+                elif end is None and critic is not None and res[i] is None:
+                    last[i][o["seat"]] = o
         live = [p for p in parts if any(r is None for r in p[4])]
         if not live:
             break
@@ -350,7 +379,7 @@ def cmd_play(args) -> None:
                     for side, first in mirrors(scenario(name)["map"], args.policy_side))]
                 if opps:
                     pitems.append((name, path, opps, list(range(n)), args.seed + lo, args.device, refs,
-                                   args.policy_side))
+                                   args.policy_side, args.critic))
     print(f"{len(items)} scripted batches, {len(pitems)} checkpoint batches to play", flush=True)
     if pitems:
         # Threads in this one process, not processes: several processes with GPU contexts made
@@ -493,6 +522,10 @@ def main(argv=None):
     q.add_argument("--no-holdout", action="store_true", help="skip the holdout maps")
     q.add_argument("--holdout-only", action="store_true", help="play only the holdout maps")
     q.add_argument("--device", default=None, help="device for the checkpoints, e.g. cpu (default: the GPU if any)")
+    q.add_argument("--critic", default=None,
+                   help="a full-board critic (e.g. a run's train/critic-last.pt) that judges checkpoint games cut "
+                        "at the round limit: the seat it values higher wins (critic_a in the record); keep these "
+                        "games in their own --out, apart from games scored as draws")
     q.add_argument("--policy-side", type=int, default=0,
                    help="checkpoints play only this side (1 or 2), e.g. a side's own model; 0: both")
     r = sub.add_parser("rate", help="fit ratings to the games")

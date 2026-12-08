@@ -617,6 +617,9 @@ class PolicyV3(nn.Module):
         self.act = nn.Sequential(nn.SiLU(), nn.Linear(h, h), nn.SiLU(), nn.Linear(h, 2))
         self.state_type = nn.Linear(hidden, self.n_types)
         self._balanced_ent: torch.Tensor | None = None
+        self._item_ent: torch.Tensor | None = None
+        self._item_ent_mask: torch.Tensor | None = None
+        self._item_ent_by_type: dict[int, tuple[torch.Tensor, torch.Tensor]] | None = None
 
     kind_vectors = PolicyV2.kind_vectors
 
@@ -656,7 +659,10 @@ class PolicyV3(nn.Module):
         gtok = self.glob_token(g)[:, None, :].to(tok.dtype)
         tokens = torch.cat([gtok, tok], dim=1)
         valid = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=dev), mask2.flatten(1) > 0], dim=1)
-        y = self.coarse_tf(tokens, src_key_padding_mask=~valid)
+        # Quarter-res grid has only ~26–110 tokens: math SDPA is fast and avoids ROCm AOTriton
+        # crashes/segfaults on Navi32 (gfx1101 / RX 7800 XT) under multi-threaded actors/benchmarks.
+        with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
+            y = self.coarse_tf(tokens, src_key_padding_mask=~valid)
         y_glob = y[:, 0]
         y_map = self.from_coarse(y[:, 1:]).transpose(1, 2).reshape(B, C, H2, W2) * mask2
 
@@ -719,13 +725,55 @@ class PolicyV3(nn.Module):
 
         # Action-type-balanced entropy: H(type) + 0.25 * E_t[H(a|t) / ln(count_t)], invariant
         # to how many MoveUnit tiles exist so entropy never biases toward MoveUnit spam.
+        # Exclude reversible/no-op action types (7=Demolish, 13=CancelResearch, 14=Trade, 19=Wait)
+        # from the type-entropy bonus so PPO never pays the policy to loop them.
         p_type = torch.where(present, log_p_type.exp(), torch.zeros_like(log_p_type))
-        h_type = -(p_type * torch.where(present, log_p_type, torch.zeros_like(log_p_type))).sum(-1)
+        prod = torch.ones(T, device=s.device, dtype=p_type.dtype)
+        for noop_t in (7, 13, 14, 19):
+            if noop_t < T:
+                prod[noop_t] = 0.0
+        p_prod = p_type * prod[None, :]
+        h_type = -(p_prod * torch.where(present, log_p_type, torch.zeros_like(log_p_type))).sum(-1)
         p_w = log_p_within.exp()
         h_w = torch.zeros(BT, device=s.device).scatter_add_(0, group, -(p_w * log_p_within))
         cnt = torch.zeros(BT, device=s.device).scatter_add_(0, group, torch.ones_like(log_p_within))
         norm_hw = torch.where(cnt > 1.5, h_w / torch.log(cnt.clamp(min=2.0)), torch.zeros_like(h_w)).view(B, T)
-        self._balanced_ent = h_type + 0.25 * (p_type * norm_hw).sum(-1)
+        self._balanced_ent = h_type + 0.25 * (p_prod * norm_hw).sum(-1)
+
+        # Strategic item-level entropy for Build (5), Train (9), Research (12):
+        # aggregates P(action | type) across tiles per distinct item, so entropy directly
+        # explores distinct buildings/units/techs without randomizing Move/Attack or biasing
+        # toward whichever building has the most legal placement tiles.
+        I = self.spec["action_items"]
+        ie_sum = torch.zeros(B, device=s.device, dtype=p_w.dtype)
+        ie_cnt = torch.zeros(B, device=s.device, dtype=p_w.dtype)
+        ie_by_type: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        for st in (5, 9, 12):
+            if st >= T:
+                continue
+            m_st = atype == st
+            if m_st.any():
+                idx_st = owner[m_st] * I + item[m_st]
+                p_it = torch.zeros(B * I, device=s.device, dtype=p_w.dtype)
+                p_it.scatter_add_(0, idx_st, p_w[m_st])
+                p_it = p_it.view(B, I)
+                has_it = torch.zeros(B * I, device=s.device, dtype=torch.bool)
+                has_it.scatter_(0, idx_st, torch.ones_like(idx_st, dtype=torch.bool))
+                n_it = has_it.view(B, I).sum(-1).float()
+                valid = n_it > 1.5
+                h_it = torch.where(
+                    p_it > 1e-30, -p_it * torch.log(p_it.clamp(min=1e-30)), torch.zeros_like(p_it)
+                ).sum(-1)
+                norm_it = torch.where(valid, h_it / torch.log(n_it.clamp(min=2.0)), torch.zeros_like(h_it))
+                ie_sum = ie_sum + norm_it
+                ie_cnt = ie_cnt + valid.float()
+                ie_by_type[st] = (norm_it.detach(), valid)
+            else:
+                z_b = torch.zeros(B, device=s.device, dtype=p_w.dtype)
+                ie_by_type[st] = (z_b, torch.zeros(B, device=s.device, dtype=torch.bool))
+        self._item_ent_mask = ie_cnt > 0.5
+        self._item_ent = torch.where(self._item_ent_mask, ie_sum / ie_cnt.clamp(min=1.0), torch.zeros_like(ie_sum))
+        self._item_ent_by_type = ie_by_type
 
         logits = torch.full((B, batch["max_actions"]), float("-inf"), device=s.device)
         logits[owner, slot] = scores
@@ -786,8 +834,7 @@ def build(spec: dict[str, Any], **hparams) -> nn.Module:
 
 
 def save(path: str, model: nn.Module, extra: dict[str, Any] | None = None):
-    torch.save({"spec": model.spec, "hparams": model.hparams, "state": model.state_dict(),
-                **(extra or {})}, path)
+    torch.save({**(extra or {}), "spec": model.spec, "hparams": model.hparams, "state": model.state_dict()}, path)
 
 
 def load(path: str, device="cpu") -> tuple[nn.Module, dict[str, Any]]:

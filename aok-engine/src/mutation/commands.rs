@@ -350,7 +350,9 @@ pub(super) fn apply(
     match (cmd, checked) {
         (Command::ScriptReply { yes }, Checked::Reply) => script::reply(state, *yes),
         (Command::MoveUnit { unit_id, path }, Checked::Move) => {
-            move_unit_unseen(state, data, *unit_id, path, events);
+            if move_unit_unseen(state, data, *unit_id, path, events) {
+                collect_on_stop(state, data, *unit_id, events);
+            }
             refresh_visibility(state, data, events);
         }
         (Command::Attack { .. }, Checked::Attack(result)) => attack(state, data, &result, events),
@@ -527,14 +529,15 @@ fn target_exists(state: &GameState, target: AttackTarget) -> Result<(), CommandE
 }
 
 /// Moves a unit along a checked path; it may stop early before an unseen enemy (§7.8). What it
-/// sees from its new tile is left to the caller's `refresh_visibility`.
+/// sees from its new tile is left to the caller's `refresh_visibility`, and what lies there to
+/// `collect_on_stop`. Returns whether it stands on another tile than before.
 pub(super) fn move_unit_unseen(
     state: &mut GameState,
     data: &GameData,
     id: UnitId,
     path: &[crate::data::map::TilePos],
     events: &mut Vec<GameEvent>,
-) {
+) -> bool {
     let walk = walk_path(state, data, id, path);
     let from = state.units[&id].pos.expect("checked");
     state.set_unit_tile(from, None);
@@ -543,7 +546,6 @@ pub(super) fn move_unit_unseen(
     u.pos = Some(walk.end);
     u.has_moved = true;
     u.move_points = 0;
-    let owner = u.owner;
     if let Some(blocker) = walk.ambushed_by {
         u.has_acted = true;
         events.push(GameEvent::AmbushStop {
@@ -552,10 +554,21 @@ pub(super) fn move_unit_unseen(
             blocker,
         });
     }
-    if walk.end != from {
-        stop_on_tile(state, owner, walk.end);
-        explore_ruin(state, data, id, walk.end, events);
-    }
+    walk.end != from
+}
+
+/// The unit's move stands: it takes the Goat or Coin on its tile, or explores the Ruin (§4.4,
+/// §12.2).
+fn collect_on_stop(
+    state: &mut GameState,
+    data: &GameData,
+    id: UnitId,
+    events: &mut Vec<GameEvent>,
+) {
+    let u = &state.units[&id];
+    let (owner, pos) = (u.owner, u.pos.expect("just moved"));
+    stop_on_tile(state, owner, pos);
+    explore_ruin(state, data, id, pos, events);
 }
 
 /// Goat and Coin pickups trigger when a unit stops on their tile (REQUIREMENTS.md §4.4).

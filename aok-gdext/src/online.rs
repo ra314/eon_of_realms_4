@@ -362,14 +362,19 @@ impl Client {
         data: &GameData,
         command: Command,
     ) -> Result<Vec<GameEvent>, String> {
+        let mover = session.undoable_move();
         let mut events = self.keep_move(session, data)?;
-        events.extend(self.send(session, data, command)?);
+        if aok_engine::replay::goes_on(&session.state, data, mover, &command)
+            .map_err(|e| e.to_string())?
+        {
+            events.extend(self.send(session, data, command)?);
+        }
         Ok(events)
     }
 
     /// This player's `MoveUnit`, which they can take back with `undo_move` until their next
     /// command, as in a local match (`GameSession::submit_move`): it is played on the local copy
-    /// alone until kept. A move kept at once (an ambush, a Ruin, a pickup) goes to the host.
+    /// alone until kept. A move kept at once (an ambush) goes to the host.
     pub fn submit_move(
         &mut self,
         session: &mut GameSession,

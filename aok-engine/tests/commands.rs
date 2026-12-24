@@ -487,22 +487,69 @@ fn a_pending_move_reveals_nothing_until_it_is_kept() {
     assert_eq!(replay_to(&s.log, data(), s.log.entries.len()), s.state);
 }
 
-#[test]
-fn a_move_that_explores_a_ruin_is_kept_at_once() {
+/// A Militia at (0, 0) with a Ruin at (1, 0), an own Villager out of the way, and an enemy.
+fn ruin_fixture(seed: u64) -> (GameSession, UnitId) {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
     let m = f.unit(UnitKind::Militia, P0, 0, 0);
-    f.unit(UnitKind::Militia, P1, 4, 1);
+    f.unit(UnitKind::Villager, P0, 0, 1);
+    f.unit(UnitKind::Militia, P1, 2, 0);
     f.state.map.ruins.insert(TilePos::new(1, 0));
+    f.state.prng = aok_engine::prng::PrngState::from_seed(seed);
     f.reveal_all();
-    let mut s = session(f);
-    s.submit_move(data(), step_to(m, 1)).unwrap();
-    assert_eq!(s.undoable_move(), None);
-    assert!(!s.undo_move());
-    assert_eq!(s.log.entries.len(), 1);
+    (session(f), m)
 }
 
 #[test]
-fn a_move_that_takes_a_pickup_is_kept_at_once() {
+fn a_ruin_waits_until_the_move_is_kept() {
+    let ruin = TilePos::new(1, 0);
+    let (mut s, m) = ruin_fixture(1);
+    let before = s.state.clone();
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    assert!(s.state.map.ruins.contains(&ruin));
+    assert_eq!(s.state.players[0].ruins_explored, 0);
+    assert_eq!(s.undoable_move(), Some(m));
+    assert!(s.undo_move());
+    assert_eq!(s.state, before);
+    // Moved there again and confirmed, it is explored, as the replay has it.
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    s.submit(data(), Command::Wait { unit_id: m }).unwrap();
+    assert!(!s.state.map.ruins.contains(&ruin));
+    assert_eq!(s.state.players[0].ruins_explored, 1);
+    assert_eq!(replay_to(&s.log, data(), s.log.entries.len()), s.state);
+}
+
+#[test]
+fn an_order_for_a_unit_its_ruin_takes() {
+    let seed = (0..500)
+        .find(|&seed| {
+            let (mut s, m) = ruin_fixture(seed);
+            s.submit(data(), step_to(m, 1)).unwrap();
+            !s.state.units.contains_key(&m)
+        })
+        .expect("some seed loses the unit");
+    // Confirming is enough; there is nothing left to end.
+    let (mut s, m) = ruin_fixture(seed);
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    s.submit(data(), Command::Wait { unit_id: m }).unwrap();
+    assert!(!s.state.units.contains_key(&m));
+    assert_eq!(s.log.entries.len(), 1);
+    assert_eq!(replay_to(&s.log, data(), 1), s.state);
+    // An attack cannot happen, and says why; the move stands.
+    let (mut s, m) = ruin_fixture(seed);
+    let enemy = s.state.unit_at(TilePos::new(2, 0)).unwrap().id;
+    s.submit_move(data(), step_to(m, 1)).unwrap();
+    let attack = Command::Attack {
+        attacker_id: m,
+        target: AttackTarget::Unit(enemy),
+    };
+    assert_eq!(s.submit(data(), attack), Err(CommandError::LostInRuin));
+    assert_eq!(s.log.entries.len(), 1);
+    // The turn can still end.
+    s.submit(data(), Command::EndTurn).unwrap();
+}
+
+#[test]
+fn a_pickup_waits_until_the_move_is_kept() {
     let mut f = Fixture::new(&["PPPPP", "PPPPP"]);
     let m = f.unit(UnitKind::Militia, P0, 0, 0);
     f.unit(UnitKind::Militia, P1, 4, 1);
@@ -513,9 +560,12 @@ fn a_move_that_takes_a_pickup_is_kept_at_once() {
     let mut s = session(f);
     let food = s.state.players[0].food;
     s.submit_move(data(), step_to(m, 1)).unwrap();
-    assert_eq!(s.undoable_move(), None);
+    assert_eq!(s.undoable_move(), Some(m));
+    assert_eq!(s.state.players[0].food, food);
+    s.submit(data(), Command::Wait { unit_id: m }).unwrap();
     assert!(s.state.players[0].food > food);
-    assert_eq!(s.log.entries.len(), 1);
+    assert!(s.state.map.pickups.is_empty());
+    assert_eq!(replay_to(&s.log, data(), s.log.entries.len()), s.state);
 }
 
 #[test]
@@ -542,6 +592,7 @@ fn fog_remembers_a_goat_taken_out_of_sight_until_the_tile_is_seen() {
     aok_engine::mutation::undo(&mut s.state, u);
     assert_eq!(s.state, before);
     s.submit_move(data(), take).unwrap();
+    s.keep_move(data());
     assert!(s.state.map.pickups.is_empty());
     // Player 1 did not see it go: it is still there in their Fog, not for the taker.
     assert_eq!(s.state.known_pickups(t0), [(goat, PickupKind::Goat)]);

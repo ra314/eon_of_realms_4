@@ -3,7 +3,7 @@
 use crate::command::{Command, CommandError};
 use crate::data::GameData;
 use crate::events::GameEvent;
-use crate::mutation::{Undo, apply_command, apply_move_unseen, reveal, undo};
+use crate::mutation::{Undo, apply_command, apply_move_unseen, undo, validate_command};
 use crate::prng::PrngState;
 use crate::state::{GameState, PlayerId, UnitId};
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,11 @@ impl GameSession {
         data: &GameData,
         command: Command,
     ) -> Result<Vec<GameEvent>, CommandError> {
+        let mover = self.undoable_move();
         let mut events = self.commit_pending(data);
+        if !goes_on(&self.state, data, mover, &command)? {
+            return Ok(events);
+        }
         let entry = self.entry(command);
         events.extend(apply_command(&mut self.state, data, &entry.command)?);
         self.record(entry);
@@ -79,9 +83,9 @@ impl GameSession {
 
     /// Applies a player's `MoveUnit` so that they can take it back with `undo_move` until their
     /// next command (or `keep_move`), which keeps it. Until then the map does not show what the
-    /// unit sees from its new tile (REQUIREMENTS.md §7.8). A move that met an ambush, drew a
-    /// random roll (a Ruin) or took a Goat or Coin is kept and revealed at once: taking it back
-    /// would let the player try again knowing the outcome, or learn what lay on an unseen tile.
+    /// unit sees from its new tile, and a Ruin, Goat or Coin there waits (REQUIREMENTS.md §7.8).
+    /// A move that met an ambush is kept and revealed at once: taking it back would let the
+    /// player try again knowing where the enemy is.
     pub fn submit_move(
         &mut self,
         data: &GameData,
@@ -92,19 +96,15 @@ impl GameSession {
         }
         let mut events = self.commit_pending(data);
         let entry = self.entry(command);
-        let pickups = self.state.map.pickups.len();
         let (moved, undo) = apply_move_unseen(&mut self.state, data, &entry.command)?;
-        let final_now = self.state.prng != entry.prng_snapshot
-            || self.state.map.pickups.len() != pickups
-            || moved
-                .iter()
-                .any(|e| matches!(e, GameEvent::AmbushStop { .. }));
-        events.extend(moved);
-        if final_now {
-            events.extend(reveal(&mut self.state, data));
-            self.record(entry);
+        let ambushed = moved
+            .iter()
+            .any(|e| matches!(e, GameEvent::AmbushStop { .. }));
+        self.pending = Some((entry, undo));
+        if ambushed {
+            events.extend(self.commit_pending(data));
         } else {
-            self.pending = Some((entry, undo));
+            events.extend(moved);
         }
         Ok(events)
     }
@@ -144,13 +144,17 @@ impl GameSession {
         }
     }
 
-    /// Keeps the pending move: logs it and reveals what it uncovered.
+    /// Keeps the pending move: makes it over in full, as a replay of the log will (it reveals
+    /// what it uncovered and collects what lies on its tile), and logs it.
     fn commit_pending(&mut self, data: &GameData) -> Vec<GameEvent> {
-        let Some((entry, _)) = self.pending.take() else {
+        let Some((entry, u)) = self.pending.take() else {
             return Vec::new();
         };
+        undo(&mut self.state, u);
+        let events = apply_command(&mut self.state, data, &entry.command)
+            .expect("the move was accepted from this state");
         self.record(entry);
-        reveal(&mut self.state, data)
+        events
     }
 
     fn record(&mut self, entry: ActionEntry) {
@@ -158,6 +162,33 @@ impl GameSession {
             f(&entry);
         }
         self.log.entries.push(entry);
+    }
+}
+
+/// Whether `command` is still to run once `mover`'s pending move has been kept. The Ruin there
+/// may have ended the match, or taken the unit: a `Wait` for it then has nothing left to do, and
+/// its other orders fail.
+pub fn goes_on(
+    state: &GameState,
+    data: &GameData,
+    mover: Option<UnitId>,
+    command: &Command,
+) -> Result<bool, CommandError> {
+    let Some(mover) = mover else {
+        return Ok(true);
+    };
+    if state.outcome.is_some() {
+        return Ok(false);
+    }
+    if state.units.contains_key(&mover) {
+        return Ok(true);
+    }
+    match command {
+        Command::Wait { unit_id } if *unit_id == mover => Ok(false),
+        _ if validate_command(state, data, command) == Err(CommandError::UnknownUnit) => {
+            Err(CommandError::LostInRuin)
+        }
+        _ => Ok(true),
     }
 }
 

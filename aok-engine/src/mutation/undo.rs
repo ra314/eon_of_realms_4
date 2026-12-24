@@ -108,8 +108,8 @@ pub fn apply_command_undoable(
 }
 
 /// `apply_command_undoable` for a `MoveUnit`, leaving out what the unit sees from its new tile:
-/// the map stays as it was until `reveal` (a player's move before they confirm it, REQUIREMENTS.md
-/// §7.8). Followed by `reveal`, the state is the one `apply_command` leaves.
+/// the map stays as it was, and a Ruin, Goat or Coin there is left alone (a player's move before
+/// they confirm it, REQUIREMENTS.md §7.8). To keep the move, `undo` it and `apply_command`.
 pub fn apply_move_unseen(
     state: &mut GameState,
     data: &GameData,
@@ -120,7 +120,7 @@ pub fn apply_move_unseen(
     };
     commands::check(state, data, cmd)?;
     Ok(recorded(state, |state, events| {
-        commands::move_unit_unseen(state, data, *unit_id, path, events)
+        commands::move_unit_unseen(state, data, *unit_id, path, events);
     }))
 }
 

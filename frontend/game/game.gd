@@ -966,7 +966,8 @@ func _leave_unit() -> void:
 		hud.show_toast(str(r.error), true)
 	else:
 		ui_event.emit("submitted", command_info(confirm))
-	refresh()
+	# What the kept move found: a Ruin's tech, say.
+	_after(r.events)
 
 
 ## The Confirm button: the selected unit's move stands and its turn is over.

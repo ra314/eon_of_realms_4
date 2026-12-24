@@ -187,4 +187,6 @@ pub enum CommandError {
     Monk(#[from] MonkError),
     #[error(transparent)]
     Merge(#[from] MergeError),
+    #[error("the unit was lost in the ruins")]
+    LostInRuin,
 }

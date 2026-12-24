@@ -810,7 +810,15 @@ pub fn run(
                     path: planned.path.clone(),
                 };
                 match session.submit_move(data, mv) {
-                    Ok(ev) => {
+                    Ok(mut ev) => {
+                        // A Ruin or pickup is resolved now, so that this order's report has it.
+                        let at = session.state.units.get(&u).and_then(|x| x.pos);
+                        if at.is_some_and(|t| {
+                            let m = &session.state.map;
+                            m.ruins.contains(&t) || m.pickups.contains_key(&t)
+                        }) {
+                            ev.extend(session.keep_move(data));
+                        }
                         ambushed = ev.iter().any(|e| matches!(e, GameEvent::AmbushStop { .. }));
                         new_events.extend(ev);
                         let now = session.state.units.get(&u).and_then(|x| x.pos);

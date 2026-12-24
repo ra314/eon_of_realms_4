@@ -619,7 +619,7 @@ pub enum AttackTarget  { Unit(UnitId), Building(BuildingId) }    // state/mod.rs
 pub enum RelicSource   { Tile, Church(BuildingId) }  // Church: own, completed and active only (REQUIREMENTS.md §10.2, §18 #15)
 ```
 
-`GameSession::submit_move` applies a player's `MoveUnit` undoably and keeps it out of the log until their next command, so the UI can take it back (`undo_move`, §6.3b); a move that met an ambush or drew from the PRNG is logged at once. Naval `EmbarkUnit` / `DisembarkUnit` come with the naval experiment. Commands are `Serialize + Deserialize` and are the unit of both the action log and network transmission. `CommandError` (`command/mod.rs`) says why a command was rejected, wrapping `MoveError`, `AttackError` and the like.
+`GameSession::submit_move` applies a player's `MoveUnit` undoably and keeps it out of the log until their next command, so the UI can take it back (`undo_move`, §6.3b); a move that met an ambush is logged at once. Keeping a pending move undoes it and applies it again in full (`apply_command`), so a Ruin, Goat or Coin on its tile is resolved then, and the log replays to the same state. Naval `EmbarkUnit` / `DisembarkUnit` come with the naval experiment. Commands are `Serialize + Deserialize` and are the unit of both the action log and network transmission. `CommandError` (`command/mod.rs`) says why a command was rejected, wrapping `MoveError`, `AttackError` and the like.
 
 **Match setup.** `mutation::setup_match(config, &map, &data)` builds the seed state: `GameState::new`, start positions drawn with the game PRNG before any other draw (§23.2), earlier ages' techs granted, each start's objects placed, visibility computed, and player 0's `StartOfTurn` run. The `ActionLog` starts from this state.
 

@@ -1284,6 +1284,8 @@ func show_research() -> void:
 	# Grouped by age, oldest first, researched ones included; a later age's techs are marked
 	# as not yet available, and a tech whose building is missing says which building it needs.
 	var last_age := ""
+	# Selected first: the first tech of the player's own age that can be started now.
+	var current: Button = null
 	for r in _by_age(techs):
 		if r.age != last_age:
 			last_age = r.age
@@ -1311,7 +1313,9 @@ func show_research() -> void:
 		var label := "%s — %s   (%s)" % [r.name, Ui.cost_text(r.cost), r.building]
 		if r.pending:
 			label = "%s (in progress)   (%s)" % [r.name, r.building]
-		_overlay_action(list, label, r, _tech_tip(r, me.age))
+		var b := _overlay_action(list, label, r, _tech_tip(r, me.age))
+		if current == null and r.age == me.age and not b.disabled:
+			current = b
 	if list.get_child_count() == 0:
 		list.add_child(Ui.label("No technologies in this match.", 15))
 	# As tall as the list, up to the given height; then it scrolls.
@@ -1319,7 +1323,7 @@ func show_research() -> void:
 	var close := Ui.button("Close")
 	close.pressed.connect(close_overlay)
 	v.add_child(close)
-	var first := Controls.first_focusable(v)
+	var first: Control = current if current != null else Controls.first_focusable(v)
 	(first if first != null else close).grab_focus.call_deferred()
 
 

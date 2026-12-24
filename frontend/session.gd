@@ -16,6 +16,9 @@ const SAVES_DIR := "user://saves"
 const LoadSeatsDialog := preload("res://frontend/menu/load_seats_dialog.gd")
 const LATEST := "latest"
 const PROFILE_PATH := "user://profile.json"
+## In each game's folder: how long each computer player's turn took to compute, and each time a
+## checkpoint that looks ahead planned its turn, or planned it again, and why.
+const AI_TURNS_LOG := "ai_turns.jsonl"
 const LESSONS_DIR := "res://frontend/tutorial/lessons"
 ## The port Claude seats are served on (ARCHITECTURE.md §14.13); AOK_CLAUDE_PORT overrides it.
 ## Claude Code's MCP server (`aok-claude mcp`, started from .mcp.json) connects to it.
@@ -72,6 +75,9 @@ var autosaving := false
 ## The turn being played, as of the last autosave: its day and player, for its end-of-turn save.
 var _turn_round := 0
 var _turn_player := -1
+## The computer player's turn being played, for its line in AI_TURNS_LOG: {day, player, by,
+## seconds, orders, replans, plans}. Empty between turns.
+var _ai_turn := {}
 ## The replay being watched (REQUIREMENTS.md §16.7): {path, name, length, turns, seats}, where
 ## `seats` labels each player (RL checkpoints and Claude seats from the files beside the save).
 var replay := {}
@@ -364,7 +370,60 @@ func undo_move() -> bool:
 
 ## Plays one command of the AI whose turn it is: {ok, error, events, ended}.
 func ai_step() -> Dictionary:
-	return JSON.parse_string(engine.ai_step())
+	var player := engine.active_player()
+	var day := engine.round_number()
+	var r: Dictionary = JSON.parse_string(engine.ai_step())
+	_time_ai_step(day, player, r)
+	return r
+
+
+## Adds a step of the computer player's turn to `_ai_turn`, and logs the turn once it is over.
+func _time_ai_step(day: int, player: int, r: Dictionary) -> void:
+	if _ai_turn.is_empty():
+		var by := "AI"
+		for s in rl_seats:
+			if int(s.player) == player:
+				by = String(rl_models[int(s.model)].file)
+		_ai_turn = {"day": day, "player": player + 1, "by": by, "seconds": 0.0, "orders": 0,
+			"replans": 0, "plans": []}
+	_ai_turn.seconds += float(r.get("compute_seconds", 0.0))
+	var plan = r.get("plan")
+	if plan is Dictionary:
+		plan.after_orders = _ai_turn.orders
+		# JSON's numbers come back as floats: keep the tiles whole.
+		for k in ["new_units", "new_buildings"]:
+			if plan.has(k):
+				plan[k] = plan[k].map(func(p): return [int(p[0]), int(p[1])])
+		_ai_turn.plans.append(plan)
+		if plan.reason != "turn start":
+			_ai_turn.replans += 1
+	if r.get("command") != null and r.ok:
+		_ai_turn.orders += 1
+	if r.get("failure") != null:
+		_ai_turn.failure = r.failure
+	if r.get("ended", false) or not engine.is_ai_turn():
+		_log_ai_turn()
+
+
+## Appends `_ai_turn` to the game folder's AI_TURNS_LOG, one JSON object a line.
+func _log_ai_turn() -> void:
+	var turn := _ai_turn
+	_ai_turn = {}
+	if not _keeps_saves():
+		return
+	turn.seconds = snappedf(turn.seconds, 0.001)
+	_append_lines(game_dir + "/" + AI_TURNS_LOG, [JSON.stringify(turn, "", false)])
+
+
+func _append_lines(path: String, lines: Array) -> void:
+	var f := FileAccess.open(path,
+		FileAccess.READ_WRITE if FileAccess.file_exists(path) else FileAccess.WRITE)
+	if f == null:
+		push_warning("cannot write %s: %s" % [path, error_string(FileAccess.get_open_error())])
+		return
+	f.seek_end()
+	for line in lines:
+		f.store_line(line)
 
 
 ## How an AI seat's turn plays out on screen: [name, seconds to hold after each command the
@@ -390,7 +449,7 @@ func ai_speed_option() -> OptionButton:
 	for sp in AI_SPEEDS:
 		o.add_item(sp[0])
 	o.select(ai_speed())
-	o.tooltip_text = "How fast computer players' turns play out. Step: one move or attack at a time; press Next (Space) for the next."
+	o.tooltip_text = "How fast computer players' moves are shown, not how long they think. Step: one move or attack at a time; press Next (Space) for the next."
 	o.item_selected.connect(set_ai_speed)
 	return o
 
@@ -483,8 +542,7 @@ func save_game() -> String:
 ## log, and keeps a save of the turn that just ended. Dev runs (--autoplay) keep none unless
 ## --autosave is given.
 func autosave() -> void:
-	var args := OS.get_cmdline_user_args()
-	if not autosaving or game_dir == "" or ("--autoplay" in args and not "--autosave" in args):
+	if not _keeps_saves():
 		return
 	var err := _write_save(game_dir, LATEST)
 	var ended := engine.round_number() != _turn_round or engine.active_player() != _turn_player
@@ -495,7 +553,14 @@ func autosave() -> void:
 		push_warning("autosave failed: " + err)
 
 
+## Whether this match autosaves: see `autosave`.
+func _keeps_saves() -> bool:
+	var args := OS.get_cmdline_user_args()
+	return autosaving and game_dir != "" and (not "--autoplay" in args or "--autosave" in args)
+
+
 func _mark_turn() -> void:
+	_ai_turn = {}
 	_turn_round = engine.round_number()
 	_turn_player = engine.active_player()
 
@@ -649,13 +714,30 @@ func load_save(game: Dictionary, save: Dictionary, seats := {}) -> String:
 	var dir: String = game.dir
 	if save.slot != LATEST:
 		dir = _new_game_dir(map, game.title)
+		var turns := []
 		for x in game.saves:
 			# Turn saves sort by name; within one second the times cannot tell them apart.
 			var before: bool = x.slot <= save.slot if save.slot.begins_with("day_") \
 				else x.time <= save.time
 			if x.slot.begins_with("day_") and before:
 				_copy_save(x.path.trim_suffix(".aok"), dir)
+				turns.append(x.slot)
+		_copy_ai_turns(game.dir, dir, turns)
 	return _load_bytes(bytes, base, map, dir, seats)
+
+
+## Copies the AI_TURNS_LOG lines of the turns `slots` ("day_007_p2") from game folder `from`.
+func _copy_ai_turns(from: String, dir: String, slots: Array) -> void:
+	var path := from + "/" + AI_TURNS_LOG
+	if not FileAccess.file_exists(path):
+		return
+	var lines := []
+	for line in FileAccess.get_file_as_string(path).split("\n", false):
+		var t = JSON.parse_string(line)
+		if t is Dictionary and "day_%03d_p%d" % [int(t.day), int(t.player)] in slots:
+			lines.append(line)
+	if not lines.is_empty():
+		_append_lines(dir + "/" + AI_TURNS_LOG, lines)
 
 
 ## Copies the save at `base` and its seat files into `dir`.

@@ -314,7 +314,7 @@ func _open_settings(button: Button) -> void:
 	Audio.add_volume_sliders(v)
 	var speed_row := HBoxContainer.new()
 	speed_row.add_theme_constant_override("separation", 12)
-	var speed_label := Ui.label("AI turns", 16)
+	var speed_label := Ui.label("AI animation speed", 16)
 	speed_label.custom_minimum_size = Vector2(130, 0)
 	speed_row.add_child(speed_label)
 	var speed := Session.ai_speed_option()

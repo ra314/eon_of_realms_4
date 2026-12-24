@@ -8,7 +8,9 @@
 //! "globals": G, "actions": A, "ints": I, "floats": F}`, then the arrays back to back (`cat` and
 //! `num` as bytes, `globals` and `action_floats` as little-endian f32, `action_ints` as
 //! little-endian i16). The answer is a JSON line `{"action": k}` or `{"error": "..."}`; before it
-//! may come any number of `{"progress": 0..1}` lines, how far a turn search has got.
+//! may come any number of `{"progress": 0..1}` lines, how far a turn search has got. With the action
+//! come `"seconds"`, how long it took to compute, and `"plan"` when the turn was planned (or planned
+//! again) for it: `{"reason", "seconds", ...}`.
 
 use aok_engine::command::Command;
 use aok_engine::data::GameData;
@@ -69,6 +71,10 @@ pub struct RlLink {
     waiting: bool,
     /// How far (0 to 1) the search for that answer has got, once it says.
     progress: Option<f32>,
+    /// How long the sidecar computed for its last answer, until `take_compute`.
+    computed: Duration,
+    /// The planning that answer took, if any, until `take_plan`.
+    plan: Option<serde_json::Value>,
 }
 
 /// One frame of an RL seat's turn.
@@ -134,6 +140,8 @@ impl RlLink {
             seats,
             waiting: false,
             progress: None,
+            computed: Duration::ZERO,
+            plan: None,
         })
     }
 
@@ -149,6 +157,16 @@ impl RlLink {
     /// How far (0 to 1) the seat to act has got with looking ahead; `None` when it is not.
     pub fn progress(&self) -> Option<f32> {
         self.progress
+    }
+
+    /// How long the sidecar computed for the answer just read (zero if there was none).
+    pub fn take_compute(&mut self) -> Duration {
+        std::mem::take(&mut self.computed)
+    }
+
+    /// Why and how long the sidecar planned the turn for the answer just read, if it did.
+    pub fn take_plan(&mut self) -> Option<serde_json::Value> {
+        self.plan.take()
     }
 
     /// One frame of the active RL seat's turn: sends its next decision, or reads the answer.
@@ -236,6 +254,12 @@ impl RlLink {
         if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
             return Err(format!("RL sidecar: {e}"));
         }
+        self.computed = v
+            .get("seconds")
+            .and_then(serde_json::Value::as_f64)
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .unwrap_or_default();
+        self.plan = v.get("plan").filter(|p| !p.is_null()).cloned();
         v.get("action")
             .and_then(serde_json::Value::as_u64)
             .map(|a| Some(a as usize))

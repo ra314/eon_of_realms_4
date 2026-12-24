@@ -41,6 +41,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 /// The shipped AI weights (ARCHITECTURE.md §14.8).
 static AI: LazyLock<AiData> = LazyLock::new(AiData::shipped);
@@ -71,6 +72,12 @@ pub struct AiStep {
     pub failure: Option<String>,
     /// While an RL seat looks ahead: how far it has got, 0 to 1.
     pub progress: Option<f32>,
+    /// How long the seat computed for this step: not the wait for the next frame, nor the
+    /// sidecar's start.
+    pub compute: Duration,
+    /// The RL seat planned its turn, or planned it again, for this command: `{"reason",
+    /// "seconds", ...}` (aokrl/serve.py).
+    pub plan: Option<serde_json::Value>,
 }
 
 impl Frontend {
@@ -236,8 +243,23 @@ impl Frontend {
             events: Vec::new(),
             failure: None,
             progress: None,
+            compute: Duration::ZERO,
+            plan: None,
         };
-        match link.step(&self.session.state, &self.data) {
+        let connected = link.connected();
+        let started = Instant::now();
+        let step = link.step(&self.session.state, &self.data);
+        let thinking = AiStep {
+            compute: link.take_compute()
+                + if connected {
+                    started.elapsed()
+                } else {
+                    Duration::ZERO
+                },
+            plan: link.take_plan(),
+            ..thinking
+        };
+        match step {
             Ok(RlStep::Thinking) => AiStep {
                 progress: link.progress(),
                 ..thinking
@@ -286,7 +308,9 @@ impl Frontend {
             return Some(self.rl_step(player));
         }
         let ai = self.ai.get_mut(&player)?;
+        let started = Instant::now();
         let command = ai.next_command(&self.session.state, &self.data);
+        let compute = started.elapsed();
         match self.session.submit(&self.data, command.clone()) {
             Ok(events) => Some(AiStep {
                 command: Some(command),
@@ -294,6 +318,8 @@ impl Frontend {
                 events,
                 failure: None,
                 progress: None,
+                compute,
+                plan: None,
             }),
             Err(e) => {
                 ai.refused(&self.session.state, &self.data, &command);
@@ -303,6 +329,8 @@ impl Frontend {
                     events: Vec::new(),
                     failure: None,
                     progress: None,
+                    compute,
+                    plan: None,
                 })
             }
         }
@@ -1692,7 +1720,8 @@ while line := f.readline():
             f.write((json.dumps({"progress": p}) + "\n").encode())
         f.flush()
         time.sleep(0.3)
-    f.write((json.dumps({"action": k % h["actions"]}) + "\n").encode())
+    plan = {"reason": "turn start", "seconds": 2.0} if k == 1 else None
+    f.write((json.dumps({"action": k % h["actions"], "seconds": 2.0, "plan": plan}) + "\n").encode())
     f.flush()
 "#;
 
@@ -1729,6 +1758,7 @@ while line := f.readline():
         assert!(f.is_rl_seat(PlayerId(0)) && !f.is_rl_seat(PlayerId(1)));
         let (mut played, mut frames) = (0, 0);
         let mut progress = None;
+        let (mut compute, mut plans) = (std::time::Duration::ZERO, Vec::new());
         while f.session.state.round_number <= 3 && f.session.state.outcome.is_none() {
             assert!(f.is_ai_turn(), "an RL or AI seat is always to act");
             let rl = f.session.state.active_player == PlayerId(0);
@@ -1736,6 +1766,10 @@ while line := f.readline():
             assert!(step.failure.is_none(), "{:?}", step.failure);
             assert!(step.command.is_none() || step.progress.is_none());
             progress = progress.max(step.progress.map(|p| (p * 100.0) as u32));
+            if rl {
+                compute += step.compute;
+                plans.extend(step.plan);
+            }
             match step.command {
                 Some(_) if rl => played += 1,
                 Some(_) => {}
@@ -1746,6 +1780,9 @@ while line := f.readline():
         }
         assert!(played > 10, "only {played} commands played");
         assert_eq!(progress, Some(50));
+        assert!(compute.as_secs() >= 2 * 10, "the sidecar's own times count");
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0]["reason"], "turn start");
         f.rl = None; // stops the sidecar
         std::fs::remove_dir_all(dir).ok();
     }

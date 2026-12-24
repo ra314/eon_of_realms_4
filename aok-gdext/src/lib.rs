@@ -310,6 +310,8 @@ impl GameEngine {
             "failure": step.failure,
             "command": step.command,
             "progress": step.progress,
+            "compute_seconds": step.compute.as_secs_f64(),
+            "plan": step.plan,
         }))
     }
 

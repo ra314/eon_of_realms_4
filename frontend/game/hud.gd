@@ -111,7 +111,7 @@ func _build_ai_bar() -> void:
 	ai_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ai_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	ai_progress.add_child(ai_progress_bar)
-	h.add_child(Ui.label("AI speed", 16))
+	h.add_child(Ui.label("AI animation speed", 16))
 	ai_speed_option = Session.ai_speed_option()
 	ai_speed_option.focus_mode = Control.FOCUS_NONE
 	ai_speed_option.item_selected.connect(func(_i): game.ai_speed_changed())

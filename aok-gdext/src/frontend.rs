@@ -69,6 +69,8 @@ pub struct AiStep {
     pub events: Vec<GameEvent>,
     /// The RL sidecar failed: its seats are now played by hand.
     pub failure: Option<String>,
+    /// While an RL seat looks ahead: how far it has got, 0 to 1.
+    pub progress: Option<f32>,
 }
 
 impl Frontend {
@@ -233,9 +235,13 @@ impl Frontend {
             refused: None,
             events: Vec::new(),
             failure: None,
+            progress: None,
         };
         match link.step(&self.session.state, &self.data) {
-            Ok(RlStep::Thinking) => thinking,
+            Ok(RlStep::Thinking) => AiStep {
+                progress: link.progress(),
+                ..thinking
+            },
             Ok(RlStep::Play(command)) => match self.session.submit(&self.data, command.clone()) {
                 Ok(events) => AiStep {
                     command: Some(command),
@@ -287,6 +293,7 @@ impl Frontend {
                 refused: None,
                 events,
                 failure: None,
+                progress: None,
             }),
             Err(e) => {
                 ai.refused(&self.session.state, &self.data, &command);
@@ -295,6 +302,7 @@ impl Frontend {
                     refused: Some(e.to_string()),
                     events: Vec::new(),
                     failure: None,
+                    progress: None,
                 })
             }
         }
@@ -1665,7 +1673,7 @@ mod tests {
     /// its header and answers with a legal action.
     #[cfg(not(target_family = "wasm"))]
     const FAKE_SERVE: &str = r#"
-import argparse, json, socket
+import argparse, json, socket, time
 p = argparse.ArgumentParser()
 p.add_argument("--port", type=int)
 port = p.parse_known_args()[0].port
@@ -1679,6 +1687,11 @@ while line := f.readline():
     assert len(f.read(size)) == size
     assert h["model"] == "fake.pt" and h["ints"] == 6 and h["floats"] == 12, h
     k += 1
+    if k == 1:
+        for p in (0.25, 0.5):
+            f.write((json.dumps({"progress": p}) + "\n").encode())
+        f.flush()
+        time.sleep(0.3)
     f.write((json.dumps({"action": k % h["actions"]}) + "\n").encode())
     f.flush()
 "#;
@@ -1715,11 +1728,14 @@ while line := f.readline():
             .unwrap();
         assert!(f.is_rl_seat(PlayerId(0)) && !f.is_rl_seat(PlayerId(1)));
         let (mut played, mut frames) = (0, 0);
+        let mut progress = None;
         while f.session.state.round_number <= 3 && f.session.state.outcome.is_none() {
             assert!(f.is_ai_turn(), "an RL or AI seat is always to act");
             let rl = f.session.state.active_player == PlayerId(0);
             let step = f.ai_step().expect("a seat to play");
             assert!(step.failure.is_none(), "{:?}", step.failure);
+            assert!(step.command.is_none() || step.progress.is_none());
+            progress = progress.max(step.progress.map(|p| (p * 100.0) as u32));
             match step.command {
                 Some(_) if rl => played += 1,
                 Some(_) => {}
@@ -1729,6 +1745,7 @@ while line := f.readline():
             assert!(frames < 200_000, "the RL seat never finished its turns");
         }
         assert!(played > 10, "only {played} commands played");
+        assert_eq!(progress, Some(50));
         f.rl = None; // stops the sidecar
         std::fs::remove_dir_all(dir).ok();
     }

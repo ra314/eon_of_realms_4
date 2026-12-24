@@ -423,6 +423,7 @@ func _process(delta: float) -> void:
 		# The RL sidecar failed: its seats are now played by hand.
 		Session.rl_seats = []
 		hud.show_toast(str(r.failure), true)
+	hud.set_ai_progress(r.get("progress"))
 	if r.ended or not Session.engine.is_ai_turn():
 		ai_running = false
 		_ai_hold = false

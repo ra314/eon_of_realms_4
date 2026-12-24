@@ -55,6 +55,9 @@ var ai_bar: PanelContainer
 var ai_speed_option: OptionButton
 var ai_next_button: Button
 var ai_finish_button: Button
+## How far an AI that looks ahead has got with it.
+var ai_progress: HBoxContainer
+var ai_progress_bar: ProgressBar
 
 
 func _ready() -> void:
@@ -91,9 +94,23 @@ func _build_ai_bar() -> void:
 	ai_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	ai_bar.visible = false
 	add_child(ai_bar)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	ai_bar.add_child(v)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 10)
-	ai_bar.add_child(h)
+	h.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(h)
+	ai_progress = HBoxContainer.new()
+	ai_progress.add_theme_constant_override("separation", 10)
+	ai_progress.visible = false
+	v.add_child(ai_progress)
+	ai_progress.add_child(Ui.label("Looking ahead", 16))
+	ai_progress_bar = ProgressBar.new()
+	ai_progress_bar.custom_minimum_size = Vector2(180, 22)
+	ai_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ai_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ai_progress.add_child(ai_progress_bar)
 	h.add_child(Ui.label("AI speed", 16))
 	ai_speed_option = Session.ai_speed_option()
 	ai_speed_option.focus_mode = Control.FOCUS_NONE
@@ -111,10 +128,18 @@ func _build_ai_bar() -> void:
 	h.add_child(ai_finish_button)
 
 
+## `progress`: how far (0 to 1) the AI has got with looking ahead, or null while it is not.
+func set_ai_progress(progress) -> void:
+	ai_progress.visible = progress != null
+	if progress != null:
+		ai_progress_bar.value = float(progress) * 100.0
+
+
 ## Shows the AI bar (or hides it, `on` false); `waiting`: Step mode is waiting for Next.
 func update_ai_bar(on: bool, waiting := false, finishing := false) -> void:
 	ai_bar.visible = on
 	if not on:
+		set_ai_progress(null)
 		return
 	var speed := Session.ai_speed()
 	ai_speed_option.select(speed)

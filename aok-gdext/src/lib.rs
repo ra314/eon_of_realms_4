@@ -292,7 +292,8 @@ impl GameEngine {
     /// "failure": String, "command": Command}`: `ok` is false when the engine refused the command
     /// (the AI moves on), `ended` once it ended its turn, `failure` when the RL sidecar failed
     /// (its seats are then played by hand), `command` what it played (null while an RL seat's
-    /// policy is still thinking, which returns no events).
+    /// policy is still thinking, which returns no events), `progress` how far it has got with
+    /// looking ahead, 0 to 1 (null when it is not).
     #[func]
     fn ai_step(&mut self) -> GString {
         let Some(step) = self.inner.as_mut().and_then(Frontend::ai_step) else {
@@ -308,6 +309,7 @@ impl GameEngine {
             "ended": ended,
             "failure": step.failure,
             "command": step.command,
+            "progress": step.progress,
         }))
     }
 

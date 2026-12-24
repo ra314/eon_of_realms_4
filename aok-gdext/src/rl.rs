@@ -7,7 +7,8 @@
 //! Wire format, one decision: a JSON header line `{"model", "cat": [C, H, W], "num": [N, H, W],
 //! "globals": G, "actions": A, "ints": I, "floats": F}`, then the arrays back to back (`cat` and
 //! `num` as bytes, `globals` and `action_floats` as little-endian f32, `action_ints` as
-//! little-endian i16). The answer is a JSON line `{"action": k}` or `{"error": "..."}`.
+//! little-endian i16). The answer is a JSON line `{"action": k}` or `{"error": "..."}`; before it
+//! may come any number of `{"progress": 0..1}` lines, how far a turn search has got.
 
 use aok_engine::command::Command;
 use aok_engine::data::GameData;
@@ -66,6 +67,8 @@ pub struct RlLink {
     seats: BTreeMap<PlayerId, Seat>,
     /// A decision has been sent and its answer is awaited.
     waiting: bool,
+    /// How far (0 to 1) the search for that answer has got, once it says.
+    progress: Option<f32>,
 }
 
 /// One frame of an RL seat's turn.
@@ -130,6 +133,7 @@ impl RlLink {
             buf: Vec::new(),
             seats,
             waiting: false,
+            progress: None,
         })
     }
 
@@ -140,6 +144,11 @@ impl RlLink {
     /// The sidecar is up and connected.
     pub fn connected(&self) -> bool {
         self.stream.is_some()
+    }
+
+    /// How far (0 to 1) the seat to act has got with looking ahead; `None` when it is not.
+    pub fn progress(&self) -> Option<f32> {
+        self.progress
     }
 
     /// One frame of the active RL seat's turn: sends its next decision, or reads the answer.
@@ -153,6 +162,7 @@ impl RlLink {
                 return Ok(RlStep::Thinking);
             };
             self.waiting = false;
+            self.progress = None;
             let seat = self.seats.get_mut(&player).ok_or("not an RL seat")?;
             return seat.policy.take(answer).map(RlStep::Play);
         }
@@ -211,12 +221,18 @@ impl RlLink {
                 Err(e) => return Err(format!("RL sidecar: {e}")),
             }
         }
-        let Some(end) = self.buf.iter().position(|b| *b == b'\n') else {
-            return Ok(None);
+        let v = loop {
+            let Some(end) = self.buf.iter().position(|b| *b == b'\n') else {
+                return Ok(None);
+            };
+            let line: Vec<u8> = self.buf.drain(..=end).collect();
+            let v: serde_json::Value =
+                serde_json::from_slice(&line).map_err(|e| format!("RL sidecar answer: {e}"))?;
+            match v.get("progress").and_then(serde_json::Value::as_f64) {
+                Some(p) => self.progress = Some(p as f32),
+                None => break v,
+            }
         };
-        let line: Vec<u8> = self.buf.drain(..=end).collect();
-        let v: serde_json::Value =
-            serde_json::from_slice(&line).map_err(|e| format!("RL sidecar answer: {e}"))?;
         if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
             return Err(format!("RL sidecar: {e}"));
         }

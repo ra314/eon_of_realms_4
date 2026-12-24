@@ -603,12 +603,14 @@ func show_unit(acts: Dictionary, terrain: String) -> void:
 				for c in btn.pressed.get_connections():
 					btn.pressed.disconnect(c.callable)
 				btn.pressed.connect(show_confirm.bind(o.confirm, o))
-	# Only what could be placed here now; what is unaffordable stays, greyed out.
-	var builds: Array = acts.builds.filter(func(b): return b.get("placeable", true))
+	# Only what could be placed here now; what is unaffordable stays, greyed out. A Town Center
+	# that only stands too close to another stays too: choosing it shows where it cannot go.
+	var builds: Array = acts.builds.filter(func(b):
+		return b.get("placeable", true) or b.get("too_close") != null)
 	if not builds.is_empty():
 		_section("Build")
 		for b in builds:
-			var a := {"error": b.error, "command": null}
+			var a := {"error": b.error if b.get("too_close") == null else null, "command": null}
 			var btn := _action_button("%s — %s" % [b.name, Ui.cost_text(b.cost)], a)
 			for c in btn.pressed.get_connections():
 				btn.pressed.disconnect(c.callable)

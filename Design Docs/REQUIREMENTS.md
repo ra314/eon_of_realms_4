@@ -309,6 +309,8 @@ When `civ_specials` is off: the single civ special is replaced by all five civil
 10. When Blackmap is on, the anchor tile must be out of the builder's team's Blackmap (explored, §4.3). It need not be currently visible. Only the anchor is checked, as in the original (`Player::CanPlaceBuilding`, `ROM Findings/T9.md` #21); in practice this matters only for Castle and Wonder anchors.
 
 ### 5.4a Town Center Placement Constraints
+Where only the spacing below rules out a Town Center, the builder is still offered it: choosing it says that it is too close and flashes the tiles ruled out by the Town Centers and white flags the player knows of.
+
 In addition to the constraints in §5.4:
 - Manhattan distance ≥ 6 from every live TC of any player.
 - Manhattan distance ≥ 6 from every white-flag tile, or exactly on one (§5.6).

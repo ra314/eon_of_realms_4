@@ -126,13 +126,17 @@ func _draw_vision() -> void:
 				overlay.draw_dashed_line(o + side[1], o + side[2], VISION_COLOR, 3.0, 10.0)
 
 
-func flash(tiles: Array, color: Color) -> void:
+## Shows `tiles` for a moment, blinking `times` times.
+func flash(tiles: Array, color: Color, times := 1) -> void:
 	if _flash_tween:
 		_flash_tween.kill()
 	flash_tiles = tiles
 	flash_color = color
 	flash_alpha = 1.0
 	_flash_tween = create_tween()
+	for i in times - 1:
+		_flash_tween.tween_property(self, "flash_alpha", 0.15, 0.25).set_delay(0.25)
+		_flash_tween.tween_property(self, "flash_alpha", 1.0, 0.25)
 	_flash_tween.tween_property(self, "flash_alpha", 0.0, 0.9).set_delay(0.6)
 
 

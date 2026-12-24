@@ -1100,7 +1100,12 @@ func _clear_selection() -> void:
 ## The builder picked a building from the panel: place it at once if there is one spot,
 ## otherwise highlight the spots.
 func choose_build(b: Dictionary) -> void:
-	if b.options.size() == 1:
+	if b.get("too_close") != null:
+		# The error says so; the tiles ruled out blink.
+		var error := str(b.error)
+		hud.show_toast(error[0].to_upper() + error.substr(1), true)
+		board.flash(b.too_close, ATTACK_COLOR, 3)
+	elif b.options.size() == 1:
 		submit_action(b.options[0])
 	elif b.options.size() > 1:
 		build_choice = b

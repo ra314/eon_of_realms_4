@@ -27,8 +27,8 @@ use aok_engine::state::{
     PlayerConfig, PlayerId, UnitId, VisibilityState,
 };
 use aok_engine::systems::building::{
-    TRADE_RECEIVE, WALL_COST, WALL_DEF_PCT, WALL_MAX_LEVEL, building_cap, demolition, trade_price,
-    wall_age,
+    PlacementError, TC_SPACING, TRADE_RECEIVE, WALL_COST, WALL_DEF_PCT, WALL_MAX_LEVEL,
+    building_cap, demolition, placement_valid, trade_price, wall_age,
 };
 use aok_engine::systems::combat::{preview_battle, resolve_building_strike};
 use aok_engine::systems::income::calculate_turn_income;
@@ -499,6 +499,38 @@ impl Frontend {
         let events = self.session.keep_move(&self.data);
         self.broadcast();
         Ok(events)
+    }
+
+    /// The tiles where a new Town Center would be too close to a Town Center or white flag that
+    /// `viewer` knows of (REQUIREMENTS.md §5.4a).
+    fn town_center_zone(&self, viewer: PlayerId) -> Vec<[u16; 2]> {
+        let s = self.state();
+        let team = s.team_of(viewer);
+        let at = |p: TilePos| s.visibility[&team].get(&s.map, p);
+        let centers: Vec<TilePos> = s
+            .buildings
+            .values()
+            .filter(|b| b.kind == BuildingKind::TownCenter && b.hp > 0)
+            .filter(|b| s.team_of(b.owner) == team || at(b.pos) == VisibilityState::Visible)
+            .map(|b| b.pos)
+            .collect();
+        let flags: Vec<TilePos> = s
+            .map
+            .white_flag_tiles
+            .keys()
+            .copied()
+            .filter(|p| at(*p) != VisibilityState::Blackmap)
+            .collect();
+        (0..s.map.height)
+            .flat_map(|y| (0..s.map.width).map(move |x| TilePos::new(x, y)))
+            .filter(|p| {
+                centers.iter().any(|c| s.map.manhattan(*c, *p) < TC_SPACING)
+                    || flags
+                        .iter()
+                        .any(|f| f != p && s.map.manhattan(*f, *p) < TC_SPACING)
+            })
+            .map(|p| [p.x, p.y])
+            .collect()
     }
 
     /// The unit of the pending move and how its team sees its new tile, when not `Visible`: the
@@ -1003,9 +1035,16 @@ impl Frontend {
                             Err(CommandError::CannotAfford { .. })
                         )
                     });
+                // A site that is fine but for the Town Center spacing is offered all the same, so
+                // that choosing it can say why not and show where the known ones rule it out.
+                let too_close = (*kind == BuildingKind::TownCenter
+                    && placement_valid(s, d, id, *kind, pos)
+                        == Err(PlacementError::TooCloseToTownCenter))
+                .then(|| self.town_center_zone(viewer));
                 builds.push(json!({
                     "kind": kind_str(*kind),
                     "placeable": placeable,
+                    "too_close": too_close,
                     "name": pretty(&kind_str(*kind)),
                     "footprint": brec.footprint,
                     "cost": effective_cost(s, d, u.owner, &CostKind::Build(*kind)),
@@ -2241,6 +2280,21 @@ while line := f.readline():
         for b in acts["builds"].as_array().unwrap() {
             if b["kind"] != "TOWN_CENTER" {
                 assert_eq!(b["placeable"], false, "{b}");
+            }
+        }
+        assert!(b["too_close"].is_null(), "{b}");
+        // Beside a Town Center it is not placeable, but comes with the tiles that are too close.
+        let mut near = match_on("arabia");
+        let (_, id) = with_tower_and_tc(&mut near);
+        let at = near.session.state.buildings[&id].pos;
+        let b = tc(&near);
+        assert_eq!(b["placeable"], false, "{b}");
+        let zone = b["too_close"].as_array().unwrap();
+        let map = &near.session.state.map;
+        for y in 0..map.height {
+            for x in 0..map.width {
+                let close = map.manhattan(at, TilePos::new(x, y)) < TC_SPACING;
+                assert_eq!(zone.contains(&json!([x, y])), close, "{x}, {y}");
             }
         }
         f.session.state.players[0].food = 0;

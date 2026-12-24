@@ -1307,7 +1307,7 @@ The kinds of civilization, unit, terrain, tech and building are fixed by the gam
 
 ### 16.4 Serialization & Audio Hooks
 - Game states serialize to byte-stable binary (`bincode`) for network and storage; human-readable debug format (JSON or RON) also supported.
-- The backend emits typed `AudioEvent` objects; the frontend subscribes for audio playback. Events cover: unit attacks, unit deaths, building destruction, age advance, tech completion, hero power activation.
+- The backend emits typed `AudioEvent` objects; the frontend subscribes for audio playback. Events cover: unit attacks, unit deaths, building destruction, age advance, tech completion, hero power activation, Monk heals, and conversions that succeed or fail.
 
 ### 16.5 Camera Behaviour
 

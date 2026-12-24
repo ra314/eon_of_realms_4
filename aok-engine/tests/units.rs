@@ -7,6 +7,7 @@ use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
 use aok_engine::data::{Age, UnitKind};
 use aok_engine::data::{CivId, TechId};
+use aok_engine::events::{AudioEvent, GameEvent};
 use aok_engine::modifier::{CostKind, effective_cost};
 use aok_engine::prng::PrngState;
 use aok_engine::replay::GameSession;
@@ -255,7 +256,8 @@ fn monks_heal_a_damaged_friendly_neighbour_with_tech_bonuses() {
         s.submit(data(), heal(b)),
         Err(CommandError::Monk(MonkError::OutOfRange))
     );
-    s.submit(data(), heal(a)).unwrap();
+    let events = s.submit(data(), heal(a)).unwrap();
+    assert!(events.contains(&GameEvent::Audio(AudioEvent::MonkHeal { target_id: a })));
     assert_eq!(s.state.units[&a].hp, 73);
     assert_eq!(
         s.submit(data(), heal(a)),
@@ -300,14 +302,19 @@ fn conversion_rolls_the_game_prng_and_transfers_the_unit() {
         s.state.prng = PrngState::from_seed(seed);
         let mut expected = s.state.prng;
         let success = (expected.pick_one(100) as i32) < 20;
-        s.submit(
-            data(),
-            Command::Convert {
-                monk_id: monk,
-                target_id: target,
-            },
-        )
-        .unwrap();
+        let events = s
+            .submit(
+                data(),
+                Command::Convert {
+                    monk_id: monk,
+                    target_id: target,
+                },
+            )
+            .unwrap();
+        assert!(events.contains(&GameEvent::Audio(AudioEvent::MonkConvert {
+            target_id: target,
+            success,
+        })));
         assert_eq!(s.state.prng, expected);
         assert!(s.state.units[&monk].has_acted);
         let u = &s.state.units[&target];

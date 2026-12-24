@@ -77,6 +77,14 @@ pub enum AudioEvent {
         civ: CivId,
         power_index: u8,
     },
+    MonkHeal {
+        target_id: UnitId,
+    },
+    /// A Monk (or a hero) tried to convert the target.
+    MonkConvert {
+        target_id: UnitId,
+        success: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

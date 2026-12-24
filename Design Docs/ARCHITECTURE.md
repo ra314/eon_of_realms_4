@@ -1144,6 +1144,8 @@ pub enum AudioEvent {
     AgeAdvance,
     ResearchComplete,
     HeroPowerActivate{ civ: CivId, power_index: u8 },
+    MonkHeal         { target_id: UnitId },
+    MonkConvert      { target_id: UnitId, success: bool },
 }
 
 pub struct MessageLogEntry {

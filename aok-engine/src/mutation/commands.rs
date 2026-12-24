@@ -469,10 +469,17 @@ pub(super) fn apply(
             act(state, *healer_id);
             let t = state.unit_mut(*target_id).expect("checked");
             t.hp = (t.hp + amount).min(MAX_HP);
+            events.push(GameEvent::Audio(AudioEvent::MonkHeal {
+                target_id: *target_id,
+            }));
         }
         (Command::Convert { monk_id, target_id }, Checked::Convert { success, prng }) => {
             state.prng = prng;
             act(state, *monk_id);
+            events.push(GameEvent::Audio(AudioEvent::MonkConvert {
+                target_id: *target_id,
+                success,
+            }));
             if success {
                 convert(state, data, *monk_id, *target_id, events);
                 mission::note_converted(state);

@@ -10,7 +10,8 @@ extends Node
 ##   (VMM military, VM villager man, VF villager woman, PM monk, K hero), then the order
 ##   (S select, M move, A attack); SCORP / TREBBRTH answer for siege.
 ## - Effects/: ENEMWARN, the original's warning when a town or mill is captured (its
-##   TownCaptureEvent, sound group 123 of ROM file d5bb9c92).
+##   TownCaptureEvent, sound group 123 of ROM file d5bb9c92); HEAL for its MonkHealEvent, and
+##   CONVERT1 or ARTLOST for a MonkConvertEvent that worked or failed (groups 124, 126, 125).
 ##
 ## Music and Effects are audio buses whose volumes the Game Menu sets (`add_volume_sliders`);
 ## they are kept in user://audio.cfg.
@@ -149,7 +150,21 @@ func unit_voice(unit: Dictionary, order: String) -> void:
 
 ## A town complex, or a mill's farms, changed hands.
 func play_capture() -> void:
-	var s = _load(EFFECT_DIR + "ENEMWARN.wav")
+	_play_effect("ENEMWARN")
+
+
+## A Monk healed a unit.
+func play_heal() -> void:
+	_play_effect("HEAL")
+
+
+## A Monk tried to convert a unit.
+func play_convert(success: bool) -> void:
+	_play_effect("CONVERT1" if success else "ARTLOST")
+
+
+func _play_effect(clip: String) -> void:
+	var s = _load(EFFECT_DIR + clip + ".wav")
 	if s:
 		_effect.stream = s
 		_effect.play()

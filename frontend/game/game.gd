@@ -251,6 +251,19 @@ func _capture_sound(events: Array) -> void:
 			return
 
 
+## Sounds the heals and conversions among `events` on units the viewer sees. Call it while
+## `view` is still from before the events.
+func _monk_sound(events: Array) -> void:
+	for e in events:
+		if not e is Dictionary or not e.get("Audio") is Dictionary:
+			continue
+		var a: Dictionary = e.Audio
+		if a.has("MonkHeal") and _view_unit(int(a.MonkHeal.target_id)) != null:
+			Audio.play_heal()
+		elif a.has("MonkConvert") and _view_unit(int(a.MonkConvert.target_id)) != null:
+			Audio.play_convert(a.MonkConvert.success)
+
+
 ## Whether the turn is now another person's at this screen, who has yet to press Begin Turn.
 func _hands_off() -> bool:
 	return Session.engine.active_player() != viewer and _humans().size() > 1 \
@@ -260,6 +273,7 @@ func _hands_off() -> bool:
 
 func _after(events: Array) -> void:
 	_capture_sound(events)
+	_monk_sound(events)
 	if not events.is_empty():
 		ui_event.emit("events", {"events": events})
 	for e in events:

@@ -58,6 +58,8 @@ var remote_running := false
 var _net_lost := false
 ## The match's end has been autosaved (a win mid-turn ends it before any turn passes).
 var _end_saved := false
+## A turn change's events with a capture among them, for the next hotseat player once they are ready.
+var _handoff_events: Array = []
 
 ## The selection: {"unit": id} or {"building": id}, with the engine's actions for it.
 var selection := {}
@@ -228,7 +230,37 @@ func submit_action(action: Dictionary) -> bool:
 	return true
 
 
+## Sounds a capture among `events`, once however many buildings changed hands, if the viewer
+## made it, lost by it or sees it. Call it while `view` is still from before the events. When
+## the turn is passing to another hotseat player, it waits for them to press Begin Turn.
+func _capture_sound(events: Array) -> void:
+	var handing_off := _hands_off()
+	for e in events:
+		if not e is Dictionary or not e.has("Message"):
+			continue
+		var kind = e.Message.kind
+		if not kind is Dictionary or not kind.has("BuildingCaptured"):
+			continue
+		if handing_off:
+			_handoff_events = events
+			return
+		var c: Dictionary = kind.BuildingCaptured
+		var b = _find_by_id(view.buildings, int(c.building_id))
+		if int(c.new_owner) == viewer or (b != null \
+				and (int(b.owner) == viewer or _seen_in(view, [b.x, b.y]))):
+			Audio.play_capture()
+			return
+
+
+## Whether the turn is now another person's at this screen, who has yet to press Begin Turn.
+func _hands_off() -> bool:
+	return Session.engine.active_player() != viewer and _humans().size() > 1 \
+		and not Session.engine.is_ai_turn() and not Session.engine.is_claude_turn() \
+		and not Session.engine.is_remote_turn()
+
+
 func _after(events: Array) -> void:
+	_capture_sound(events)
 	if not events.is_empty():
 		ui_event.emit("events", {"events": events})
 	for e in events:
@@ -256,6 +288,8 @@ func end_turn() -> void:
 	if not r.ok:
 		hud.show_toast(str(r.error), true)
 		return
+	# A new Town Center or Mill captures as its owner's turn starts.
+	_capture_sound(r.events)
 	_turn_passed()
 
 
@@ -363,6 +397,7 @@ func _process(delta: float) -> void:
 		ai_running = false
 		_ai_hold = false
 		hud.update_ai_bar(false)
+		_capture_sound(r.events)
 		_turn_passed()
 		return
 	if hold == 0.0:
@@ -612,6 +647,9 @@ func _humans() -> Array:
 func begin_turn() -> void:
 	fog.set_hidden(false)
 	refresh()
+	# Hotseat: what this player captured as their turn started.
+	_capture_sound(_handoff_events)
+	_handoff_events = []
 	ui_event.emit("turn_started", {"round": int(view.round)})
 	# A mission script may have pointed the camera somewhere.
 	if script_dialog == null or not script_dialog.refocus():

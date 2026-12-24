@@ -9,12 +9,15 @@ extends Node
 ##   civ prefix (A Saracens, B Britons, FF Franks, J Japanese, M Mongols), then the speaker
 ##   (VMM military, VM villager man, VF villager woman, PM monk, K hero), then the order
 ##   (S select, M move, A attack); SCORP / TREBBRTH answer for siege.
+## - Effects/: ENEMWARN, the original's warning when a town or mill is captured (its
+##   TownCaptureEvent, sound group 123 of ROM file d5bb9c92).
 ##
 ## Music and Effects are audio buses whose volumes the Game Menu sets (`add_volume_sliders`);
 ## they are kept in user://audio.cfg.
 
 const MUSIC_DIR := "res://Assets/Audio/Music/"
 const VOICE_DIR := "res://Assets/Audio/Voices/"
+const EFFECT_DIR := "res://Assets/Audio/Effects/"
 const MUSIC_DB := -6.0
 const VOICE_DB := 0.0
 
@@ -79,6 +82,7 @@ const SETTINGS_PATH := "user://audio.cfg"
 
 var _music := AudioStreamPlayer.new()
 var _voice := AudioStreamPlayer.new()
+var _effect := AudioStreamPlayer.new()
 ## What the music player is playing: "menu", a civ id, "win" or "lose".
 var _key := ""
 var _tracks: Array = []
@@ -96,6 +100,7 @@ func _ready() -> void:
 			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
 	_music.bus = "Music"
 	_voice.bus = "Effects"
+	_effect.bus = "Effects"
 	_music.volume_db = MUSIC_DB
 	_voice.volume_db = VOICE_DB
 	var cfg := ConfigFile.new()
@@ -104,12 +109,14 @@ func _ready() -> void:
 		_apply_volume(bus, float(cfg.get_value("volume", bus, 1.0)))
 	add_child(_music)
 	add_child(_voice)
+	add_child(_effect)
 	_music.finished.connect(_next_track)
 
 
 func _exit_tree() -> void:
 	_music.stream = null
 	_voice.stream = null
+	_effect.stream = null
 	_cache.clear()
 
 
@@ -138,6 +145,14 @@ func unit_voice(unit: Dictionary, order: String) -> void:
 	if s:
 		_voice.stream = s
 		_voice.play()
+
+
+## A town complex, or a mill's farms, changed hands.
+func play_capture() -> void:
+	var s = _load(EFFECT_DIR + "ENEMWARN.wav")
+	if s:
+		_effect.stream = s
+		_effect.play()
 
 
 func _voice_clips(unit: Dictionary, order: String) -> Array:

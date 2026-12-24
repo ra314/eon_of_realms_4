@@ -255,7 +255,7 @@ func _run() -> void:
 	if args.has("focus"):
 		var xy: PackedStringArray = args.focus.split(",")
 		game.camera.bounds = Rect2()
-		game.camera.focus(Vector2(int(xy[0]), int(xy[1])) * Art.TILE)
+		game.camera.focus(Vector2(int(xy[0]), int(xy[1])) * Art.TILE, true)
 	if args.has("overview"):
 		var world := Vector2(game.terrain.width, game.terrain.height) * Art.TILE
 		var view: Vector2 = get_viewport().get_visible_rect().size - Vector2(0, 60)
@@ -325,7 +325,7 @@ func _fire(game) -> void:
 		if acts.get("fires", []).is_empty():
 			continue
 		game._select({"building": int(b.id)}, Vector2i(int(b.x), int(b.y)))
-		game.camera.focus(Vector2(b.x, b.y) * Art.TILE)
+		game.camera.focus(Vector2(b.x, b.y) * Art.TILE, true)
 		if args.fire == "shoot":
 			game.confirm_fire(acts.fires[0])
 			while game.busy:
@@ -342,7 +342,7 @@ func _preview(game) -> void:
 		var acts := Session.unit_actions(int(u.id), game.viewer)
 		if not acts.get("attacks", []).is_empty():
 			game._select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
-			game.camera.focus(Vector2(u.x, u.y) * Art.TILE)
+			game.camera.focus(Vector2(u.x, u.y) * Art.TILE, true)
 			game.hud.show_battle_preview(acts.info, acts.attacks[0])
 			return
 	_fail("no unit can attack")
@@ -352,12 +352,12 @@ func _select(game, kind: String) -> void:
 	for u in game.view.units:
 		if int(u.owner) == game.viewer and u.kind == kind:
 			game._select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
-			game.camera.focus(Vector2(u.x, u.y) * Art.TILE)
+			game.camera.focus(Vector2(u.x, u.y) * Art.TILE, true)
 			return
 	for b in game.view.buildings:
 		if int(b.owner) == game.viewer and b.kind == kind:
 			game._select({"building": int(b.id)}, Vector2i(int(b.x), int(b.y)))
-			game.camera.focus(Vector2(b.x, b.y) * Art.TILE)
+			game.camera.focus(Vector2(b.x, b.y) * Art.TILE, true)
 			return
 	_fail("nothing to select of kind " + kind)
 

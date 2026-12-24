@@ -548,7 +548,7 @@ func _seen_in(v: Dictionary, p: Array) -> bool:
 ## Pans the camera to `world` if it is off screen (or near the edge).
 func _follow(world: Vector2) -> void:
 	var size := get_viewport().get_visible_rect().size / camera.zoom
-	var view_rect := Rect2(camera.get_screen_center_position() - size / 2, size).grow(-T)
+	var view_rect := Rect2(camera.target() - size / 2, size).grow(-T)
 	if not view_rect.has_point(world + Vector2(T, T) / 2):
 		camera.focus(world)
 
@@ -694,11 +694,11 @@ func _focus_on_own() -> void:
 			tc = b
 			break
 	if tc:
-		camera.focus(Vector2(tc.x, tc.y) * T)
+		camera.focus(Vector2(tc.x, tc.y) * T, true)
 		return
 	for u in view.units:
 		if int(u.owner) == viewer:
-			camera.focus(Vector2(u.x, u.y) * T)
+			camera.focus(Vector2(u.x, u.y) * T, true)
 			return
 
 

@@ -96,7 +96,9 @@ func _ready() -> void:
 	fog.wrap_x = terrain.get("wrap_x", false)
 	map_root.add_child(fog)
 	camera = CameraRig.new()
-	camera.moved.connect(func(zoomed): ui_event.emit("camera", {"zoomed": zoomed}))
+	camera.moved.connect(func(zoomed):
+		_unit_round_stale = true
+		ui_event.emit("camera", {"zoomed": zoomed}))
 	# The mouse wheel scrolls an open overlay (Research, Library, …), not the map's zoom.
 	camera.mouse_blocked = func(): return hud != null and hud.overlay != null
 	world.add_child(camera)
@@ -673,6 +675,7 @@ func _humans() -> Array:
 
 ## The next hotseat player is ready: show their view.
 func begin_turn() -> void:
+	_unit_round_stale = true
 	fog.set_hidden(false)
 	refresh()
 	# Hotseat: what this player captured as their turn started.
@@ -1220,20 +1223,87 @@ func _spark(at: Vector2) -> void:
 	tw.tween_callback(s.queue_free)
 
 
+## The units Tab / RB and Next Unit go through: ids, nearest first to the tile that was selected
+## when the list was made; where in it they are; and that tile.
+var _unit_round: Array = []
+var _unit_round_at := -1
+var _unit_round_from := Vector2i.ZERO
+## The player moved the camera since the list was made: make a new one.
+var _unit_round_stale := true
+
+
+## The next own unit that has neither moved nor acted, or null. The list is made again after any
+## camera movement by the player, or when they have picked another tile while the last unit still
+## waits for orders; otherwise it runs to its end and starts over.
+func _next_ready_unit():
+	var ready := {}
+	for u in ready_units():
+		ready[int(u.id)] = u
+	if ready.is_empty():
+		return null
+	var here := _cycle_origin()
+	var last = ready.get(_unit_round[_unit_round_at]) if _unit_round_at >= 0 else null
+	if _unit_round_stale or _unit_round_at < 0 \
+			or (last != null and here != Vector2i(int(last.x), int(last.y))):
+		_start_unit_round(ready, here)
+	for lap in 2:
+		while _unit_round_at + 1 < _unit_round.size():
+			_unit_round_at += 1
+			if ready.has(_unit_round[_unit_round_at]):
+				return ready[_unit_round[_unit_round_at]]
+		_start_unit_round(ready, _unit_round_from)
+	return null
+
+
+## Lists `ready` by distance from `from`; a unit on that very tile, already looked at, comes last.
+func _start_unit_round(ready: Dictionary, from: Vector2i) -> void:
+	var far := {}
+	for id in ready:
+		var d := _tile_distance(from, Vector2i(int(ready[id].x), int(ready[id].y)))
+		far[id] = d if d > 0 else 1 << 30
+	_unit_round = ready.keys()
+	_unit_round.sort_custom(func(a, b): return far[a] < far[b] if far[a] != far[b] else a < b)
+	_unit_round_at = -1
+	_unit_round_from = from
+	_unit_round_stale = false
+
+
+## The tile the player is at: the cursor or the selection, or the middle of the screen when they
+## have panned away from it.
+func _cycle_origin() -> Vector2i:
+	var t: Vector2i = board.cursor_tile if board.cursor_active else board.selected_tile
+	var middle := Vector2i((camera.target() / T).floor())
+	if terrain.get("wrap_x", false):
+		middle.x = posmod(middle.x, int(terrain.width))
+	if t.x < 0:
+		return middle
+	var half: Vector2 = get_viewport().get_visible_rect().size / camera.zoom / 2.0 / T
+	var off := Vector2(_tile_offset(middle, t)).abs()
+	return t if off.x <= half.x and off.y <= half.y else middle
+
+
+## From `a` to `b`, the short way round on a map that wraps.
+func _tile_offset(a: Vector2i, b: Vector2i) -> Vector2i:
+	var d := b - a
+	if terrain.get("wrap_x", false):
+		var w := int(terrain.width)
+		d.x = posmod(d.x + w / 2, w) - w / 2
+	return d
+
+
+func _tile_distance(a: Vector2i, b: Vector2i) -> int:
+	var d := _tile_offset(a, b).abs()
+	return d.x + d.y
+
+
 ## Tab / RB: puts the cursor on the next own unit that has neither moved nor acted, without
 ## selecting it (Enter / A does that).
 func cursor_next_ready_unit() -> void:
 	if hud.overlay != null:
 		return
-	var own: Array = ready_units()
-	if own.is_empty():
+	var u = _next_ready_unit()
+	if u == null:
 		return
-	var start := -1
-	if board.cursor_active:
-		for i in own.size():
-			if Vector2i(int(own[i].x), int(own[i].y)) == board.cursor_tile:
-				start = i
-	var u: Dictionary = own[(start + 1) % own.size()]
 	_set_cursor(Vector2i(int(u.x), int(u.y)), false)
 	camera.focus(Vector2(u.x, u.y) * T)
 
@@ -1242,15 +1312,12 @@ func cursor_next_ready_unit() -> void:
 func select_next_ready_unit() -> void:
 	if busy or ai_running or claude_running or remote_running or hud.overlay != null:
 		return
-	var own: Array = ready_units()
-	if own.is_empty():
+	var u = _next_ready_unit()
+	if u == null:
 		return
-	var start := -1
-	for i in own.size():
-		if int(own[i].id) == selection.get("unit", -1):
-			start = i
-	var u: Dictionary = own[(start + 1) % own.size()]
-	_select({"unit": int(u.id)}, Vector2i(int(u.x), int(u.y)))
+	board.cursor_active = false
+	board.cursor_tile = Vector2i(int(u.x), int(u.y))
+	_select({"unit": int(u.id)}, board.cursor_tile)
 	camera.focus(Vector2(u.x, u.y) * T)
 
 

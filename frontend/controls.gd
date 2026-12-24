@@ -38,6 +38,7 @@ const HELP := [
 	["Move the cursor", "Arrow keys / mouse", "D-pad / left stick"],
 	["Select, or act on the cursor tile", "Enter / Space / left click", "A (Cross)"],
 	["Open the selection's actions", "Enter on the selection", "A on the selection"],
+	["What something does", "Move to it / hover", "Move to it in the panel"],
 	["Back / deselect / undo a move", "Esc", "B (Circle)"],
 	["Close a menu", "Esc", "B (Circle)"],
 	["Cursor to the next unit that hasn't moved", "Tab", "RB (R1)"],
@@ -110,7 +111,8 @@ static func focus_top(node: Node) -> bool:
 static func first_focusable(c: Control) -> Control:
 	if c.is_queued_for_deletion() or not c.is_visible_in_tree():
 		return null
-	if c.focus_mode != Control.FOCUS_NONE and not (c is BaseButton and c.disabled):
+	# Not something that only explains itself (FocusTip.explain): there is nothing to press.
+	if c.focus_mode != Control.FOCUS_NONE and not (c is BaseButton and c.disabled) and not c.has_meta("tip"):
 		return c
 	for child in c.get_children():
 		if child is Control:

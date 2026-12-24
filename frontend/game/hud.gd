@@ -4,6 +4,7 @@ extends CanvasLayer
 ## button sends an engine-supplied command back through `game`.
 
 const ScoreGraph := preload("res://frontend/game/score_graph.gd")
+const FocusTip := preload("res://frontend/game/focus_tip.gd")
 const SCORE_COLUMNS := ["Total", "Military", "Economy", "Research", "Exploration"]
 
 var game: Node
@@ -73,6 +74,7 @@ func _ready() -> void:
 	status = _banner(96, Color("9ec9ff"))
 	speech = _banner(126, Color("ffe7a0"))
 	_build_ai_bar()
+	add_child(FocusTip.new())
 
 
 ## Top right, below the top bar, while a computer player has its turn: how fast it plays, and
@@ -401,9 +403,7 @@ func _stats(pairs: Array) -> void:
 		var cell := Ui.icon_label(Art.icon(p[0]), str(p[1]), 16)
 		# An optional third entry: hover text.
 		if p.size() > 2 and p[2] != "":
-			cell.mouse_filter = Control.MOUSE_FILTER_STOP
-			cell.mouse_default_cursor_shape = Control.CURSOR_HELP
-			cell.tooltip_text = LibraryView.wrap_text(p[2])
+			FocusTip.explain(cell, LibraryView.wrap_text(p[2]))
 		g.add_child(cell)
 	side_box.add_child(g)
 
@@ -462,9 +462,7 @@ func _abilities(ids: Array) -> void:
 	for id in ids:
 		var l := Ui.label(LibraryView.ability_name(id), 13)
 		l.add_theme_color_override("font_color", Ui.PANEL_BORDER)
-		l.mouse_filter = Control.MOUSE_FILTER_PASS
-		l.mouse_default_cursor_shape = Control.CURSOR_HELP
-		l.tooltip_text = LibraryView.wrap_text(LibraryView.ability_text(id))
+		FocusTip.explain(l, LibraryView.wrap_text(LibraryView.ability_text(id)))
 		flow.add_child(l)
 	side_box.add_child(flow)
 
@@ -478,8 +476,6 @@ func _ribbons(u: Dictionary) -> void:
 	var per := 2 if u.abilities.has("SEASONED_VETERAN") else 3
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 2)
-	row.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.mouse_default_cursor_shape = Control.CURSOR_HELP
 	for i in MAX:
 		var t := TextureRect.new()
 		t.texture = Art.ribbon_texture()
@@ -503,7 +499,7 @@ func _ribbons(u: Dictionary) -> void:
 	else:
 		var left := per * (have + 1) - battles
 		text += "Battles fought: %d; the next ribbon after %d more." % [battles, left]
-	row.tooltip_text = LibraryView.wrap_text(text)
+	FocusTip.explain(row, LibraryView.wrap_text(text))
 	side_box.add_child(row)
 
 
@@ -1301,8 +1297,7 @@ func show_research() -> void:
 			# Researched: listed for reference, with its tooltip, but not a button to press.
 			var l := Ui.label("✓ %s   (%s) — researched" % [r.name, r.building], 15)
 			l.add_theme_color_override("font_color", Color("8fe07a"))
-			l.tooltip_text = _tech_tip(r, me.age)
-			l.mouse_filter = Control.MOUSE_FILTER_STOP
+			FocusTip.explain(l, _tech_tip(r, me.age))
 			list.add_child(l)
 			continue
 		if r.get("locked", false):

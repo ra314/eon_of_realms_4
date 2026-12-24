@@ -63,13 +63,29 @@ func update_view(v: Dictionary) -> void:
 			unit_nodes[id] = n
 			n.position = Vector2(u.x, u.y) * T
 		n.set_unit(u)
-		if not n.moving:
-			n.position = Vector2(u.x, u.y) * T
+		n.settle_on(Vector2(u.x, u.y))
 	for id in unit_nodes.keys():
 		if not seen.has(id):
-			unit_nodes[id].queue_free()
+			# A unit that merged into another while still walking gets there first.
+			var n: Node2D = unit_nodes[id]
+			if n.moving:
+				n.arrived.connect(n.queue_free)
+			else:
+				n.queue_free()
 			unit_nodes.erase(id)
 	queue_redraw()
+
+
+## Whether any unit is still walking.
+func walking() -> bool:
+	return get_children().any(func(n): return n is UnitNode and n.moving)
+
+
+## Puts every walking unit where it is going.
+func finish_walks() -> void:
+	for n in get_children():
+		if n is UnitNode:
+			n.finish_walk()
 
 
 ## The tiles of a building: a 2×2 also covers the tiles left, above and above-left of its anchor.

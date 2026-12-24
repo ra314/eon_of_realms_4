@@ -12,11 +12,20 @@ const FIT := 0.86
 ## The sheets run at the original's 24 frames per second.
 const FPS := 24.0
 
+## Seconds to walk one tile.
+const STEP := 0.09
+
+## A walk is over.
+signal arrived
+
 var unit: Dictionary = {}
 var sprite := Sprite2D.new()
 ## Used instead of `sprite` when the unit has an animation sheet in its style.
 var anim := AnimatedSprite2D.new()
 var moving := false
+var _walk: Tween
+## The tiles the walk has yet to reach.
+var _left: Array = []
 var _frames_for := ""
 
 
@@ -47,14 +56,23 @@ func set_unit(u: Dictionary) -> void:
 	var left := int(u.owner) % 2 == 1
 	sprite.flip_h = left
 	anim.flip_h = left
-	var done: bool = u.has_acted or u.newly_trained
+	_show_done()
+	queue_redraw()
+
+
+## Done for the turn. A unit still walking there does not show it until it arrives.
+func _is_done() -> bool:
+	return not moving and (unit.get("has_acted", false) or unit.get("newly_trained", false))
+
+
+func _show_done() -> void:
+	var done := _is_done()
 	(sprite.material as ShaderMaterial).set_shader_parameter("gray_percentage", 0.75 if done else 0.0)
 	if anim.visible:
 		if done and anim.animation == &"Idle":
 			anim.pause()
 		elif not done and not anim.is_playing():
 			anim.play()
-	queue_redraw()
 
 
 func _set_frames(frames: SpriteFrames, key: String) -> void:
@@ -87,7 +105,7 @@ func play_once(name: StringName) -> float:
 func _back_to_idle() -> void:
 	anim.play(&"Idle")
 	_shuffle()
-	if unit.get("has_acted", false) or unit.get("newly_trained", false):
+	if _is_done():
 		anim.pause()
 
 
@@ -96,25 +114,63 @@ func _shuffle() -> void:
 	anim.frame = randi_range(0, anim.sprite_frames.get_frame_count(anim.animation) - 1)
 
 
-## Walks the path (tile positions), then calls `done`.
-func walk(path: Array, done: Callable) -> void:
+## Walks the path (tile positions), then emits `arrived`. The rest of the game does not wait:
+## orders given meanwhile take effect at once, and the walk catches up at its own speed.
+func walk(path: Array) -> void:
+	if _walk:
+		_walk.kill()
+	_left = path.map(func(p): return Vector2(p[0], p[1]))
+	if _left.is_empty():
+		_arrive()
+		return
 	moving = true
-	var tw := create_tween()
+	_walk = create_tween()
 	var at := position / T
-	for p in path:
-		var to := Vector2(p[0], p[1])
+	for to: Vector2 in _left:
 		# A step across the wrap seam: walk off this edge, then appear on the other, where the
 		# repeated map shows the same tile.
 		if absf(to.x - at.x) > 1.5:
-			var off := Vector2(at.x + signf(at.x - to.x), to.y)
-			tw.tween_property(self, "position", off * T, 0.09)
-			tw.tween_callback(func(): position = to * T)
+			var off := Vector2(ceilf(at.x) - 1 if to.x > at.x else floorf(at.x) + 1, to.y)
+			_walk.tween_property(self, "position", off * T, STEP * minf(1.0, at.distance_to(off)))
+			_walk.tween_callback(func(): position = to * T)
 		else:
-			tw.tween_property(self, "position", to * T, 0.09)
+			_walk.tween_property(self, "position", to * T, STEP * minf(1.0, at.distance_to(to)))
+		_walk.tween_callback(func(): _left.pop_front())
 		at = to
-	tw.tween_callback(func():
-		moving = false
-		done.call())
+	_walk.tween_callback(_arrive)
+
+
+## The unit really stands on `tile`: a walk that leads elsewhere stops there if it is still
+## ahead (an ambush), else the unit is put there at once (an undone move).
+func settle_on(tile: Vector2) -> void:
+	if moving:
+		if _left.is_empty() or _left[-1] == tile:
+			return
+		var i := _left.find(tile)
+		if i >= 0:
+			walk(_left.slice(0, i + 1).map(func(p): return [p.x, p.y]))
+			return
+		_walk.kill()
+		position = tile * T
+		_arrive()
+	position = tile * T
+
+
+## Ends the walk at once, where it was going.
+func finish_walk() -> void:
+	if not moving:
+		return
+	_walk.kill()
+	if not _left.is_empty():
+		position = _left[-1] * T
+	_arrive()
+
+
+func _arrive() -> void:
+	moving = false
+	_left = []
+	_show_done()
+	arrived.emit()
 
 
 ## A battle strike: the Attack animation if the unit has one, else a short lunge toward

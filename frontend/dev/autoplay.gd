@@ -21,12 +21,16 @@ extends Node
 ##       [--move]          with --select: move the unit to its last offered tile; the move stays
 ##                         pending (Confirm / Undo Move)
 ##       [--undo]          with --move: then take the move back
+##       [--confirm]       with --move: undo and move again, then confirm, all while the unit
+##                         is still walking; the walk must carry on to its end
 ##       [--preview]       open the battle preview for the first unit that can attack
 ##       [--library=PAGE]  open the Great Library at PAGE (e.g. KNIGHTS; "" for its opening)
 ##       [--scores]        open the scoreboard and its graph
 ##       [--limit=DAYS]    time-limit victory after DAYS days (the results screen shows at the end)
 ##       [--turns=N]       play N turns through the game screen, each unit taking a random
 ##                         offered action, then end the turn
+##       [--hurry]         with --turns: give the next order without waiting for units to finish
+##                         walking, and attack after moving where possible
 ##       [--ai=DIFFICULTY[:PERSONALITY]]  the last seat is the AI (e.g. --ai=Hard:Attila); its
 ##                         turns play through the game screen as in a match
 ##       [--ai_speed=NAME] the AI turns' playback speed (Instant, Fast, Normal, Slow, Step) for
@@ -230,6 +234,8 @@ func _run() -> void:
 				var back = game._view_unit(unit)
 				if back.x != start.x or back.y != start.y or back.has_moved:
 					_fail("undo left the unit at %s,%s" % [back.x, back.y])
+			if args.has("confirm"):
+				await _confirm_walking(game, unit)
 	if args.has("results"):
 		game.hud._lesson_results(args.results == "won")
 		if args.has("retry"):
@@ -279,6 +285,34 @@ func _keys(game, keys: PackedStringArray) -> void:
 		print("key %s → focus %s, overlay %s, selection %s, cursor %s" % [k,
 			(f.text if "text" in f else f.name) if f else "none", game.hud.overlay != null,
 			game.selection, game.board.cursor_tile if game.board.cursor_active else "off"])
+
+
+## With `unit` just sent off: takes the move back, sends it again and confirms, never waiting for
+## the walk, which must then play out at its own speed.
+func _confirm_walking(game, unit: int) -> void:
+	var node = game.board.unit_nodes[unit]
+	if not node.moving:
+		_fail("the unit is not walking")
+	game.undo_move()
+	var back = game._view_unit(unit)
+	if node.moving or node.position != Vector2(back.x, back.y) * Art.TILE:
+		_fail("undo left the unit walking")
+	var m: Dictionary = game.actions.moves[-1]
+	game._do_move(m)
+	await _frames(3)
+	game.confirm_unit()
+	var u = game._view_unit(unit)
+	var to := Vector2(u.x, u.y) * Art.TILE
+	if not u.has_acted or not game.selection.is_empty():
+		_fail("the move was not confirmed")
+	if not node.moving or node.position == to:
+		_fail("the walk did not carry on after Confirm")
+	var start := Time.get_ticks_msec()
+	while node.moving:
+		await _frames(1)
+	print("CONFIRM %d tiles, walked on for %d ms" % [m.path.size(), Time.get_ticks_msec() - start])
+	if node.position != to:
+		_fail("the walk ended at %s, not %s" % [node.position, to])
 
 
 ## Selects the viewer's first building that can fire (building attacks option); with
@@ -350,6 +384,18 @@ func _play_turn(game) -> void:
 		elif not acts.moves.is_empty():
 			game._do_move(_toward_enemy(game, acts.moves))
 			await _settle(game)
+			if args.has("hurry") and not game.actions.get("attacks", []).is_empty():
+				# Attack while still walking: the strike waits until the unit is there.
+				var node = game.board.unit_nodes[id]
+				var walking: bool = node.moving
+				var to := Vector2(game._view_unit(id).x, game._view_unit(id).y) * Art.TILE
+				game.confirm_attack(game.actions.attacks[0])
+				if walking:
+					await node.arrived
+					if node.position != to:
+						_fail("struck from %s, not %s" % [node.position, to])
+					print("ATTACK after walking")
+				await _settle(game)
 		_check(game)
 	for b in game.view.buildings.duplicate():
 		if int(b.owner) != me:
@@ -414,10 +460,10 @@ func _toward_enemy(game, moves: Array) -> Dictionary:
 	return best
 
 
-## Waits until the move or battle animation is over.
+## Waits until the move or battle animation is over (with --hurry, not for walks).
 func _settle(game) -> void:
 	await _frames(2)
-	while game.busy:
+	while game.busy or (game.board.walking() and not args.has("hurry")):
 		await get_tree().process_frame
 
 

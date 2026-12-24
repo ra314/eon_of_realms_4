@@ -217,7 +217,9 @@ func submit_action(action: Dictionary) -> bool:
 	if cmd is Dictionary and (cmd.has("BuildBuilding") or cmd.has("RepairBuilding") or cmd.has("FinishBuilding")):
 		# No voice: the original's villagers say nothing when told to build.
 		var builder = board.unit_nodes.get(int(cmd.values()[0].builder_id))
-		if builder:
+		if builder and builder.moving:
+			builder.arrived.connect(builder.play_once.bind(&"Build"), CONNECT_ONE_SHOT)
+		elif builder:
 			builder.play_once(&"Build")
 	_after(r.events)
 	# The order is given: the keyboard / controller goes back to the map, out of the side
@@ -281,6 +283,8 @@ func _turn_passed() -> void:
 		return
 	var next := Session.engine.active_player()
 	if next != viewer and _humans().size() > 1:
+		# The next player must not see the end of this one's moves.
+		board.finish_walks()
 		fog.set_hidden(true)
 		hud.show_handoff(next, int(view.round))
 		viewer = next
@@ -340,7 +344,8 @@ func _process(delta: float) -> void:
 		_poll_claude()
 	if Session.is_online() and not busy:
 		_poll_net()
-	if not ai_running or busy or _ai_hold:
+	# The player's last moves finish walking before the AI plays.
+	if not ai_running or busy or _ai_hold or board.walking():
 		return
 	if _ai_wait > 0.0:
 		_ai_wait -= delta
@@ -421,10 +426,8 @@ func _show_ai_command(cmd, before: Dictionary, after: Dictionary) -> void:
 				continue
 			return
 		_follow(Vector2(path[-1][0], path[-1][1]) * T)
-		var done := [false]
-		node.walk(path, func(): done[0] = true)
-		while not done[0]:
-			await get_tree().process_frame
+		node.walk(path)
+		await node.arrived
 	elif kind == "Attack":
 		var attacker_unit = _find_by_id(before.units, int(c.attacker_id))
 		var target_id := -1
@@ -1038,6 +1041,8 @@ func choose_build(b: Dictionary) -> void:
 			_set_cursor(Vector2i(int(b.options[0].x), int(b.options[0].y)), true)
 
 
+## The move takes effect at once, so the player can confirm it or give the next order while the
+## unit is still walking.
 func _do_move(m: Dictionary) -> void:
 	var node: Node2D = board.unit_nodes.get(int(selection.unit))
 	var r := Session.submit_move(m.command)
@@ -1051,13 +1056,9 @@ func _do_move(m: Dictionary) -> void:
 	if u != null:
 		Audio.unit_voice(u, "move")
 	ui_event.emit("moved", {"kind": u.kind if u else "", "to": [int(m.x), int(m.y)]})
-	if node == null:
-		_after(r.events)
-		return
-	busy = true
-	node.walk(m.path, func():
-		busy = false
-		_after(r.events))
+	if node != null:
+		node.walk(m.path)
+	_after(r.events)
 
 
 func confirm_attack(a: Dictionary) -> void:
@@ -1074,6 +1075,8 @@ func confirm_attack(a: Dictionary) -> void:
 	if attacker_unit != null:
 		Audio.unit_voice(attacker_unit, "attack")
 	busy = true
+	if attacker and attacker.moving:
+		await attacker.arrived
 	var defender = board.unit_nodes.get(int(a.target.get("unit", -1)))
 	var attacker_pos: Vector2 = attacker.position if attacker else target_pos
 	# The first striker, then the other side's strike after a beat (the original's 0.35 s).

@@ -131,8 +131,7 @@ func _ready() -> void:
 			_start_remote()
 	elif humans.size() > 1:
 		_focus_on_own()
-		fog.set_hidden(true)
-		hud.show_handoff(viewer, int(view.round))
+		_show_handoff(viewer)
 	else:
 		begin_turn()
 	# A map won by holding out (Hannibal's Crossing): say so as the match opens; the day counter
@@ -317,14 +316,29 @@ func _turn_passed() -> void:
 		return
 	var next := Session.engine.active_player()
 	if next != viewer and _humans().size() > 1:
-		# The next player must not see the end of this one's moves.
-		board.finish_walks()
-		fog.set_hidden(true)
-		hud.show_handoff(next, int(view.round))
-		viewer = next
+		_show_handoff(next)
 	else:
 		viewer = next
 		begin_turn()
+
+
+## The hand-off screen before `next`'s turn. It blacks out the map, unless both players see all
+## of it anyway (no fog of war or Blackmap).
+func _show_handoff(next: int) -> void:
+	var open := _sees_all(view)
+	viewer = next
+	if open and _sees_all(Session.view(next)):
+		refresh()
+		hud.show_handoff(next, int(view.round), false)
+		return
+	# The next player must not see the end of this one's moves.
+	board.finish_walks()
+	fog.set_hidden(true)
+	hud.show_handoff(next, int(view.round))
+
+
+func _sees_all(v: Dictionary) -> bool:
+	return String(v.visibility).count("V") == String(v.visibility).length()
 
 
 func _dialog_open() -> bool:

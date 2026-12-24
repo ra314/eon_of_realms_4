@@ -873,9 +873,9 @@ func show_confirm(question: String, action: Dictionary) -> void:
 	no.grab_focus.call_deferred()
 
 
-## Between hotseat turns: hides the map until the next player is ready.
-func show_handoff(player: int, day: int) -> void:
-	var v := _overlay(1.0, false)
+## Between hotseat turns: waits until the next player is ready, over a black screen if `hide_map`.
+func show_handoff(player: int, day: int, hide_map := true) -> void:
+	var v := _overlay(1.0 if hide_map else 0.35, false)
 	var t := Ui.heading("Day %d" % day)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)

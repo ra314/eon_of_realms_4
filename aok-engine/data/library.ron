@@ -1760,8 +1760,8 @@
         "random_events": "Setting Random Events ON means that there is a chance every Day that an event may happen, such as a Bountiful Harvest or the dreaded Plague!",
         "heroes_enabled": "Setting Heroes ON means that each player begins the game with his civilization's hero unit. Setting this option OFF means that no heroes are used.",
         "fog_of_war": "Setting Fog of War ON means that areas outside of your units' Sight are shown dimmed. Enemies can remain hidden until you are close enough to see them. Beware of ambushes!",
-        "victory_Conquest": "Win by destroying all enemy units, TCs, and Castles. Places are determined by order of player defeat.",
-        "victory_Wonder": "Win by being the first to construct a wonder and have it stand for at least 15 Days. Other places (2nd, 3rd, 4th) are determined by Total Score at the end.",
-        "victory_TimeLimit": "Win by having the highest Total Score at the end of the Day limit. Other places (2nd, 3rd, 4th) are determined by total score at the end.",
+        "victory_Conquest": "Be the last team with a working TC or a Villager. If a side starts with neither, destroy all enemy units, TCs, and Castles instead.",
+        "victory_Wonder": "Win by being the first to construct a wonder and have it stand for at least 15 Days. Other places (2nd, 3rd, 4th) are determined by Total Score at the end. Being the last team with a working TC or a Villager also wins.",
+        "victory_TimeLimit": "Win by having the highest Total Score at the end of the Day limit. Other places (2nd, 3rd, 4th) are determined by total score at the end. Being the last team with a working TC or a Villager also wins.",
     },
 )

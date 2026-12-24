@@ -56,15 +56,19 @@ impl Flag for Age {
 pub type AgeSet = FlagSet<Age>;
 
 /// Experiment flags (ARCHITECTURE.md §4.3). Records tagged with an experiment are dropped at load
-/// unless the match enables it.
+/// unless the match enables it. A flag may also switch a rule on (`LastTown`): saves have always
+/// held the set, so older ones still load, without the rule, and replay as they were played.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Experiment {
     Naval,
+    /// The match ends once only one team has a working Town Center or a Villager
+    /// (REQUIREMENTS.md §13.6). Set on new matches by `mutation::use_last_town`.
+    LastTown,
 }
 
 impl Flag for Experiment {
-    const ALL: &'static [Self] = &[Experiment::Naval];
+    const ALL: &'static [Self] = &[Experiment::Naval, Experiment::LastTown];
     fn bit(self) -> u32 {
         1 << self as u32
     }

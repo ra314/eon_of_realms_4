@@ -7,9 +7,10 @@ use aok_engine::data::CivId;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::TilePos;
 use aok_engine::data::random::RandomEventKind;
-use aok_engine::data::{Age, TechId, UnitKind};
+use aok_engine::data::{Age, Experiment, TechId, UnitKind};
 use aok_engine::events::{GameEvent, MessageKind, RuinOutcome};
 use aok_engine::mutation::random::roll_random_event;
+use aok_engine::mutation::use_last_town;
 use aok_engine::prng::PrngState;
 use aok_engine::replay::GameSession;
 use aok_engine::state::{
@@ -385,4 +386,158 @@ fn a_defeated_players_score_is_dated_by_the_day_that_closed() {
     assert_eq!(s.state.players[0].defeated_round, Some(2));
     let last_round = |i: usize| s.state.players[i].score_history.last().unwrap().round;
     assert_eq!([last_round(0), last_round(1), last_round(2)], [3, 3, 3]);
+}
+
+/// A fixture on `MAP` with a start position for every player of `c`.
+fn seats(c: aok_engine::state::MatchConfig) -> Fixture {
+    let mut m = map(MAP);
+    while m.starting_positions.len() < c.player_configs.len() {
+        m.starting_positions.push(m.starting_positions[0].clone());
+    }
+    Fixture {
+        state: GameState::new(c, &m, data()).unwrap(),
+    }
+}
+
+/// P0's Knights beside one of P1's units, at 1 HP, in a match as the menu starts it.
+fn last_town(civs: &[CivId], victim: UnitKind) -> (Fixture, Command) {
+    let mut f = seats(config(civs));
+    f.unit(UnitKind::Villager, P0, 0, 3);
+    let k = f.unit(UnitKind::Knights, P0, 4, 1);
+    let v = f.unit(victim, P1, 5, 1);
+    f.u(v).hp = 1;
+    f.reveal_all();
+    let kill = Command::Attack {
+        attacker_id: k,
+        target: aok_engine::state::AttackTarget::Unit(v),
+    };
+    (f, kill)
+}
+
+fn play(mut f: Fixture, cmd: Command) -> GameState {
+    use_last_town(&mut f.state);
+    assert!(f.state.config.experiments.contains(Experiment::LastTown));
+    let mut s = GameSession::new(f.state, None);
+    s.submit(data(), cmd).unwrap();
+    s.state
+}
+
+const TWO: &[CivId] = &[CivId::Franks, CivId::Britons];
+const THREE: &[CivId] = &[CivId::Franks, CivId::Britons, CivId::Mongols];
+
+#[test]
+fn a_match_ends_with_the_last_villager_whatever_army_is_left() {
+    let (mut f, kill) = last_town(TWO, UnitKind::Villager);
+    f.unit(UnitKind::Knights, P1, 9, 3);
+    f.building(BuildingKind::Castle, P1, 9, 1);
+    // An unfinished and an inactive Town Center are not working ones.
+    let a = f.building(BuildingKind::TownCenter, P1, 8, 3);
+    f.b(a).is_complete = false;
+    let b = f.building(BuildingKind::TownCenter, P1, 7, 3);
+    f.b(b).is_active = false;
+    let s = play(f, kill);
+    assert_eq!(s.outcome.unwrap().winner, P0);
+    assert_eq!(s.players[1].defeated_round, Some(1));
+}
+
+/// The same in Wonder and Time Limit matches, even against a standing Wonder.
+#[test]
+fn wonder_and_time_limit_matches_end_with_the_last_villager_too() {
+    for victory in [
+        VictoryCondition::Wonder {
+            rounds_required: 15,
+        },
+        VictoryCondition::TimeLimit { rounds: 25 },
+    ] {
+        let (mut f, kill) = last_town(TWO, UnitKind::Villager);
+        f.state.config.victory_condition = victory;
+        f.unit(UnitKind::Knights, P1, 9, 3);
+        f.building(BuildingKind::Wonder, P1, 9, 1);
+        let s = play(f, kill);
+        assert_eq!(s.outcome.unwrap().winner, P0, "{victory:?}");
+        assert_eq!(s.players[1].defeated_round, Some(1));
+    }
+}
+
+#[test]
+fn a_working_town_center_or_another_villager_keeps_a_team_in() {
+    let (mut f, kill) = last_town(TWO, UnitKind::Villager);
+    f.building(BuildingKind::TownCenter, P1, 8, 1);
+    assert!(play(f, kill).outcome.is_none());
+    let (mut f, kill) = last_town(TWO, UnitKind::Villager);
+    f.unit(UnitKind::Villager, P1, 9, 3);
+    assert!(play(f, kill).outcome.is_none());
+}
+
+#[test]
+fn a_team_with_neither_plays_on_while_two_others_stand() {
+    let p2 = aok_engine::state::PlayerId(2);
+    let (mut f, kill) = last_town(THREE, UnitKind::Villager);
+    f.unit(UnitKind::Knights, P1, 9, 3);
+    f.unit(UnitKind::Villager, p2, 0, 0);
+    let s = play(f, kill);
+    assert!(s.outcome.is_none());
+    assert_eq!(s.players[1].defeated_round, None);
+}
+
+#[test]
+fn an_allys_villager_keeps_the_team_in() {
+    let mut c = config(THREE);
+    for (p, team) in c.player_configs.iter_mut().zip([1, 2, 2]) {
+        p.team = team;
+    }
+    let mut f = seats(c);
+    f.unit(UnitKind::Villager, P0, 0, 3);
+    let k = f.unit(UnitKind::Knights, P0, 4, 1);
+    let v = f.unit(UnitKind::Villager, P1, 5, 1);
+    f.u(v).hp = 1;
+    f.unit(UnitKind::Militia, P1, 9, 3);
+    f.unit(UnitKind::Villager, aok_engine::state::PlayerId(2), 0, 0);
+    f.reveal_all();
+    let s = play(
+        f,
+        Command::Attack {
+            attacker_id: k,
+            target: aok_engine::state::AttackTarget::Unit(v),
+        },
+    );
+    assert!(s.outcome.is_none());
+}
+
+/// Battle maps: a side that starts with neither fights to the last unit, by the original's rule.
+#[test]
+fn a_match_a_side_starts_without_a_town_keeps_the_originals_rule() {
+    let (mut f, _) = last_town(TWO, UnitKind::Militia);
+    use_last_town(&mut f.state);
+    assert!(!f.state.config.experiments.contains(Experiment::LastTown));
+}
+
+/// Which shipped maps play by the last town: those that give both sides a Villager or a Town
+/// Center. The battle maps do not.
+#[test]
+fn only_maps_with_a_town_on_every_side_use_it() {
+    let mut old = Vec::new();
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../Maps")).unwrap() {
+        let path = f.unwrap().path();
+        if path.extension().is_none_or(|e| e != "txt") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let (mut s, _) =
+            aok_engine::mutation::setup_match(config(TWO), &load_map(&name), data()).unwrap();
+        use_last_town(&mut s);
+        if !s.config.experiments.contains(Experiment::LastTown) {
+            old.push(name);
+        }
+    }
+    old.sort();
+    let battles = [
+        "agincourt",
+        "germania_battle",
+        "hannibals_crossing",
+        "hastings",
+        "holdout_battle",
+        "proving_grounds",
+    ];
+    assert_eq!(old, battles);
 }

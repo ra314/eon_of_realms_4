@@ -10,7 +10,7 @@ use aok_engine::command::Command;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::{ResourceTileKind, TilePos};
 use aok_engine::data::unit::Ability;
-use aok_engine::data::{Age, GameData, UnitKind};
+use aok_engine::data::{Age, Experiment, GameData, UnitKind};
 use aok_engine::events::{MessageKind, MessageLogEntry, RuinOutcome};
 use aok_engine::modifier::stack::ribbons;
 use aok_engine::modifier::{
@@ -776,6 +776,20 @@ fn next_age(a: Age) -> Age {
 }
 
 fn victory_text(s: &GameState) -> String {
+    if s.config.experiments.contains(Experiment::LastTown) {
+        let last = "the last team with a working Town Center or a Villager wins";
+        return match s.config.victory_condition {
+            VictoryCondition::Conquest => {
+                format!("Conquest ({last}; other units and buildings do not count)")
+            }
+            VictoryCondition::Wonder { rounds_required } => format!(
+                "Wonder (reach the Imperial Age, build a Wonder and hold it {rounds_required} rounds; also, {last})"
+            ),
+            VictoryCondition::TimeLimit { rounds } => {
+                format!("Time limit: highest score after round {rounds} (before that, {last})")
+            }
+        };
+    }
     match s.config.victory_condition {
         VictoryCondition::Conquest => {
             "Conquest (eliminate every enemy: a player with no units, Town Centers or Castles is out)".into()

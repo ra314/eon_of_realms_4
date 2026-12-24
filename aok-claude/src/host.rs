@@ -6,7 +6,7 @@ use aok_engine::ai::{AiData, AiPlayer};
 use aok_engine::command::Command;
 use aok_engine::data::map::MapFile;
 use aok_engine::data::{Age, CivId, GameData};
-use aok_engine::mutation::setup_match;
+use aok_engine::mutation::{setup_match, use_last_town};
 use aok_engine::replay::GameSession;
 use aok_engine::state::{AiCheats, MatchConfig, PlayerId, VictoryCondition};
 use aok_sim::{
@@ -94,7 +94,8 @@ pub fn setup(
 /// Plays the match to its end, serving the Claude seats on `opts.port`.
 pub fn run(opts: &HostOptions, data: &GameData) -> Result<(), String> {
     let (config, map, claude) = setup(opts, data)?;
-    let (state, _) = setup_match(config, &map, data).map_err(|e| e.to_string())?;
+    let (mut state, _) = setup_match(config, &map, data).map_err(|e| e.to_string())?;
+    use_last_town(&mut state);
     let mut session = GameSession::new(state, None);
     let ai_data = AiData::shipped();
     let mut ais: BTreeMap<PlayerId, AiPlayer> = (0..session.state.players.len())

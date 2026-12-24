@@ -150,7 +150,8 @@ the turn it could have spent placing a Farm, and a Farm is worth more than a few
   units standing on plains, so do not wait for them there.
 - Use your hero. Its powers depend on the units around it (`inspect` the hero), and a fallen hero
   can be retrained at a Church.
-- Under Conquest a player with no units, no Town Centers and no Castles is out. Destroying a Town
+- In every victory mode the match is won by the last team with a working Town Center or a Villager (the briefing says if
+  the match uses the older rule: no units, Town Centers or Castles). Destroying a Town
   Center also shuts down the town buildings around it.
 
 ## Orders

@@ -1741,10 +1741,12 @@ pub enum VictoryCondition {
 }
 
 pub type ExperimentFlags = FlagSet<Experiment>;  // §4.1
-pub enum Experiment { Naval }
+pub enum Experiment { Naval, LastTown }
 ```
 
 In every mode, a player is eliminated when they have no units, no Town Centers and no Castles, unfinished ones included (REQUIREMENTS.md §13.6); `defeated_round` is set. Elimination is checked at each round rollover and after every battle, conversion and hero-power kill; the match ends when only one team has players left, or when every player with `is_ai == false` has `defeated_round` set (REQUIREMENTS.md §13.6). A defeated player keeps its buildings (no income: `EndTurn` skips its turns) and is skipped in turn order; the frontend shows a defeated local human `full_visibility_map` (§11.4). At match end players are ranked by `defeated_round` (None highest, later rounds higher), then by `score.total` (§21); the first is the winner.
+
+With `Experiment::LastTown` in `MatchConfig::experiments` the match also ends, in every victory condition, once only one team has a working Town Center or a Villager (`teams_with_a_town`), marking the other teams' players defeated. `use_last_town` sets it on the seed state of a new match (`Frontend::new_match`, the Claude host) unless a team starts with neither or the mission has goals. It is a flag so that saves, which replay their log, keep the rule they were played with. `aok-sim` and the RL environment call `setup_match` alone and so play without it; an RL seat's search belief drops it, since the seat rarely sees every enemy Villager.
 
 ### 18.2 CivRecord
 

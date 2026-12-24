@@ -77,8 +77,9 @@ is shown; heroes, Monks and special units cannot be converted); carry a relic to
 around them; a fallen hero can be retrained at a Church. Ruins: the first unit to stop on one
 gets a random reward (food, gold, a unit, a tech), or is lost.
 
-Victory: see the briefing. Under Conquest a player with no units, no Town Centers and no Castles
-is eliminated; Wonders do not keep a player in the game.";
+Victory: see the briefing. In every mode the last team with a working Town Center or a Villager
+wins; on maps where a side starts with neither, a player is out with no units, no Town Centers and
+no Castles. Wonders do not keep a player in the game.";
 
 pub fn lookup(s: &GameState, d: &GameData, p: PlayerId, topic: &str) -> Result<String, String> {
     let t = topic.trim().to_ascii_lowercase();

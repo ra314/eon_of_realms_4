@@ -1,16 +1,16 @@
 //! State changes shared by several commands: resources, deaths, destruction, visibility,
 //! messages, elimination and the end of the match.
 
-use crate::data::GameData;
 use crate::data::building::BuildingKind;
 use crate::data::map::TilePos;
 use crate::data::terrain::TerrainSpecial;
+use crate::data::{Experiment, GameData, UnitKind};
 use crate::events::{GameEvent, MessageKind, MessageLogEntry};
 use crate::state::journal::Change;
 use crate::state::player_state::TREASURY_CAP;
 use crate::state::{
     BuildingId, GameState, MatchOutcome, PlayerId, ScoreRecord, SightIndex, SightSources, TeamId,
-    UnitId, VisibilityMap, VisibilityState,
+    UnitId, VictoryCondition, VisibilityMap, VisibilityState,
 };
 use crate::systems::ruin::ring;
 use crate::systems::score::compute_score;
@@ -266,9 +266,30 @@ fn apply_sight_changes(
     changed
 }
 
+/// The teams with a working Town Center or a Villager among the players still in the game.
+pub fn teams_with_a_town(state: &GameState) -> BTreeSet<TeamId> {
+    let towns = state
+        .buildings
+        .values()
+        .filter(|b| b.kind == BuildingKind::TownCenter && b.is_working())
+        .map(|b| b.owner);
+    let villagers = state
+        .units
+        .values()
+        .filter(|u| u.kind == UnitKind::Villager)
+        .map(|u| u.owner);
+    towns
+        .chain(villagers)
+        .filter(|p| state.player(*p).defeated_round.is_none())
+        .map(|p| state.team_of(p))
+        .collect()
+}
+
 /// A player still in the game is eliminated with no units, no Town Centers and no Castles,
 /// unfinished ones included (REQUIREMENTS.md §13.6). The match ends when only one team has
 /// players left, or when no human is left; a mission with goals only in the second case.
+/// Under `Experiment::LastTown` it also ends, every other team defeated, once only one team has a working
+/// Town Center or a Villager; until then a team with neither plays on.
 pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // A mission script decides who has lost, and may give a seat with nothing units later.
     if state.outcome.is_some() || super::script::has_script(state) {
@@ -286,6 +307,16 @@ pub fn check_elimination(state: &mut GameState, events: &mut Vec<GameEvent>) {
         });
         if !has_unit && !has_anchor {
             state.players[i].defeated_round = Some(round);
+        }
+    }
+    if state.config.experiments.contains(Experiment::LastTown) {
+        let standing = teams_with_a_town(state);
+        if standing.len() == 1 {
+            for i in 0..state.players.len() {
+                if !standing.contains(&state.team_of(PlayerId(i as u8))) {
+                    state.players[i].defeated_round.get_or_insert(round);
+                }
+            }
         }
     }
     let alive: Vec<PlayerId> = state
@@ -387,7 +418,7 @@ pub fn check_hold_out(state: &mut GameState, events: &mut Vec<GameEvent>) {
 }
 
 pub fn check_time_limit(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    if let crate::state::VictoryCondition::TimeLimit { rounds } = state.config.victory_condition
+    if let VictoryCondition::TimeLimit { rounds } = state.config.victory_condition
         && state.outcome.is_none()
         && state.round_number > rounds
     {

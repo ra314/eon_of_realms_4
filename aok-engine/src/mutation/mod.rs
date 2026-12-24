@@ -12,7 +12,7 @@ mod undo;
 pub mod units;
 pub mod world;
 
-pub use setup::setup_match;
+pub use setup::{setup_match, use_last_town};
 pub use undo::{Undo, apply_command_undoable, apply_move_unseen, undo};
 
 use crate::command::{Command, CommandError};

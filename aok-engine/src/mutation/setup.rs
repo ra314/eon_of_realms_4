@@ -3,9 +3,10 @@
 use super::economy::refresh_markets;
 use super::mission::{check_objectives, setup_mission};
 use super::turn::start_of_turn;
+use super::world::teams_with_a_town;
 use crate::data::building::BuildingKind;
 use crate::data::map::{MapFile, MapObjectKind, TilePos};
-use crate::data::{Age, AgeSet, GameData, UnitKind};
+use crate::data::{Age, AgeSet, Experiment, GameData, UnitKind};
 use crate::events::GameEvent;
 use crate::state::game_state::SetupError;
 use crate::state::{BuildingInstance, GameState, HoldOutRule, MatchConfig, PlayerId, UnitInstance};
@@ -101,6 +102,22 @@ pub fn setup_match(
     check_objectives(&mut state, data, &mut events);
     super::script::drive(&mut state, data, &mut events);
     Ok((state, events))
+}
+
+/// Switches on the rule that the last team with a working Town Center or a Villager wins
+/// (REQUIREMENTS.md §13.6), in every victory condition. Call on a new match's seed state. It
+/// stays off where a team starts with neither (the battle maps), and in missions won by goals.
+pub fn use_last_town(state: &mut GameState) {
+    let by_goals = state.config.mission.as_ref().is_some_and(|m| m.has_goals());
+    let standing = teams_with_a_town(state);
+    if !by_goals
+        && state
+            .players
+            .iter()
+            .all(|p| standing.contains(&state.team_of(p.id)))
+    {
+        state.config.experiments.insert(Experiment::LastTown);
+    }
 }
 
 /// Which start position each player takes (REQUIREMENTS.md §13.2, DIVERGENCE §18 #22).

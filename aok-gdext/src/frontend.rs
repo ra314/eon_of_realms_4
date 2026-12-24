@@ -17,7 +17,7 @@ use aok_engine::modifier::stack::ribbons;
 use aok_engine::modifier::{
     CostKind, effective_atk, effective_cost, effective_def, effective_range, repair_cost,
 };
-use aok_engine::mutation::{setup_match, validate_command};
+use aok_engine::mutation::{setup_match, use_last_town, validate_command};
 use aok_engine::query;
 use aok_engine::script;
 use aok_engine::replay::{ActionLog, GameSession};
@@ -81,7 +81,8 @@ impl Frontend {
     ) -> Result<(Self, Vec<GameEvent>), String> {
         let map =
             MapFile::from_json(MapId::new(map_id), map_text, &data).map_err(|e| e.to_string())?;
-        let (state, events) = setup_match(config, &map, &data).map_err(|e| e.to_string())?;
+        let (mut state, events) = setup_match(config, &map, &data).map_err(|e| e.to_string())?;
+        use_last_town(&mut state);
         let session = GameSession::new(state, None);
         Ok((Self::with_ai(data, session), events))
     }

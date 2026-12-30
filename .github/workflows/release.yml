@@ -92,10 +92,10 @@ jobs:
         run: |
           mkdir -p ~/godot
           curl -sSL -o godot.zip "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_win64.exe.zip"
-          unzip -q godot.zip -d ~/godot
+          7z x -y -o"$HOME/godot" godot.zip >/dev/null
           curl -sSL -o templates.tpz "$GODOT_BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
           # Only the Windows templates (the archive holds every platform's).
-          unzip -q templates.tpz 'templates/windows*' 'templates/version.txt'
+          7z x -y templates.tpz 'templates/windows*' 'templates/version.txt' >/dev/null
           dest="$HOME/AppData/Roaming/Godot/export_templates/${GODOT_VERSION}.stable"
           mkdir -p "$dest"
           mv templates/* "$dest"

@@ -54,7 +54,6 @@ pub struct Frontend {
     pub ai: BTreeMap<PlayerId, AiPlayer>,
     #[cfg(not(target_family = "wasm"))]
     pub claude: Option<aok_claude::link::Link>,
-    #[cfg(not(target_family = "wasm"))]
     pub rl: Option<crate::rl::RlLink>,
     /// Online play (ARCHITECTURE.md §12): hosting this match, or a remote seat of another's.
     #[cfg(not(target_family = "wasm"))]
@@ -119,7 +118,6 @@ impl Frontend {
             ai,
             #[cfg(not(target_family = "wasm"))]
             claude: None,
-            #[cfg(not(target_family = "wasm"))]
             rl: None,
             #[cfg(not(target_family = "wasm"))]
             net: None,
@@ -198,25 +196,10 @@ impl Frontend {
 
     /// Whether a trained checkpoint plays `player` (ARCHITECTURE.md §14.14).
     pub fn is_rl_seat(&self, player: PlayerId) -> bool {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.rl.as_ref().is_some_and(|l| l.has_seat(player))
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = player;
-            false
-        }
+        self.rl.as_ref().is_some_and(|l| l.has_seat(player))
     }
 
-    /// Starts the RL sidecar (`python -m aokrl.serve` in `package_dir`) for the RL seats `specs`.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn host_rl(
-        &mut self,
-        python: &str,
-        package_dir: &str,
-        specs: &[crate::rl::RlSeatSpec],
-    ) -> Result<(), String> {
+    fn validate_rl_specs(&self, specs: &[crate::rl::RlSeatSpec]) -> Result<u64, String> {
         let s = &self.session.state;
         for spec in specs {
             match s.config.player_configs.get(usize::from(spec.player)) {
@@ -227,13 +210,42 @@ impl Frontend {
                 Some(_) => {}
             }
         }
-        let seed = s.config.seed;
+        Ok(s.config.seed)
+    }
+
+    /// Starts pure-Rust zero-Python embedded RL seats from `.v5bin` bytes (Desktop).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn host_rl_embedded(
+        &mut self,
+        model_bytes: &[u8],
+        specs: &[crate::rl::RlSeatSpec],
+    ) -> Result<(), String> {
+        let seed = self.validate_rl_specs(specs)?;
+        self.rl = Some(crate::rl::RlLink::start_embedded(model_bytes, specs, seed)?);
+        Ok(())
+    }
+
+    /// Starts pull-based external-eval RL seats (WebGPU via `onnxruntime-web` on Web).
+    pub fn host_rl_web(&mut self, specs: &[crate::rl::RlSeatSpec]) -> Result<(), String> {
+        let seed = self.validate_rl_specs(specs)?;
+        self.rl = Some(crate::rl::RlLink::start_external(specs, seed)?);
+        Ok(())
+    }
+
+    /// Starts the legacy Python RL sidecar (`python -m aokrl.serve`) for `.pt` dev checkpoints.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn host_rl(
+        &mut self,
+        python: &str,
+        package_dir: &str,
+        specs: &[crate::rl::RlSeatSpec],
+    ) -> Result<(), String> {
+        let seed = self.validate_rl_specs(specs)?;
         self.rl = Some(crate::rl::RlLink::start(python, package_dir, specs, seed)?);
         Ok(())
     }
 
     /// One frame of the RL seat whose turn it is: its command, or `None` while it thinks.
-    #[cfg(not(target_family = "wasm"))]
     fn rl_step(&mut self, player: PlayerId) -> AiStep {
         use crate::rl::RlStep;
         let link = self.rl.as_mut().expect("an RL seat");
@@ -303,7 +315,6 @@ impl Frontend {
             return None;
         }
         let player = self.session.state.active_player;
-        #[cfg(not(target_family = "wasm"))]
         if self.is_rl_seat(player) {
             return Some(self.rl_step(player));
         }
@@ -1752,6 +1763,12 @@ while line := f.readline():
             score_globals: true,
             mode_globals: true,
             option_globals: false,
+            search_k: 0,
+            critic: None,
+            root_explore: None,
+            lookahead_rounds: None,
+            lookahead_rounds_fog: None,
+            max_replans_per_turn: None,
         };
         f.host_rl("python3", dir.to_str().unwrap(), &[spec])
             .unwrap();

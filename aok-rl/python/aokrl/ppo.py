@@ -33,12 +33,24 @@ import torch
 import torch.nn.functional as F
 
 from . import model as M
-from .actors import Actors, Duty, is_packed, unpack
+from .actors import (
+    Actors,
+    Duty,
+    is_packed,
+    linear_schedule,
+    obs_score_margin,
+    pack_critic_obs,
+    score_globals_base,
+    score_shaping_weight,
+    unpack,
+)
 from .env import MultiEnv, VecEnv
 from .lr_bandit import LrBandit
+from .memory import TurnMemoryBank
 
 
 CANCEL_RESEARCH = 13  # the CancelResearch command's type in action_ints[:, 0] (aok-rl/src/action.rs)
+TRADE = 14  # the TradeResources command's type in action_ints[:, 0] (aok-rl/src/action.rs)
 END_TURN = 20  # the EndTurn command's type in action_ints[:, 0] (aok-rl/src/action.rs)
 
 
@@ -64,37 +76,45 @@ def gae(transitions: list[dict], gamma: float, lam: float, per_turn: bool = Fals
         tr["adv"], tr["ret"] = adv, adv + tr["value"]
 
 
+def _obs_hw(o: dict) -> tuple[int, int]:
+    c = o.get("cat")
+    if c is None:
+        c = o["full_cat"]
+    sh = c[1] if isinstance(c, tuple) else c.shape
+    return (int(sh[-2]), int(sh[-1]))
+
+
 def size_buckets(batch: list[dict], minibatch: int, rng: random.Random) -> list[list[dict]]:
-    """Minibatches of similar map sizes (version 2 boards are padded to the largest in a
-    minibatch): shuffled, sorted by area, cut, and the minibatches shuffled."""
-    batch = batch[:]
-    rng.shuffle(batch)
-    batch.sort(key=lambda tr: tr["area"] if "area" in tr else tr["obs"]["cat"].shape[1] * tr["obs"]["cat"].shape[2])
-    mbs = [batch[s:s + minibatch] for s in range(0, len(batch), minibatch)]
+    """Minibatches grouped by exact board (H, W) so PolicyV3 bilinear upsampling never mixes
+    padded dimensions between rollout and training (mixing 18x18 with 25x23 injects ~0.025 fake KL)."""
+    groups: dict[tuple[int, int], list[dict]] = {}
+    for tr in batch:
+        groups.setdefault(_obs_hw(tr["obs"]), []).append(tr)
+    mbs = []
+    for g in groups.values():
+        rng.shuffle(g)
+        mbs.extend(g[s:s + minibatch] for s in range(0, len(g), minibatch))
     rng.shuffle(mbs)
     return mbs
 
 
-def size_class(o: dict) -> int:
-    """Rollout batches group boards by size, since a version 2 batch is padded to its largest
-    board: the training maps' longer side runs 16-26 (about half of them), 29-36, then 38-44.
-    One mixed batch padded to 44x38 does about 1.6x the work of the three classes."""
-    side = max(o["cat"].shape[-2:])
-    return 0 if side <= 26 else 1 if side <= 36 else 2
+def size_class(o: dict) -> tuple[int, int]:
+    """Exact board (H, W) key for rollout batching so every board runs at its native resolution."""
+    return _obs_hw(o)
 
 
 def by_size(obs: list[dict]) -> list[list[int]]:
-    groups: dict[int, list[int]] = {}
+    groups: dict[tuple[int, int], list[int]] = {}
     for j, o in enumerate(obs):
-        groups.setdefault(size_class(o), []).append(j)
+        groups.setdefault(_obs_hw(o), []).append(j)
     return list(groups.values())
 
 
-def act_sized(model, obs: list[dict], device):
+def act_sized(model, obs: list[dict], device, item_prior_floor: float = 0.0):
     """`M.act` over `obs`, one call per board-size class."""
     a, lp, v = np.zeros(len(obs), np.int64), np.zeros(len(obs), np.float32), np.zeros(len(obs), np.float32)
     for idx in by_size(obs):
-        a[idx], lp[idx], v[idx] = M.act(model, [obs[j] for j in idx], device)
+        a[idx], lp[idx], v[idx] = M.act(model, [obs[j] for j in idx], device, item_prior_floor=item_prior_floor)
     return a, lp, v
 
 
@@ -168,12 +188,26 @@ def main(argv=None):
                         "separate critic's): a step of --minibatch × --accum decisions in GPU memory for one "
                         "--minibatch (the Polytopia bot's lesson: more, smaller steps were noisier and worse)")
     p.add_argument("--ent-coef", type=float, default=0.01)
+    p.add_argument("--ent-coef-end", type=float, default=None,
+                   help="if set with --ent-decay-end-u, linearly decays --ent-coef down to this value")
+    p.add_argument("--ent-decay-end-u", type=int, default=0,
+                   help="update at which --ent-coef reaches --ent-coef-end")
     p.add_argument("--balanced-ent", action="store_true",
-                   help="with PolicyV3: regularise action-type-balanced entropy instead of flat entropy, "
+                   help="with PolicyV3/PolicyV4: regularise action-type-balanced entropy instead of flat entropy, "
                         "so high-count action types (MoveUnit) are never favoured over Build/Train/Attack")
     p.add_argument("--item-ent-coef", type=float, default=0.0,
-                   help="with PolicyV3: bonus on normalized item-level entropy over distinct Build/Train/Research items")
+                   help="with PolicyV3/PolicyV4: bonus on normalized item-level entropy over distinct Build/Train/Research items")
+    p.add_argument("--item-prior-floor", type=float, default=0.0,
+                   help="rollout exploration floor: mix this fraction of uniform-over-distinct-items "
+                        "probability within Build/Train/Research (preserving P(type) exactly)")
+    p.add_argument("--item-prior-floor-end", type=float, default=None,
+                   help="if set with --item-prior-floor-end-u, linearly decays --item-prior-floor to this value")
+    p.add_argument("--item-prior-floor-end-u", type=int, default=0,
+                   help="update at which --item-prior-floor reaches --item-prior-floor-end")
     p.add_argument("--vf-coef", type=float, default=0.5)
+    p.add_argument("--fog-value-coef", type=float, default=0.0,
+                   help="with --critic: auxiliary MSE weight training the policy's own fog-honest value head "
+                        "against the agent's fog-filtered observations (for Fog-Honest K=8 lookahead)")
     p.add_argument("--critic-warmup", type=int, default=0,
                    help="first updates that train only the value head (calibrates it for --init)")
     p.add_argument("--target-kl", type=float, default=None,
@@ -181,6 +215,10 @@ def main(argv=None):
     p.add_argument("--kl-adaptive-lr", type=float, default=None, metavar="KL",
                    help="adapt the learning rate to keep each update's mean KL near KL: divide it "
                         "by 1.5 above 2 KL, multiply by 1.5 below KL / 2 (as rsl_rl); --lr starts it")
+    p.add_argument("--lr-end", type=float, default=None,
+                   help="if set with --lr-decay-end-u, linearly decays --lr (or --kl-adaptive-lr ceiling) from --lr to this")
+    p.add_argument("--lr-decay-end-u", type=int, default=0,
+                   help="update at which --lr decay reaches --lr-end")
     p.add_argument("--lr-arms", type=lambda s: [float(x) for x in s.split(",")], default=None,
                    help="candidate learning rates, chosen by a bandit (LRRL, aokrl.lr_bandit) in place of --lr")
     p.add_argument("--lr-bandit-every", type=int, default=5, help="--lr-arms: updates per bandit round")
@@ -206,6 +244,9 @@ def main(argv=None):
     p.add_argument("--cancel-research-penalty", type=float, default=0.0,
                    help="small reward penalty on CancelResearch (type 13) only, stopping zero-cost "
                         "StartResearch<->CancelResearch loops without penalizing real actions")
+    p.add_argument("--trade-penalty", type=float, default=0.0,
+                   help="small reward penalty on TradeResources (type 14) only, stopping zero-unit-action "
+                        "Food<->Gold ping-pong loops under --turn-gae without penalizing real actions")
     p.add_argument("--income-reward", type=float, default=0.0,
                    help="economy agent: each turn the agent earns this x its income / 1000 (env income_reward)")
     p.add_argument("--result-scale", type=float, default=1.0,
@@ -221,6 +262,46 @@ def main(argv=None):
     p.add_argument("--score-potential", action="store_true",
                    help="take the score reward back at the match's end, so it only guides and the "
                         "return is the result alone (a lead never turned into a win earns nothing)")
+    p.add_argument("--score-shaping-start", type=float, default=0.0,
+                   help="initial dense zero-sum score-potential shaping weight in Python (decays linearly to 0 by --score-shaping-end-u)")
+    p.add_argument("--score-shaping-end-u", type=int, default=0,
+                   help="update at which --score-shaping-start reaches strictly 0.00")
+    p.add_argument("--territory-shaping-start", type=float, default=0.0,
+                   help="initial zero-sum Dijkstra territorial/resource PBRS weight (strictly taken back at episode end)")
+    p.add_argument("--territory-shaping-end", type=float, default=0.0,
+                   help="final Dijkstra territorial PBRS weight at --territory-shaping-end-u (default 0.0)")
+    p.add_argument("--territory-shaping-end-u", type=int, default=0,
+                   help="update at which --territory-shaping-start reaches --territory-shaping-end (0 = constant)")
+    p.add_argument("--territory-no-takeback", action="store_true",
+                   help="keep telescoping w*ΔΦ reward without subtracting it back at episode end (rely on w->0 decay)")
+    p.add_argument("--territory-hold-start", type=float, default=0.0,
+                   help="per-turn zero-sum Dijkstra territory reward paid once at EndTurn (no take-back; decays to --territory-hold-end)")
+    p.add_argument("--territory-hold-end", type=float, default=0.0,
+                   help="final per-turn territory hold weight at --territory-hold-end-u (default 0.0)")
+    p.add_argument("--territory-hold-end-u", type=int, default=0,
+                   help="update at which --territory-hold-start reaches --territory-hold-end (0 = constant)")
+    p.add_argument("--rush-shaping", type=float, default=0.0,
+                   help="exploiter-only early spawn-rush reward shaping weight (0.0 for pure RL Main)")
+    p.add_argument("--rush-shaping-end", type=float, default=None,
+                   help="if set with --rush-shaping-end-u, linearly decays --rush-shaping to this value")
+    p.add_argument("--rush-shaping-end-u", type=int, default=0,
+                   help="update at which --rush-shaping reaches --rush-shaping-end")
+    p.add_argument("--macro-shaping", type=float, default=0.0,
+                   help="exploiter-only fast-age + eco + combined-arms shaping weight (0.0 for pure RL Main)")
+    p.add_argument("--macro-shaping-end", type=float, default=None,
+                   help="if set with --macro-shaping-end-u, linearly decays --macro-shaping to this value")
+    p.add_argument("--macro-shaping-end-u", type=int, default=0,
+                   help="update at which --macro-shaping reaches --macro-shaping-end")
+    p.add_argument("--aux-bc-data", default=None,
+                   help="exploiter-only path to .pt list of human opening decisions ({obs, action, weight}) for auxiliary policy BC loss")
+    p.add_argument("--aux-bc-coef", type=float, default=0.0,
+                   help="weight of auxiliary policy cross-entropy loss on --aux-bc-data (0.0 for pure RL Main)")
+    p.add_argument("--aux-bc-coef-end", type=float, default=None,
+                   help="if set with --aux-bc-end-u, linearly decays --aux-bc-coef to this value")
+    p.add_argument("--aux-bc-end-u", type=int, default=0,
+                   help="update at which --aux-bc-coef reaches --aux-bc-coef-end")
+    p.add_argument("--aux-bc-batch", type=int, default=32,
+                   help="minibatch size sampled from --aux-bc-data per PPO optimizer step")
     p.add_argument("--victory", default="conquest",
                    help="conquest, wonder or time_limit; several, comma-separated, for one per episode")
     p.add_argument("--age", default="dark",
@@ -248,6 +329,10 @@ def main(argv=None):
     p.add_argument("--random-options", default="",
                    help="settings drawn on or off each episode: heroes,specials,garrison,fire,walls,wrap,convert")
     p.add_argument("--max-rounds", type=int, default=80)
+    p.add_argument("--uncapped-modes", action="store_true",
+                   help="play Conquest and Wonder past --max-rounds to completion (or deadlock / 1000r safety fuse)")
+    p.add_argument("--deadlock-rounds", type=int, default=0,
+                   help="territory-coverage deadlock clock for Conquest/Wonder (0: disabled)")
     p.add_argument("--max-commands-per-turn", type=int, default=200)
     p.add_argument("--maps", default=None)
     p.add_argument("--save-every", type=int, default=10)
@@ -261,8 +346,14 @@ def main(argv=None):
     p.add_argument("--midgame-buffer", type=int, default=2000, help="stored positions per opponent")
     p.add_argument("--midgame-every", type=int, default=64,
                    help="collection steps between storing positions (a few games each time) and queueing starts")
+    p.add_argument("--replay-starts", default=None,
+                   help="path to JSON list of Snapshot dicts (with state_hex) for human-replay-seeded RL starts")
+    p.add_argument("--replay-start-share", type=float, default=0.0,
+                   help="probability [0, 1] that a new episode starts from a snapshot in --replay-starts")
     p.add_argument("--latest-prob", type=float, default=0.5,
                    help="self-play: chance an episode is against the current policy, not a snapshot")
+    p.add_argument("--arch", default=None, choices=("v1", "v2", "et", "v3", "v4", "v5"),
+                   help="network architecture for a fresh network (default: v2 for obs-version 2, else v1)")
     p.add_argument("--channels", type=int, default=64)
     p.add_argument("--blocks", type=int, default=None, help="default: 8 for version 2, 4 for version 1")
     p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True,
@@ -274,6 +365,16 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--map-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
                    help="one weight per --maps entry: each episode draws its entry in proportion")
+    p.add_argument("--victory-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
+                   help="one weight per --victory entry: each episode draws its victory in proportion")
+    p.add_argument("--age-weights", type=lambda s: [float(x) for x in s.split(",")], default=None,
+                   help="one weight per --age entry: each episode draws its starting age in proportion")
+    p.add_argument("--fog-prob", type=float, default=None,
+                   help="with --fog random: probability in [0, 1] that fog_of_war is on (default 0.5)")
+    p.add_argument("--heroes-prob", type=float, default=None,
+                   help="with heroes in --random-options: probability in [0, 1] that heroes are on (default 0.5)")
+    p.add_argument("--specials-prob", type=float, default=None,
+                   help="with specials in --random-options: probability in [0, 1] that civ_specials are on (default 0.5)")
     p.add_argument("--map-max-rounds", type=lambda s: [int(x) for x in s.split(",")], default=None,
                    help="the round limit per --maps entry (0: --max-rounds), for maps whose games run longer")
     p.add_argument("--map-reward-rounds", type=lambda s: [int(x) for x in s.split(",")], default=None,
@@ -305,7 +406,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.actors:
         bad = [f for f, on in (("--dump-values", args.dump_values), ("--midgame-share", args.midgame_share > 0),
-                               ("--lr-arms", args.lr_arms), ("--critic-replay", args.critic_replay)) if on]
+                               ("--lr-arms", args.lr_arms)) if on]
         if bad:
             raise SystemExit(f"--actors does not support {', '.join(bad)}")
     if not 0 < args.duty <= 1:
@@ -334,6 +435,8 @@ def main(argv=None):
         version = net.spec.get("version", 1) if net is not None else args.obs_version
     config = {
         "max_rounds": args.max_rounds,
+        **({"uncapped_modes": True} if args.uncapped_modes else {}),
+        **({"deadlock_rounds": args.deadlock_rounds} if args.deadlock_rounds > 0 else {}),
         "max_commands_per_turn": args.max_commands_per_turn,
         "shaping": args.shaping,
         "draw_score_weight": args.draw_score_weight,
@@ -343,6 +446,10 @@ def main(argv=None):
         "reward_rounds": args.reward_rounds,
         "score_reward": args.score_reward,
         "score_potential": args.score_potential,
+        **({"territory_obs": True} if (
+            args.territory_shaping_start > 0 or args.territory_shaping_end > 0
+            or args.territory_hold_start > 0 or args.territory_hold_end > 0
+        ) else {}),
         "critic_full": bool(args.critic_full),
         # Only when set: an env built before these keys existed still accepts the config.
         **({"income_reward": args.income_reward} if args.income_reward else {}),
@@ -369,6 +476,16 @@ def main(argv=None):
         config["maps"] = args.maps.split(",")
     if args.map_weights:
         config["map_weights"] = args.map_weights
+    if args.victory_weights:
+        config["victory_weights"] = args.victory_weights
+    if args.age_weights:
+        config["age_weights"] = args.age_weights
+    if args.fog_prob is not None:
+        config["fog_prob"] = args.fog_prob
+    if args.heroes_prob is not None:
+        config["heroes_prob"] = args.heroes_prob
+    if args.specials_prob is not None:
+        config["specials_prob"] = args.specials_prob
     if args.map_reward_rounds:
         config["map_reward_rounds"] = args.map_reward_rounds
     if args.map_max_rounds:
@@ -415,8 +532,18 @@ def main(argv=None):
         if version < 2:
             M.fit_to_spec(net, env.spec)
     else:
-        blocks = args.blocks or (8 if version >= 2 else 4)
-        net = M.build(env.spec, channels=args.channels, blocks=blocks).to(device)
+        if args.arch == "v5":
+            net = M.build(env.spec, arch="v5", channels=args.channels, blocks=args.blocks or 4).to(device)
+        elif args.arch == "v4":
+            net = M.build(env.spec, arch="v4").to(device)
+        elif args.arch == "v3":
+            net = M.build(env.spec, arch="v3", channels=args.channels).to(device)
+        elif args.arch == "et":
+            net = M.build(env.spec, arch="et").to(device)
+        else:
+            blocks = args.blocks or (8 if version >= 2 else 4)
+            net = M.build(env.spec, arch=args.arch or ("v2" if version >= 2 else "v1"),
+                          channels=args.channels, blocks=blocks).to(device)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
     if args.resume:
         opt.load_state_dict(ckpt["opt"])
@@ -424,6 +551,8 @@ def main(argv=None):
     # The optimizer's state carries the rate it was saved with: an adapted rate continues across
     # resumes; otherwise --lr applies, so a resumed run can change it.
     lr = ckpt["lr"] if args.resume and args.kl_adaptive_lr and "lr" in ckpt else args.lr
+    if args.kl_adaptive_lr:
+        lr = min(max(lr, args.lr_min), args.lr_max)
     for g in opt.param_groups:
         g["lr"] = lr
     critic_opt = torch.optim.Adam(net.value.parameters(), lr=args.lr, eps=1e-5)
@@ -447,8 +576,7 @@ def main(argv=None):
         """The critic's input: with --critic-full the true state, otherwise the policy's own view."""
         if not args.critic_full:
             return o
-        return {"cat": o["full_cat"], "num": o["full_num"], "globals": o["full_globals"],
-                "action_ints": o["action_ints"], "action_floats": o["action_floats"]}
+        return {"cat": o["full_cat"], "num": o["full_num"], "globals": o["full_globals"]}
 
     if args.critic_replay and critic is None:
         raise SystemExit("--critic-replay needs --critic")
@@ -497,6 +625,12 @@ def main(argv=None):
 
     pool = [] if args.actors else [pool_model(k) for k in range(len(pool_states))]
     n = env.num_envs
+    mem_len = int(getattr(net, "mem_len", 0) or max((int(getattr(m, "mem_len", 0)) for m in pool), default=0))
+    use_mem = mem_len > 0
+    mem_bank = TurnMemoryBank(mem_len=mem_len or 32)
+    score_base = score_globals_base(net.spec)
+    shaping_state: list[dict[int, list[float]]] = [{} for _ in range(n)]
+    terr_state: list[dict[int, list[float]]] = [{} for _ in range(n)]
     learner_seat = [0] * n
     opponent = [None] * n  # self-play: None for the live policy, else a pool index
     # Per environment and seat: the transition awaiting its reward, and the complete ones.
@@ -529,6 +663,9 @@ def main(argv=None):
         t_.append([tr["value"], tr["reward"]])
 
     def new_episode(i: int, o: dict):
+        mem_bank.reset_env(i)
+        shaping_state[i].clear()
+        terr_state[i].clear()
         # In self-play the learner takes a random seat, or with --agent-side that side's seat (a map
         # with fixed positions: seat i starts at position i).
         if is_self[i]:
@@ -565,6 +702,12 @@ def main(argv=None):
     for i, o in enumerate(obs):  # (none with --actors)
         if i in keep and not errors[i]:
             learner_seat[i], opponent[i] = keep[i]["learner_seat"], keep[i]["pool"]
+            if use_mem:
+                mem_bank.restore_env(i, keep[i].get("memory"))
+            if keep[i].get("shaping"):
+                shaping_state[i] = {int(s_): list(v_) for s_, v_ in keep[i]["shaping"].items()}
+            if keep[i].get("terr_shaping"):
+                terr_state[i] = {int(s_): list(v_) for s_, v_ in keep[i]["terr_shaping"].items()}
         else:
             new_episode(i, o)
     ep_start = [start + 1] * n  # the update each environment's game began in (--lr-arms credit)
@@ -618,7 +761,7 @@ def main(argv=None):
         """A minibatch's network inputs on the host: the policy's, and the critic's with --critic-full."""
         obs_ = [unpack(tr["obs"]) if is_packed(tr["obs"]) else tr["obs"] for tr in mb]
         hb = M.collate(obs_, "cpu")
-        hcb = M.collate([cobs(o_) for o_ in obs_], "cpu") if critic is not None and args.critic_full else None
+        hcb = M.collate_state([cobs(o_) for o_ in obs_], "cpu") if critic is not None and args.critic_full and replay is None else None
         if pin:
             hb = {k: v.pin_memory() if torch.is_tensor(v) else v for k, v in hb.items()}
             if hcb is not None:
@@ -627,14 +770,41 @@ def main(argv=None):
 
     def to_device(h):
         return {k: v.to(device, non_blocking=True) if torch.is_tensor(v) else v for k, v in h.items()}
+    aux_bc_buckets: list[list[dict]] = []
+    if args.aux_bc_data and args.aux_bc_coef > 0:
+        _bc_raw = torch.load(args.aux_bc_data, map_location="cpu", weights_only=False)
+        _by_hw: dict[tuple[int, int], list[dict]] = {}
+        for item in _bc_raw:
+            hw = tuple(item["obs"]["cat"].shape[1:3])
+            _by_hw.setdefault(hw, []).append(item)
+        aux_bc_buckets = list(_by_hw.values())
+        print(f"aux-bc: loaded {len(_bc_raw)} human decisions across {len(aux_bc_buckets)} map-size buckets from {args.aux_bc_data}", flush=True)
     try:
         for update in range(start + 1, args.updates + 1):
             t0 = time.time()
+            cur_ent_coef = linear_schedule(update, args.ent_coef, args.ent_coef_end, args.ent_decay_end_u)
+            cur_ipf = linear_schedule(update, args.item_prior_floor, args.item_prior_floor_end, args.item_prior_floor_end_u)
+            cur_shaping_w = score_shaping_weight(update, args.score_shaping_start, args.score_shaping_end_u)
+            cur_terr_w = linear_schedule(update, args.territory_shaping_start, args.territory_shaping_end, args.territory_shaping_end_u)
+            cur_terr_hold_w = linear_schedule(update, args.territory_hold_start, args.territory_hold_end, args.territory_hold_end_u)
+            cur_rush_w = linear_schedule(update, args.rush_shaping, args.rush_shaping_end, args.rush_shaping_end_u)
+            cur_aux_bc = linear_schedule(update, args.aux_bc_coef, args.aux_bc_coef_end, args.aux_bc_end_u) if aux_bc_buckets else 0.0
+            if args.lr_end is not None and args.lr_decay_end_u > 0 and update > args.critic_warmup and bandit is None:
+                sched_lr = linear_schedule(update, args.lr, args.lr_end, args.lr_decay_end_u, start_u=args.critic_warmup + 1)
+                if args.kl_adaptive_lr:
+                    lr = min(lr, max(args.lr_min, sched_lr))
+                else:
+                    lr = sched_lr
+                for g in opt.param_groups:
+                    g["lr"] = lr
             if bandit is not None and update > args.critic_warmup:
                 lr = bandit.lr(update)
                 for g in opt.param_groups:
                     g["lr"] = lr
             dropped, lags, actor_info = 0, [], {}
+            eco_d10, eco_d20, eco_end = [], [], []
+            macro_sum = {"trn": 0, "vil": 0, "mil": 0, "bld": 0, "res": 0, "age": 0,
+                         "frm": 0, "min": 0, "sw": 0, "bs": 0, "uni": 0}
             if actors is None:
                 collected = 0
                 net.eval()
@@ -651,6 +821,10 @@ def main(argv=None):
                         capped = end["winner"] is None and args.cap_bootstrap
                         for seat, tr in open_tr[i].items():
                             tr["reward"] += end["rewards"][seat]
+                            if seat in shaping_state[i]:
+                                tr["reward"] -= shaping_state[i][seat][1]
+                            if seat in terr_state[i] and not args.territory_no_takeback:
+                                tr["reward"] -= terr_state[i][seat][1]
                             if capped:
                                 # No observation follows the round limit: the critic's value of this
                                 # seat's last decision stands in for the cut-off rest of the game.
@@ -698,12 +872,17 @@ def main(argv=None):
                             stats_sum[k] += end["stats"][k]
                         new_episode(i, o)
 
+                    if use_mem:
+                        for i, o in enumerate(obs):
+                            mem_bank.attach(i, o)
+
                     actions = np.zeros(n, np.int64)
                     mine = [i for i in range(n) if learning(i, obs[i]["seat"])]
                     if mine:
                         tq = time.perf_counter()
-                        a, logp, v = act_sized(net, [obs[i] for i in mine], device)
+                        a, logp, pv = act_sized(net, [obs[i] for i in mine], device, item_prior_floor=cur_ipf)
                         tm["policy"] += time.perf_counter() - tq
+                        v = pv
                         if critic is not None:
                             tq = time.perf_counter()
                             critic.eval()
@@ -711,14 +890,36 @@ def main(argv=None):
                             v = np.zeros(len(mine), np.float32)
                             with torch.no_grad(), M.autocast(device):
                                 for idx in by_size(co):
-                                    v[idx] = critic.state_value(M.collate([co[j] for j in idx], device)).float().cpu().numpy()
+                                    v[idx] = critic.state_value(M.collate_state([co[j] for j in idx], device)).float().cpu().numpy()
                             tm["critic"] += time.perf_counter() - tq
                         for j, i in enumerate(mine):
                             o = obs[i]
                             seat = o["seat"]
+                            if cur_shaping_w > 0.0 or seat in shaping_state[i]:
+                                m_sc = obs_score_margin(o, score_base)
+                                if seat in shaping_state[i]:
+                                    delta_sc = cur_shaping_w * (m_sc - shaping_state[i][seat][0])
+                                    shaping_state[i][seat][0] = m_sc
+                                    shaping_state[i][seat][1] += delta_sc
+                                else:
+                                    delta_sc = 0.0
+                                    shaping_state[i][seat] = [m_sc, 0.0]
+                            else:
+                                delta_sc = 0.0
+                            if cur_terr_w > 0.0 or seat in terr_state[i]:
+                                phi_t = float(o.get("territory_phi", 0.0))
+                                if seat in terr_state[i]:
+                                    delta_t = cur_terr_w * (phi_t - terr_state[i][seat][0])
+                                    terr_state[i][seat][0] = phi_t
+                                    terr_state[i][seat][1] += delta_t
+                                else:
+                                    delta_t = 0.0
+                                    terr_state[i][seat] = [phi_t, 0.0]
+                            else:
+                                delta_t = 0.0
                             if seat in open_tr[i]:
                                 tr = open_tr[i][seat]
-                                tr["reward"] += o["reward"]
+                                tr["reward"] += o["reward"] + delta_sc + delta_t
                                 tr["next_value"], tr["done"] = float(v[j]), False
                                 complete[i].setdefault(seat, []).append(tr)
                                 if dump:
@@ -727,10 +928,15 @@ def main(argv=None):
                             act_t = int(types[a[j]])
                             is_et = act_t == END_TURN
                             step_r = 0.0 if is_et else -args.step_penalty
+                            if is_et and cur_terr_hold_w > 0.0:
+                                step_r += cur_terr_hold_w * float(o.get("territory_phi", 0.0))
                             if act_t == CANCEL_RESEARCH:
                                 step_r -= args.cancel_research_penalty
+                            elif act_t == TRADE:
+                                step_r -= args.trade_penalty
                             open_tr[i][seat] = {"obs": o, "action": int(a[j]), "logp": float(logp[j]),
                                                 "value": float(v[j]),
+                                                "policy_value": float(pv[j]),
                                                 "reward": step_r,
                                                 "expert": int(o["expert"])}
                             if (types == 1).any():
@@ -747,6 +953,9 @@ def main(argv=None):
                         a, _, _ = act_sized(m, [obs[i] for i in idx], device)
                         actions[idx] = a
                     tm["pool"] += time.perf_counter() - tq
+                    if use_mem:
+                        for i in range(n):
+                            mem_bank.on_action(i, obs[i], int(actions[i]))
                     tq = time.perf_counter()
                     obs = env.step(actions)
                     tm["env"] += time.perf_counter() - tq
@@ -785,6 +994,12 @@ def main(argv=None):
                         episodes.write(json.dumps({"update": update, "opponent": e["opponent"], "scenario": e["scenario"],
                                                    "result": e["result"], "rounds": e["rounds"]}) + "\n")
                     attack_legal.extend(x["attack"])
+                    eco_d10.extend(x.get("eco_d10", ()))
+                    eco_d20.extend(x.get("eco_d20", ()))
+                    eco_end.extend(x.get("eco_end", ()))
+                    for mk, mv in x.get("macro", {}).items():
+                        if mk in macro_sum:
+                            macro_sum[mk] += mv
                     for k in stats_sum:
                         stats_sum[k] += x["stats"][k]
                 actor_info.update({"actor_chunks": len(infos), "actor_lag_max": max(lags) if lags else None,
@@ -798,6 +1013,10 @@ def main(argv=None):
             # How much of the GAE return the critic explains (1 perfect, 0 a constant, below 0 worse).
             ret_ = np.array([tr["ret"] for tr in batch], np.float32)
             ev = float(1 - np.var(ret_ - np.array([tr["value"] for tr in batch], np.float32)) / (np.var(ret_) + 1e-12))
+            fog_ev = None
+            if critic is not None and "policy_value" in batch[0]:
+                pv_ = np.array([tr["policy_value"] for tr in batch], np.float32)
+                fog_ev = float(1 - np.var(ret_ - pv_) / (np.var(ret_) + 1e-12))
             adv_std = float(adv.std())
             # --adv-floor: a batch whose raw advantages barely vary is not blown up to unit scale (the
             # Polytopia bot: below the floor the step size silently changes, and it fed an entropy runaway).
@@ -806,15 +1025,16 @@ def main(argv=None):
                 tr["adv_n"] = float(a_)
             collected_decisions = len(batch)
             if replay is not None:
-                replay.append([{"obs": tr["obs"], "ret": tr["ret"]} for tr in batch])
+                replay.append([{"obs": pack_critic_obs(tr["obs"], args.critic_full), "ret": tr["ret"]} for tr in batch])
             if args.train_fraction < 1:
                 # More games per update than the network learns from: a random share of the decisions,
                 # their advantages computed (and normalised) over every complete game segment.
                 batch = rng.sample(batch, max(1, round(len(batch) * args.train_fraction)))
 
             net.train()
-            sums = {"policy": 0.0, "value": 0.0, "entropy": 0.0, "balanced_entropy": 0.0,
-                    "expert": 0.0, "anchor": 0.0, "kl": 0.0, "clipfrac": 0.0}
+            sums = {"policy": 0.0, "value": 0.0, "fog_value": 0.0, "entropy": 0.0, "balanced_entropy": 0.0,
+                    "expert": 0.0, "anchor": 0.0, "aux_bc": 0.0, "kl": 0.0, "clipfrac": 0.0}
+            aux_bc_steps = 0
             ie_sums = {"item_entropy": 0.0, "build_item_entropy": 0.0, "train_item_entropy": 0.0, "research_item_entropy": 0.0}
             ie_cnts = {k: 0 for k in ie_sums}
             count = nonfinite = 0
@@ -862,7 +1082,8 @@ def main(argv=None):
                     logp = dist.log_prob(act_t)
                     ratio = torch.exp(logp - old)
                     pl = -torch.min(ratio * adv_t, ratio.clamp(1 - args.clip, 1 + args.clip) * adv_t).mean()
-                    vl = F.mse_loss(value, ret)
+                    fvl = F.mse_loss(value, ret)
+                    vl = fvl
                     ent = dist.entropy().mean()
                     bent = net._balanced_ent.mean() if getattr(net, "_balanced_ent", None) is not None else ent
                     ent_for_loss = bent if args.balanced_ent else ent
@@ -870,7 +1091,7 @@ def main(argv=None):
                     ie_m = getattr(net, "_item_ent_mask", None)
                     ient = ie_t[ie_m].mean() if (ie_t is not None and ie_m is not None and ie_m.any()) else torch.zeros((), device=device)
                     if critic is not None and replay is None:
-                        # The separate critic learns the same returns; the policy's own value head is out of the loss.
+                        # The separate critic learns the same returns.
                         critic.train()
                         tl_ = mark("policy_fwd", tl_)
                         with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
@@ -887,7 +1108,8 @@ def main(argv=None):
                             sep_scaler.update()
                         vl = cvl.detach()
                         tl_ = mark("critic", tl_)
-                    loss = pl + (0.0 if critic is not None else args.vf_coef * vl) - args.ent_coef * ent_for_loss - args.item_ent_coef * ient
+                    vf_term = args.fog_value_coef * fvl if critic is not None else args.vf_coef * vl
+                    loss = pl + vf_term - cur_ent_coef * ent_for_loss - args.item_ent_coef * ient
                     exp_t = torch.tensor([tr["expert"] for tr in mb], device=device)
                     has = exp_t >= 0
                     el = torch.zeros((), device=device)
@@ -900,14 +1122,25 @@ def main(argv=None):
                             anchor_logits = anchor(b)[0].float()
                         al = anchor_kl(anchor_logits, logits)
                         loss = loss + args.anchor_coef * al
+                    warm_fog_head = warmup and critic is not None and args.fog_value_coef > 0
                     if g_first and not warmup:
                         opt.zero_grad()
+                    elif g_first and warm_fog_head:
+                        critic_opt.zero_grad()
                     if not torch.isfinite(loss):
                         nonfinite += 1
-                        if not (g_last and not warmup):
+                        if not (g_last and (not warmup or warm_fog_head)):
                             continue
                     if warmup and critic is not None:
-                        pass  # only the separate critic learned (above)
+                        if warm_fog_head:
+                            if torch.isfinite(fvl):
+                                scaler.scale(fvl / group).backward()
+                            if g_last:
+                                scaler.unscale_(critic_opt)
+                                torch.nn.utils.clip_grad_norm_(net.value.parameters(), 0.5)
+                                scaler.step(critic_opt)
+                                scaler.update()
+                                opt.zero_grad(set_to_none=True)
                     elif warmup:
                         # Only the value head learns, so the policy keeps its starting behaviour.
                         critic_opt.zero_grad()
@@ -915,15 +1148,30 @@ def main(argv=None):
                         scaler.unscale_(critic_opt)
                         torch.nn.utils.clip_grad_norm_(net.value.parameters(), 0.5)
                         scaler.step(critic_opt)
+                        scaler.update()
                     else:
                         if torch.isfinite(loss):
                             scaler.scale(loss / group).backward()
                         if g_last:
+                            if cur_aux_bc > 0.0 and aux_bc_buckets:
+                                _bk = rng.choice(aux_bc_buckets)
+                                _bsz = min(args.aux_bc_batch, len(_bk))
+                                _samp = rng.sample(_bk, _bsz) if len(_bk) > _bsz else _bk
+                                _bcb = M.collate([x["obs"] for x in _samp], device)
+                                _bca = torch.tensor([x["action"] for x in _samp], dtype=torch.long, device=device)
+                                _bcw = torch.tensor([x["weight"] for x in _samp], dtype=torch.float32, device=device)
+                                with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
+                                    _bcl, _ = net(_bcb)
+                                _bc_ce = F.cross_entropy(_bcl.float(), _bca, reduction="none")
+                                _bc_loss = (_bc_ce * _bcw).sum() / _bcw.sum().clamp(min=1e-6)
+                                if torch.isfinite(_bc_loss):
+                                    scaler.scale(cur_aux_bc * _bc_loss).backward()
+                                    sums["aux_bc"] += float(_bc_loss.item())
+                                    aux_bc_steps += 1
                             scaler.unscale_(opt)
                             torch.nn.utils.clip_grad_norm_(net.parameters(), 0.5)
                             scaler.step(opt)
-                    if not (warmup and critic is not None) and (warmup or g_last):
-                        scaler.update()
+                            scaler.update()
                     if not torch.isfinite(loss):
                         continue
                     tl_ = mark("policy_bwd", tl_)
@@ -932,6 +1180,7 @@ def main(argv=None):
                         sums["clipfrac"] += ((ratio - 1).abs() > args.clip).float().mean().item()
                     sums["policy"] += pl.item()
                     sums["value"] += vl.item()
+                    sums["fog_value"] += fvl.item()
                     sums["entropy"] += ent.item()
                     sums["balanced_entropy"] += bent.item()
                     if ie_t is not None and ie_m is not None and ie_m.any():
@@ -951,22 +1200,28 @@ def main(argv=None):
                 # --critic-replay: one pass over the last K updates' decisions; the logged value loss is this pass's.
                 critic.train()
                 closs = cn = 0
-                for mb in size_buckets([x for part in replay for x in part], args.minibatch, rng):
-                    b = M.collate([cobs(x["obs"]) for x in mb], device)
+                rmbs = size_buckets([x for part in replay for x in part], args.minibatch, rng)
+                for rj, mb in enumerate(rmbs):
+                    rg0 = rj - rj % args.accum
+                    rgroup = min(args.accum, len(rmbs) - rg0)
+                    rg_first, rg_last = rj == rg0, rj == rg0 + rgroup - 1
+                    obs_c = [cobs(unpack(x["obs"]) if is_packed(x["obs"]) else x["obs"]) for x in mb]
+                    b = M.collate_state(obs_c, device)
                     ret = torch.tensor([x["ret"] for x in mb], device=device)
                     with M.autocast(device) if amp else torch.autocast("cpu", enabled=False):
                         cv = critic.state_value(b)
                     cvl = F.mse_loss(cv.float(), ret)
-                    if not torch.isfinite(cvl):
-                        continue
-                    sep_opt.zero_grad()
-                    sep_scaler.scale(cvl).backward()
-                    sep_scaler.unscale_(sep_opt)
-                    torch.nn.utils.clip_grad_norm_(critic.parameters(), 0.5)
-                    sep_scaler.step(sep_opt)
-                    sep_scaler.update()
-                    closs += cvl.item() * len(mb)
-                    cn += len(mb)
+                    if rg_first:
+                        sep_opt.zero_grad()
+                    if torch.isfinite(cvl):
+                        sep_scaler.scale(cvl / rgroup).backward()
+                        closs += cvl.item() * len(mb)
+                        cn += len(mb)
+                    if rg_last:
+                        sep_scaler.unscale_(sep_opt)
+                        torch.nn.utils.clip_grad_norm_(critic.parameters(), 0.5)
+                        sep_scaler.step(sep_opt)
+                        sep_scaler.update()
                 sums["value"] = closs / max(cn, 1) * max(count, 1)
             if actors is not None:
                 actors.publish(net, critic, update)  # the actors' next chunks use these weights
@@ -974,10 +1229,15 @@ def main(argv=None):
             args.anchor_coef *= args.anchor_decay
             if args.kl_adaptive_lr and count and not warmup:
                 kl = sums["kl"] / count
+                lr_cap = args.lr_max
+                if args.lr_end is not None and args.lr_decay_end_u > 0:
+                    sched_lr = linear_schedule(update, args.lr, args.lr_end, args.lr_decay_end_u, start_u=args.critic_warmup + 1)
+                    lr_cap = min(lr_cap, max(args.lr_min, sched_lr))
                 if kl > 2 * args.kl_adaptive_lr:
                     lr = max(lr / 1.5, args.lr_min)
                 elif kl < args.kl_adaptive_lr / 2:
-                    lr = min(lr * 1.5, args.lr_max)
+                    lr = min(lr * 1.5, lr_cap)
+                lr = min(lr, lr_cap)
                 for g in opt.param_groups:
                     g["lr"] = lr
 
@@ -999,16 +1259,28 @@ def main(argv=None):
                 # [wins, losses, draws] over each case's last 60 games
                 "wld_by_case": {c: [sum(x == 1 for x in d), sum(x == -1 for x in d), sum(x == 0 for x in d)]
                                 for c, d in sorted(by_case.items())},
-                **{k: v / max(count, 1) for k, v in sums.items()},
+                **{k: (v / max(aux_bc_steps, 1) if k == "aux_bc" else v / max(count, 1)) for k, v in sums.items()},
                 **{k: (ie_sums[k] / ie_cnts[k]) if ie_cnts[k] > 0 else None for k in ie_sums},
                 "expert_coef": args.expert_coef,
                 "anchor_coef": args.anchor_coef,
+                "aux_bc_coef": cur_aux_bc,
+                "macro_shaping_w": linear_schedule(update, args.macro_shaping, args.macro_shaping_end, args.macro_shaping_end_u),
+                "ent_coef": cur_ent_coef,
+                "item_prior_floor": cur_ipf,
+                "score_shaping_w": cur_shaping_w,
+                "territory_shaping_w": cur_terr_w,
+                "territory_hold_w": cur_terr_hold_w,
+                "rush_shaping_w": cur_rush_w,
                 "lr": lr,
                 **({"lr_probs": [round(x, 3) for x in bandit.probs()]} if bandit is not None else {}),
                 "nonfinite_minibatches": nonfinite,
-                "explained_variance": ev, "adv_std": adv_std,
+                "explained_variance": ev, "fog_explained_variance": fog_ev, "adv_std": adv_std,
                 "return_std": float(ret_.std()),
                 "attack_rate": (sum(attack_legal) / len(attack_legal)) if attack_legal else None,
+                "eco_d10": round(float(np.mean(eco_d10)), 1) if eco_d10 else None,
+                "eco_d20": round(float(np.mean(eco_d20)), 1) if eco_d20 else None,
+                "eco_end": round(float(np.mean(eco_end)), 1) if eco_end else None,
+                "macro": macro_sum,
                 **stats_sum,
                 **({"midgame_positions": sum(len(b_) for b_ in mid_buf.values()),
                     "midgame_failures": env.start_failures} if args.midgame_share > 0 else {}),
@@ -1024,11 +1296,21 @@ def main(argv=None):
             episodes.flush()
             wr = "-" if row["win_rate"] is None else f"{row['win_rate']:.2f}"
             mg = "-" if row["mean_margin"] is None else f"{row['mean_margin']:+.0f}"
+            e10 = "-" if row["eco_d10"] is None else f"{row['eco_d10']:.0f}"
+            e20 = "-" if row["eco_d20"] is None else f"{row['eco_d20']:.0f}"
+            eend = "-" if row["eco_end"] is None else f"{row['eco_end']:.0f}"
+            eco_s = f"eco {e10}/{e20}/{eend}, " if any(row[k] is not None for k in ("eco_d10", "eco_d20", "eco_end")) else ""
+            m_ = macro_sum
+            mac_s = (f"trn {m_['trn']}(vil {m_['vil']} mil {m_['mil']}) "
+                     f"bld {m_['bld']}(frm {m_['frm']} min {m_['min']} sw {m_['sw']} bs {m_['bs']} uni {m_['uni']}) "
+                     f"res {m_['res']} age {m_['age']}, ")
             print(f"update {update}: {len(batch)} decisions, win rate {wr} over the last {len(r)} episodes, "
-                  f"score margin {mg}, "
+                  f"score margin {mg}, {eco_s}{mac_s}"
                   + ("" if len(opponents) == 1 else "by opponent " + ", ".join(
                       f"{o} {'-' if v is None else f'{v:.2f}'}" for o, v in row["win_rate_by_opponent"].items()) + ", ")
-                  + f"entropy {row['entropy']:.2f}, value loss {row['value']:.3f}, explained variance {ev:.2f}, kl {row['kl']:.4f}, "
+                  + f"entropy {row['entropy']:.2f}, value loss {row['value']:.3f}, explained variance {ev:.2f}, "
+                  + ("" if fog_ev is None else f"fog_v {row['fog_value']:.3f} (ev {fog_ev:.2f}), ")
+                  + f"kl {row['kl']:.4f}, "
                   + ("" if row["attack_rate"] is None else f"attack rate {row['attack_rate']:.3f}, ")
                   + ("" if anchor is None else f"anchor kl {row['anchor']:.3f}, ")
                   + f"{row['collect_s']} + {row['update_s']} s", flush=True)
@@ -1057,8 +1339,18 @@ def main(argv=None):
                     extra["games"], extra["games_in"] = [], "actors"
                     actors.send(("save",))
                 else:
-                    extra["games"] = [{"opponent": opp_of[i], "learner_seat": learner_seat[i], "pool": opponent[i],
-                                       "snapshot": s} for i, s in enumerate(env.snapshot()) if s is not None]
+                    gs = []
+                    for i, s in enumerate(env.snapshot()):
+                        if s is not None:
+                            entry = {"opponent": opp_of[i], "learner_seat": learner_seat[i], "pool": opponent[i], "snapshot": s}
+                            if use_mem:
+                                entry["memory"] = mem_bank.export_env(i)
+                            if shaping_state[i]:
+                                entry["shaping"] = {int(st_): list(v_) for st_, v_ in shaping_state[i].items()}
+                            if terr_state[i]:
+                                entry["terr_shaping"] = {int(st_): list(v_) for st_, v_ in terr_state[i].items()}
+                            gs.append(entry)
+                    extra["games"] = gs
                 if selfplay:
                     extra["pool"] = pool_states
                 M.save(last, net, extra)

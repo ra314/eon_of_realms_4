@@ -11,22 +11,28 @@
 
 use crate::action::{encode_actions, find_command};
 use crate::encode::{Extras, Ghost, Planes, encode_v2, unit_stats};
-use crate::seat::{SeatSettings, view};
-use aok_engine::ai::{AiData, AiPlayer, EnemyMemory, Evaluator, LinearEvaluator, Refusal};
+use crate::seat::{SearchState, SeatSettings, view};
+use aok_engine::ai::{
+    AiData, AiPlayer, EnemyMemory, Evaluator, LinearEvaluator, Refusal, belief_state,
+};
 use aok_engine::command::Command;
 use aok_engine::data::building::BuildingKind;
 use aok_engine::data::map::MapFile;
 use aok_engine::data::map::TilePos;
-use aok_engine::data::{Age, CivId, GameData, UnitKind};
+use aok_engine::data::{Age, AgeSet, CivId, GameData, UnitKind};
+use aok_engine::mutation::world::refresh_visibility;
 use aok_engine::mutation::{apply_command, setup_match};
 use aok_engine::prng::PrngState;
+use aok_engine::query::legal_commands;
+use aok_engine::state::game_state::MIN_UNIT_CAP;
+use aok_engine::state::map_state::Taken;
 use aok_engine::state::{
-    AiPersonality, Difficulty, GameState, PlayerId, UnitId, VictoryCondition, VisibilityMap,
-    VisibilityState,
+    AiPersonality, Difficulty, GameState, PlayerId, Score, UnitId, UnitInstance, VictoryCondition,
+    VisibilityMap, VisibilityState,
 };
 use aok_sim::{MapChoice, MatchOptions, MatchSpec, Seat, load_map, match_config, parse_map};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Commands in one scripted AI turn at most; more is a stall (as in `aok-sim`).
@@ -40,6 +46,24 @@ pub struct Snapshot {
     pub actions: Vec<i64>,
     /// `Env::fingerprint` when it was taken.
     pub check: String,
+    /// Resolved per-episode settings so replay stays exact even if marginal weights change.
+    #[serde(default)]
+    pub age: Option<String>,
+    #[serde(default)]
+    pub victory: Option<String>,
+    #[serde(default)]
+    pub fog_of_war: Option<bool>,
+    #[serde(default)]
+    pub blackmap: Option<bool>,
+    #[serde(default)]
+    pub heroes: Option<bool>,
+    #[serde(default)]
+    pub civ_specials: Option<bool>,
+    /// Optional serialized `GameState` (`aok_engine::serial::encode`, hex) for human-replay-seeded
+    /// RL starts: when set, `Env::replay` loads this exact `GameState` instead of replaying
+    /// `actions` from `seed`.
+    #[serde(default)]
+    pub state_hex: Option<String>,
 }
 
 /// The environment's settings, from JSON (Python passes a dict). Every field has a default.
@@ -62,26 +86,43 @@ pub struct EnvConfig {
     /// 1: `encode::encode`; 2: `encode::encode_v2` and the action outcome floats
     /// (aok-rl/NETWORK.md).
     pub obs_version: u8,
-    /// The match is a draw after this round.
+    /// The match is a draw after this round (and the Time Limit round count).
     pub max_rounds: u32,
+    /// When true, Conquest and Wonder play past `max_rounds` to true completion (or deadlock /
+    /// 1000-round safety fuse), while Time Limit still ends at its exact mode round limit.
+    pub uncapped_modes: bool,
+    /// Territory-coverage deadlock clock for Conquest/Wonder (0 = disabled): draw after this
+    /// many consecutive rounds (from round 80+) with fixed building territory and no age/tech/Wonder
+    /// progress, or immediately if no alive player can act or produce units.
+    pub deadlock_rounds: u32,
     /// `dark`, `feudal`, `castle` or `imperial`; several, comma-separated, for one per episode
     /// at random.
     pub age: String,
+    /// Optional weights matching comma-separated `age` entries; empty draws uniformly.
+    pub age_weights: Vec<f64>,
     /// `conquest`, `wonder` or `time_limit` (the match ends after `max_rounds`, won by the best
     /// score among the players left: REQUIREMENTS.md §13.6); several, comma-separated, for one
     /// per episode at random.
     pub victory: String,
+    /// Optional weights matching comma-separated `victory` entries; empty draws uniformly.
+    pub victory_weights: Vec<f64>,
     /// Fog of war: `on`, `off`, or `random` (each episode).
     pub fog_of_war: String,
+    /// When `fog_of_war` is `random`, probability in `[0, 1]` that fog is `on` (None = 0.5).
+    pub fog_prob: Option<f64>,
     /// Blackmap (unexplored tiles hidden): `on`, `off`, or `random` (each episode).
     pub blackmap: String,
     /// Optional rules, as for `aok-sim --options`: `garrison,fire,walls,wrap`.
     pub options: String,
     /// Heroes: off places a basic unit where each hero would start and disables hero training.
     pub heroes: bool,
+    /// When `heroes` is in `random_options`, probability in `[0, 1]` that heroes are on (None = 0.5).
+    pub heroes_prob: Option<f64>,
     /// Civilization bonuses (resources, costs, the bonus tech in the score); off makes the
     /// civilizations play alike once heroes are off too.
     pub civ_specials: bool,
+    /// When `specials` is in `random_options`, probability in `[0, 1]` that civ specials are on (None = 0.5).
+    pub specials_prob: Option<f64>,
     /// Settings drawn on or off for each episode, overriding the fixed ones: a comma-separated
     /// list of `heroes`, `specials` and the `options` names (`garrison,fire,walls,wrap,convert`).
     pub random_options: String,
@@ -127,6 +168,9 @@ pub struct EnvConfig {
     /// then its win, draw or loss alone (potential-based shaping, Ng et al. 1999), and a lead
     /// that is never turned into a win earns nothing.
     pub score_potential: bool,
+    /// Compute and attach the multi-source weighted Dijkstra territorial & resource-control
+    /// potential `Observation::territory_phi` ∈ [-1, +1] for Python-side decaying PBRS.
+    pub territory_obs: bool,
     /// Also encode each decision's true state, nothing hidden, as `Observation::critic_planes`
     /// (version 2 only): input for a critic that sees everything while the policy sees its own
     /// view (aok-rl/PLAN-superhuman.md, Phase 1). Training only: the policy never sees it.
@@ -172,13 +216,20 @@ impl Default for EnvConfig {
             obs_size: 32,
             obs_version: 1,
             max_rounds: 80,
+            uncapped_modes: false,
+            deadlock_rounds: 0,
             age: "dark".into(),
+            age_weights: Vec::new(),
             victory: "conquest".into(),
+            victory_weights: Vec::new(),
             fog_of_war: "on".into(),
+            fog_prob: None,
             blackmap: "on".into(),
             options: String::new(),
             heroes: true,
+            heroes_prob: None,
             civ_specials: true,
+            specials_prob: None,
             random_options: String::new(),
             civs: Vec::new(),
             expert: None,
@@ -194,6 +245,7 @@ impl Default for EnvConfig {
             map_max_rounds: Vec::new(),
             score_reward: 0.0,
             score_potential: false,
+            territory_obs: false,
             critic_full: false,
             income_reward: 0.0,
             result_scale: 1.0,
@@ -231,12 +283,17 @@ struct Settings {
     obs_size: usize,
     obs_version: u8,
     ages: Vec<Age>,
+    age_weights: Vec<u32>,
     victories: Vec<VictoryCondition>,
+    victory_weights: Vec<u32>,
     fog_of_war: Toggle,
+    fog_prob: Option<u32>,
     blackmap: Toggle,
     options: MatchOptions,
     heroes: bool,
+    heroes_prob: Option<u32>,
     civ_specials: bool,
+    specials_prob: Option<u32>,
     random_options: Vec<String>,
     civs: Vec<CivId>,
     expert: Option<(AiPersonality, Difficulty)>,
@@ -251,8 +308,11 @@ struct Settings {
     map_paces: Vec<u32>,
     /// The round limit (`max_rounds`, `map_max_rounds`) of each entry of `maps`.
     map_limits: Vec<u32>,
+    uncapped_modes: bool,
+    deadlock_rounds: u32,
     score_reward: f32,
     score_potential: bool,
+    territory_obs: bool,
     critic_full: bool,
     income_reward: f32,
     result_scale: f32,
@@ -282,20 +342,65 @@ fn toggle(name: &str, s: &str) -> Result<Toggle, String> {
 impl Toggle {
     /// Draws from `pick` only when random, so fixed settings replay as before.
     fn resolve(self, pick: &mut PrngState) -> bool {
+        self.resolve_prob(None, pick)
+    }
+
+    fn resolve_prob(self, prob_bp: Option<u32>, pick: &mut PrngState) -> bool {
         match self {
             Toggle::On => true,
             Toggle::Off => false,
-            Toggle::Random => pick.pick_one(2) == 1,
+            Toggle::Random => match prob_bp {
+                Some(bp) => pick.pick_one(10_000) < bp,
+                None => pick.pick_one(2) == 1,
+            },
         }
     }
 }
 
 /// One of `items`, drawn from `pick` only when there is a choice.
-fn choose<T: Copy>(items: &[T], pick: &mut PrngState) -> T {
+fn choose_weighted<T: Copy>(items: &[T], weights: &[u32], pick: &mut PrngState) -> T {
     if items.len() == 1 {
         items[0]
-    } else {
+    } else if weights.is_empty() {
         items[pick.pick_one(items.len() as u32) as usize]
+    } else {
+        let mut r = pick.pick_one(weights.iter().sum::<u32>().max(1));
+        items[weights
+            .iter()
+            .position(|w| {
+                let hit = r < *w;
+                r = r.saturating_sub(*w);
+                hit
+            })
+            .unwrap_or(0)]
+    }
+}
+
+fn parse_weights(name: &str, weights: &[f64], expected_len: usize) -> Result<Vec<u32>, String> {
+    if weights.is_empty() {
+        return Ok(Vec::new());
+    }
+    if weights.len() != expected_len
+        || weights.iter().any(|w| !w.is_finite() || *w < 0.0)
+        || weights.iter().all(|w| *w <= 0.0)
+    {
+        return Err(format!(
+            "{name}: expected {expected_len} non-negative finite weights, not all zero"
+        ));
+    }
+    Ok(weights
+        .iter()
+        .map(|w| (w * 1000.0).round().min(1e9) as u32)
+        .collect())
+}
+
+fn parse_prob_bp(name: &str, prob: Option<f64>) -> Result<Option<u32>, String> {
+    match prob {
+        None => Ok(None),
+        Some(p) if p.is_finite() && (0.0..=1.0).contains(&p) => {
+            Ok(Some((p * 10_000.0).round() as u32))
+        }
+        Some(p) => Err(format!("{name}: expected probability in [0, 1], not {p}")),
     }
 }
 
@@ -398,6 +503,31 @@ impl EnvConfig {
         if !civs.is_empty() && civs.len() != controls.len() {
             return Err("civs: one per seat, or none".into());
         }
+        let ages: Vec<Age> = self
+            .age
+            .split(',')
+            .map(parse_age)
+            .collect::<Result<_, _>>()?;
+        let age_weights = parse_weights("age_weights", &self.age_weights, ages.len())?;
+        let victories: Vec<VictoryCondition> = self
+            .victory
+            .split(',')
+            .map(|v| match v.trim() {
+                "conquest" => Ok(VictoryCondition::Conquest),
+                "wonder" => Ok(VictoryCondition::Wonder {
+                    rounds_required: 15,
+                }),
+                "time_limit" => Ok(VictoryCondition::TimeLimit {
+                    rounds: self.max_rounds,
+                }),
+                v => Err(format!("unknown victory {v}")),
+            })
+            .collect::<Result<_, _>>()?;
+        let victory_weights =
+            parse_weights("victory_weights", &self.victory_weights, victories.len())?;
+        let fog_prob = parse_prob_bp("fog_prob", self.fog_prob)?;
+        let heroes_prob = parse_prob_bp("heroes_prob", self.heroes_prob)?;
+        let specials_prob = parse_prob_bp("specials_prob", self.specials_prob)?;
         Ok(Settings {
             controls,
             maps: self
@@ -428,30 +558,18 @@ impl EnvConfig {
             maps_dir: self.maps_dir.clone(),
             obs_size: self.obs_size,
             obs_version: self.obs_version,
-            ages: self
-                .age
-                .split(',')
-                .map(parse_age)
-                .collect::<Result<_, _>>()?,
-            victories: self
-                .victory
-                .split(',')
-                .map(|v| match v.trim() {
-                    "conquest" => Ok(VictoryCondition::Conquest),
-                    "wonder" => Ok(VictoryCondition::Wonder {
-                        rounds_required: 15,
-                    }),
-                    "time_limit" => Ok(VictoryCondition::TimeLimit {
-                        rounds: self.max_rounds,
-                    }),
-                    v => Err(format!("unknown victory {v}")),
-                })
-                .collect::<Result<_, _>>()?,
+            ages,
+            age_weights,
+            victories,
+            victory_weights,
             fog_of_war: toggle("fog_of_war", &self.fog_of_war)?,
+            fog_prob,
             blackmap: toggle("blackmap", &self.blackmap)?,
             options: MatchOptions::parse(&self.options)?,
             heroes: self.heroes,
+            heroes_prob,
             civ_specials: self.civ_specials,
+            specials_prob,
             random_options: self
                 .random_options
                 .split(',')
@@ -492,8 +610,11 @@ impl EnvConfig {
                     _ => self.max_rounds,
                 })
                 .collect(),
+            uncapped_modes: self.uncapped_modes,
+            deadlock_rounds: self.deadlock_rounds,
             score_reward: self.score_reward,
             score_potential: self.score_potential,
+            territory_obs: self.territory_obs,
             critic_full: self.critic_full,
             income_reward: self.income_reward,
             result_scale: self.result_scale,
@@ -624,6 +745,9 @@ pub struct Observation {
     pub outcome: Option<Outcome>,
     /// With `critic_full`: the true state, nothing hidden, encoded for this seat.
     pub critic_planes: Option<Planes>,
+    /// With `territory_obs`: multi-source weighted Dijkstra territorial & resource-control
+    /// potential Φ(s) ∈ [-1, +1] (0.0 when disabled or done).
+    pub territory_phi: f32,
 }
 
 #[derive(Clone)]
@@ -663,10 +787,19 @@ pub struct Env {
     episode_seed: u64,
     entry: usize,
     actions: Vec<i64>,
-    /// `replay`: the entry to take whatever the map weights now say.
-    forced_entry: Option<usize>,
+    /// Resolved settings for the current episode, saved into `Snapshot` for exact replay across
+    /// adaptive marginal weight updates.
+    resolved_age: String,
+    resolved_victory: String,
+    resolved_fog: bool,
+    resolved_blackmap: bool,
+    resolved_heroes: bool,
+    resolved_specials: bool,
+    /// `replay`: the entry and optional resolved settings to take whatever the weights now say.
+    forced_snap: Option<Snapshot>,
     /// This episode's round limit (`map_max_rounds`).
     limit: u32,
+    deadlock: DeadlockTracker,
     positions: Vec<u8>,
     /// The agent turn under way: its round and seat, its commands, the commands refused in it.
     turn: (u32, u8),
@@ -678,6 +811,11 @@ pub struct Env {
     /// player started (its first unit), for the distance of its buildings from home.
     trace: Vec<RoundRow>,
     homes: Vec<Option<TilePos>>,
+    /// When `Some(seat)`, this `Env` is a fog-honest search belief clone rooted at `seat`:
+    /// `EndTurn` protects alive enemies from false elimination while hidden tiles remain.
+    fog_belief_seat: Option<PlayerId>,
+    /// True when the current episode was initialized directly from `Snapshot::state_hex`.
+    started_from_state: bool,
 }
 
 /// One player's economy at the start of a round, for measuring how fast each side builds
@@ -731,8 +869,15 @@ impl Env {
             episode_seed: 0,
             entry: 0,
             actions: Vec::new(),
-            forced_entry: None,
+            resolved_age: String::new(),
+            resolved_victory: String::new(),
+            resolved_fog: false,
+            resolved_blackmap: false,
+            resolved_heroes: true,
+            resolved_specials: true,
+            forced_snap: None,
             limit: 0,
+            deadlock: DeadlockTracker::default(),
             positions: Vec::new(),
             trace: Vec::new(),
             homes: Vec::new(),
@@ -741,6 +886,8 @@ impl Env {
             refused: Vec::new(),
             decision: None,
             stats: Stats::default(),
+            fog_belief_seat: None,
+            started_from_state: false,
         })
     }
 
@@ -773,71 +920,351 @@ impl Env {
         self.state.as_ref()
     }
 
+    pub fn state_mut(&mut self) -> Option<&mut GameState> {
+        self.state.as_mut()
+    }
+
+    pub fn critic_full(&self) -> bool {
+        self.settings.critic_full
+    }
+
     /// Fast in-memory clone for play-time turn search: switches all seats to `Control::Agent`
-    /// (so our own policy models the opponent's reply fairly) and enables `critic_full`.
-    pub fn clone_for_search(&self) -> Result<Self, String> {
-        if self.state.is_none() || self.decision.is_none() {
+    /// (so our own policy models the opponent's reply fairly) and reseeds `state.prng`.
+    /// When `fog_honest && self.resolved_fog`, clones the acting seat's strictly sanitized
+    /// belief state (stripping hidden enemy entities/resources/techs/visibility/timers and
+    /// disabling `critic_full`).
+    pub fn clone_for_search(&self, fog_honest: bool) -> Result<Self, String> {
+        self.clone_for_search_seeded(fog_honest, 0)
+    }
+
+    pub(crate) fn clone_for_search_seeded(
+        &self,
+        fog_honest: bool,
+        salt: u64,
+    ) -> Result<Self, String> {
+        let Some(real_state) = self.state.as_ref() else {
             return Err("cannot fork environment between episodes".into());
-        }
+        };
+        let Some(dec) = self.decision.as_ref() else {
+            return Err("cannot fork environment between episodes".into());
+        };
         let n = self.controls.len();
+        let acting_seat = dec.seat;
+        let seat_idx = acting_seat.index();
+        let fog_mode = fog_honest && self.resolved_fog;
+
+        // Fresh deterministic PRNG derived strictly from public / acting-seat-known inputs
+        // (never from `real_state.prng`), so Clear-Fog lookahead cannot peek at real combat RNG
+        // and Fog-On clones are 100% invariant to hidden enemy state & RNG draws.
+        let mut seed_mix = splitmix64(
+            self.episode_seed
+                ^ (u64::from(real_state.round_number) << 32)
+                ^ (u64::from(acting_seat.0) << 16)
+                ^ u64::from(self.turn_commands),
+        );
+        seed_mix = splitmix64(
+            seed_mix
+                ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ 0x5EA1_C4E5_BEEF_0001,
+        );
+        let mut fresh_prng = PrngState::from_seed(seed_mix);
+
+        let cloned_state = if fog_mode {
+            sanitize_belief_state(
+                real_state,
+                &self.data,
+                acting_seat,
+                &self.memory[seat_idx],
+                &self.last_seen[seat_idx],
+                &mut fresh_prng,
+            )
+        } else {
+            let mut b = real_state.clone();
+            b.prng = PrngState::from_seed(fresh_prng.next_u64());
+            b.journal = Default::default();
+            b
+        };
+
         let mut settings = self.settings.clone();
         settings.controls = vec![Control::Agent; n];
-        settings.critic_full = true;
+        settings.critic_full = !fog_mode;
         settings.expert = None;
+
+        let (memory, last_seen, homes, positions) = if fog_mode {
+            let mem = (0..n)
+                .map(|j| {
+                    if cloned_state.are_friendly(PlayerId(j as u8), acting_seat) {
+                        self.memory[j].clone()
+                    } else {
+                        EnemyMemory::default()
+                    }
+                })
+                .collect();
+            let ls = (0..n)
+                .map(|j| {
+                    if cloned_state.are_friendly(PlayerId(j as u8), acting_seat) {
+                        self.last_seen[j].clone()
+                    } else {
+                        BTreeMap::new()
+                    }
+                })
+                .collect();
+            let h = (0..n)
+                .map(|j| {
+                    if cloned_state.are_friendly(PlayerId(j as u8), acting_seat) {
+                        self.homes[j]
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let pos = (0..n)
+                .map(|j| {
+                    if cloned_state.are_friendly(PlayerId(j as u8), acting_seat) {
+                        self.positions[j]
+                    } else {
+                        u8::MAX
+                    }
+                })
+                .collect();
+            (mem, ls, h, pos)
+        } else {
+            (
+                self.memory.clone(),
+                self.last_seen.clone(),
+                self.homes.clone(),
+                self.positions.clone(),
+            )
+        };
+
+        let belief_prng = PrngState::from_seed(fresh_prng.next_u64());
+        let decision = Decision {
+            seat: acting_seat,
+            commands: dec.commands.clone(),
+            expert: None,
+        };
+
         Ok(Self {
             settings,
             controls: vec![Control::Agent; n],
             data: self.data.clone(),
             ai: self.ai.clone(),
             shaping_eval: self.shaping_eval.clone(),
-            state: self.state.clone(),
+            state: Some(cloned_state),
             scripted: (0..n).map(|_| None).collect(),
             experts: (0..n).map(|_| None).collect(),
-            memory: self.memory.clone(),
-            last_seen: self.last_seen.clone(),
-            belief_prng: self.belief_prng.clone(),
-            potential: self.potential.clone(),
-            margin: self.margin.clone(),
-            pending_reward: self.pending_reward.clone(),
-            income_paid: self.income_paid.clone(),
+            memory,
+            last_seen,
+            belief_prng,
+            potential: vec![None; n],
+            margin: vec![0.0; n],
+            pending_reward: vec![0.0; n],
+            income_paid: vec![0; n],
             map_id: self.map_id.clone(),
             scenario: self.scenario.clone(),
             pace: self.pace,
             episode_seed: self.episode_seed,
             entry: self.entry,
             actions: Vec::new(),
-            forced_entry: self.forced_entry,
+            resolved_age: self.resolved_age.clone(),
+            resolved_victory: self.resolved_victory.clone(),
+            resolved_fog: self.resolved_fog,
+            resolved_blackmap: self.resolved_blackmap,
+            resolved_heroes: self.resolved_heroes,
+            resolved_specials: self.resolved_specials,
+            forced_snap: None,
             limit: self.limit,
-            positions: self.positions.clone(),
+            deadlock: DeadlockTracker::default(),
+            positions,
             turn: self.turn,
             turn_commands: self.turn_commands,
             refused: self.refused.clone(),
-            decision: self.decision.clone(),
-            stats: self.stats,
+            decision: Some(decision),
+            stats: Stats::default(),
             trace: Vec::new(),
-            homes: self.homes.clone(),
+            homes,
+            fog_belief_seat: fog_mode.then_some(acting_seat),
+            started_from_state: false,
+        })
+    }
+
+    /// Builds a search-ready `Env` directly from a `PolicySeat`-exported `SearchState`
+    /// (for live Godot play-time search through `aokrl.serve`).
+    pub(crate) fn from_search_state(
+        ss: &SearchState,
+        data: Arc<GameData>,
+        ai: Arc<AiData>,
+        fog_honest: bool,
+        salt: u64,
+    ) -> Result<Self, String> {
+        let n = ss.state.players.len();
+        if n < 2 || ss.seat.index() >= n {
+            return Err("invalid SearchState seat or player count".into());
+        }
+        let fog_mode = fog_honest && ss.state.config.fog_of_war;
+        let mut seed_mix = splitmix64(
+            ss.seed
+                ^ (u64::from(ss.state.round_number) << 32)
+                ^ (u64::from(ss.seat.0) << 16)
+                ^ u64::from(ss.turn_commands),
+        );
+        seed_mix = splitmix64(
+            seed_mix
+                ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ 0x5EA1_C4E5_BEEF_0002,
+        );
+        let mut fresh_prng = PrngState::from_seed(seed_mix);
+
+        let seat_memory = EnemyMemory {
+            buildings: ss.memory_buildings.clone(),
+        };
+        let mut state = if fog_mode {
+            sanitize_belief_state(
+                &ss.state,
+                &data,
+                ss.seat,
+                &seat_memory,
+                &ss.last_seen,
+                &mut fresh_prng,
+            )
+        } else {
+            let mut b = ss.state.clone();
+            b.prng = PrngState::from_seed(fresh_prng.next_u64());
+            b.journal = Default::default();
+            refresh_visibility(&mut b, &data, &mut Vec::new());
+            b
+        };
+        if state.active_player != ss.seat {
+            return Err(format!(
+                "SearchState active_player {} != seat {}",
+                state.active_player.0, ss.seat.0
+            ));
+        }
+
+        let mut commands = legal_commands(&state, &data);
+        commands.retain(|c| !matches!(c, Command::Wait { .. }) && !ss.refused.contains(c));
+
+        let mut cfg = EnvConfig {
+            seats: vec!["agent".into(); n],
+            obs_size: ss.settings.obs_size,
+            obs_version: ss.settings.obs_version,
+            max_rounds: ss.settings.max_rounds,
+            max_commands_per_turn: ss.settings.max_commands_per_turn,
+            score_globals: ss.settings.extras.score_globals,
+            mode_globals: ss.settings.extras.mode_globals,
+            option_globals: ss.settings.extras.option_globals,
+            critic_full: !fog_mode,
+            expert: None,
+            ..EnvConfig::default()
+        };
+        cfg.fog_of_war = if state.config.fog_of_war {
+            "on".into()
+        } else {
+            "off".into()
+        };
+        cfg.blackmap = if state.config.blackmap {
+            "on".into()
+        } else {
+            "off".into()
+        };
+        let settings = cfg.settings()?;
+        let shaping_eval =
+            LinearEvaluator::new(&ai.personalities[&settings.shaping_personality].eval);
+
+        let mut memory = vec![EnemyMemory::default(); n];
+        memory[ss.seat.index()] = seat_memory;
+        let mut last_seen = vec![BTreeMap::new(); n];
+        last_seen[ss.seat.index()] = ss.last_seen.clone();
+
+        let round = state.round_number;
+        let resolved_fog = state.config.fog_of_war;
+        let resolved_blackmap = state.config.blackmap;
+        let resolved_heroes = state.config.heroes_enabled;
+        let resolved_specials = state.config.civ_specials;
+        let belief_prng = PrngState::from_seed(fresh_prng.next_u64());
+        // Ensure sight caches are populated on the deserialized state.
+        refresh_visibility(&mut state, &data, &mut Vec::new());
+
+        Ok(Self {
+            settings,
+            controls: vec![Control::Agent; n],
+            data,
+            ai,
+            shaping_eval,
+            state: Some(state),
+            scripted: (0..n).map(|_| None).collect(),
+            experts: (0..n).map(|_| None).collect(),
+            memory,
+            last_seen,
+            belief_prng,
+            potential: vec![None; n],
+            margin: vec![0.0; n],
+            pending_reward: vec![0.0; n],
+            income_paid: vec![0; n],
+            map_id: String::new(),
+            scenario: String::new(),
+            pace: ss.settings.max_rounds,
+            episode_seed: ss.seed,
+            entry: 0,
+            actions: Vec::new(),
+            resolved_age: String::new(),
+            resolved_victory: String::new(),
+            resolved_fog,
+            resolved_blackmap,
+            resolved_heroes,
+            resolved_specials,
+            forced_snap: None,
+            limit: ss.settings.max_rounds,
+            deadlock: DeadlockTracker::default(),
+            positions: vec![u8::MAX; n],
+            turn: (round, ss.seat.0),
+            turn_commands: ss.turn_commands,
+            refused: ss.refused.clone(),
+            decision: Some(Decision {
+                seat: ss.seat,
+                commands,
+                expert: None,
+            }),
+            stats: Stats::default(),
+            trace: Vec::new(),
+            homes: vec![None; n],
+            fog_belief_seat: fog_mode.then_some(ss.seat),
+            started_from_state: false,
         })
     }
 
     /// The episode under way, to carry it over a restart: its seed, its entry of `maps` and the
     /// actions so far (`replay` resumes it). None between episodes.
     pub fn snapshot(&self) -> Option<Snapshot> {
+        if self.started_from_state {
+            return None;
+        }
         self.decision.as_ref()?;
         Some(Snapshot {
             seed: self.episode_seed,
             entry: self.entry,
             actions: self.actions.clone(),
             check: self.fingerprint(),
+            age: Some(self.resolved_age.clone()),
+            victory: Some(self.resolved_victory.clone()),
+            fog_of_war: Some(self.resolved_fog),
+            blackmap: Some(self.resolved_blackmap),
+            heroes: Some(self.resolved_heroes),
+            civ_specials: Some(self.resolved_specials),
+            state_hex: None,
         })
     }
 
-    /// Replays a `snapshot`'s episode: the same match from its seed and entry (whatever the map
-    /// weights are now), then its actions. The engine and the scripted AIs are deterministic, so
-    /// this lands where the snapshot was taken; `check` confirms it.
+    /// Replays a `snapshot`'s episode: the same match from its seed and entry (whatever the
+    /// sampling weights are now), then its actions. The engine and the scripted AIs are
+    /// deterministic, so this lands where the snapshot was taken; `check` confirms it.
     pub fn replay(&mut self, snap: &Snapshot) -> Result<Observation, String> {
-        self.forced_entry = Some(snap.entry);
+        if let Some(hex) = snap.state_hex.as_deref() {
+            return self.replay_state_hex(snap, hex);
+        }
+        self.forced_snap = Some(snap.clone());
         let first = self.reset(snap.seed);
-        self.forced_entry = None;
+        self.forced_snap = None;
         let mut obs = first?;
         for &a in &snap.actions {
             if obs.done {
@@ -853,6 +1280,162 @@ impl Env {
             return Err(format!("replay diverged: {check} (saved {})", snap.check));
         }
         Ok(obs)
+    }
+
+    fn replay_state_hex(&mut self, snap: &Snapshot, hex: &str) -> Result<Observation, String> {
+        if hex.len() % 2 != 0 {
+            return Err("replay state_hex: odd hex length".into());
+        }
+        let mut bytes = Vec::with_capacity(hex.len() / 2);
+        for chunk in hex.as_bytes().chunks_exact(2) {
+            let hi = (chunk[0] as char)
+                .to_digit(16)
+                .ok_or_else(|| "replay state_hex: invalid hex".to_string())?;
+            let lo = (chunk[1] as char)
+                .to_digit(16)
+                .ok_or_else(|| "replay state_hex: invalid hex".to_string())?;
+            bytes.push(((hi << 4) | lo) as u8);
+        }
+        let mut state: GameState = aok_engine::serial::decode(&bytes)
+            .map_err(|e| format!("replay state_hex decode: {e}"))?;
+        let n = self.settings.controls.len();
+        if state.players.len() != n {
+            return Err(format!(
+                "replay state_hex: {} players != {} seats",
+                state.players.len(),
+                n
+            ));
+        }
+        state.config.experiments = state
+            .config
+            .experiments
+            .iter()
+            .filter(|e| *e != aok_engine::data::Experiment::LastTown)
+            .collect();
+        self.controls = self.settings.controls.clone();
+        for (i, c) in self.controls.iter().enumerate() {
+            let is_ai = matches!(c, Control::Ai(..) | Control::Hybrid(..));
+            state.players[i].is_ai = is_ai;
+            if let Some(pc) = state.config.player_configs.get_mut(i) {
+                pc.is_ai = is_ai;
+            }
+        }
+        let seed = splitmix64(
+            self.episode_seed
+                .wrapping_add(1)
+                ^ snap.seed
+                ^ 0x51A7_E001,
+        );
+        self.episode_seed = seed;
+        state.prng = PrngState::from_seed(splitmix64(seed ^ 0xA10C_5EED));
+        state.message_log.clear();
+        state.journal = Default::default();
+        refresh_visibility(&mut state, &self.data, &mut Vec::new());
+
+        let map_name = state
+            .config
+            .map_id
+            .as_ref()
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_else(|| "replay".into());
+        let entry = self
+            .settings
+            .maps
+            .iter()
+            .position(|(_, _, _, scen)| {
+                scen == &map_name || scen.starts_with(&format!("{map_name}@"))
+            })
+            .unwrap_or(0);
+        let limit = self
+            .settings
+            .map_limits
+            .get(entry)
+            .copied()
+            .or_else(|| self.settings.map_limits.first().copied())
+            .unwrap_or(150);
+        let pace = self
+            .settings
+            .map_paces
+            .get(entry)
+            .copied()
+            .unwrap_or(limit);
+
+        self.map_id = map_name.clone();
+        self.scenario = format!("replay:{map_name}");
+        self.entry = entry;
+        self.limit = limit;
+        self.pace = pace;
+        self.resolved_age = match state.config.starting_age {
+            Age::Dark => "dark",
+            Age::Feudal => "feudal",
+            Age::Castle => "castle",
+            Age::Imperial => "imperial",
+        }
+        .into();
+        self.resolved_victory = match state.config.victory_condition {
+            VictoryCondition::Conquest => "conquest",
+            VictoryCondition::Wonder { .. } => "wonder",
+            VictoryCondition::TimeLimit { .. } => "time_limit",
+        }
+        .into();
+        self.resolved_fog = state.config.fog_of_war;
+        self.resolved_blackmap = state.config.blackmap;
+        self.resolved_heroes = state.config.heroes_enabled;
+        self.resolved_specials = state.config.civ_specials;
+        self.deadlock = DeadlockTracker::default();
+        self.positions = (0..n).map(|i| i as u8).collect();
+        self.scripted = (0..n)
+            .map(|i| match self.controls[i] {
+                Control::Ai(..) | Control::Hybrid(..) => {
+                    AiPlayer::for_seat(&state, PlayerId(i as u8), &self.ai)
+                }
+                Control::Agent => None,
+            })
+            .collect();
+        self.experts = (0..n)
+            .map(|i| match (self.controls[i], self.settings.expert) {
+                (Control::Agent, Some((p, d))) => {
+                    Some(AiPlayer::new(PlayerId(i as u8), seed, p, d, &self.ai))
+                }
+                _ => None,
+            })
+            .collect();
+        self.memory = vec![EnemyMemory::default(); n];
+        self.last_seen = vec![BTreeMap::new(); n];
+        self.belief_prng = PrngState::from_seed(seed ^ 0xBE11_EF00);
+        self.potential = vec![None; n];
+        self.margin = vec![0.0; n];
+        self.pending_reward = vec![0.0; n];
+        self.income_paid = vec![0; n];
+        self.turn = (u32::MAX, 0);
+        self.turn_commands = 0;
+        self.refused.clear();
+        self.decision = None;
+        self.stats = Stats::default();
+        self.trace.clear();
+        self.actions.clear();
+        self.homes = state
+            .players
+            .iter()
+            .map(|p| {
+                state
+                    .buildings
+                    .values()
+                    .find(|b| b.owner == p.id && b.kind == BuildingKind::TownCenter)
+                    .map(|b| b.pos)
+                    .or_else(|| {
+                        state
+                            .units
+                            .values()
+                            .filter(|u| u.owner == p.id)
+                            .find_map(|u| u.pos)
+                    })
+            })
+            .collect();
+        self.fog_belief_seat = None;
+        self.started_from_state = true;
+        self.state = Some(state);
+        self.advance()
     }
 
     /// A summary of the match state that a faithful replay reproduces.
@@ -944,26 +1527,35 @@ impl Env {
                 })
                 .unwrap_or(0)
         };
-        let entry = self.forced_entry.unwrap_or(entry);
+        let entry = self.forced_snap.as_ref().map_or(entry, |fs| fs.entry);
         if entry >= s.maps.len() {
             return Err(format!("replay: map entry {entry} of {}", s.maps.len()));
         }
         let (map, map_age, map_fog, scenario) = s.maps[entry].clone();
-        let starting_age = match map_age {
+        let mut starting_age = match map_age {
             Some(age) => age,
-            None => choose(&s.ages, &mut pick),
+            None => choose_weighted(&s.ages, &s.age_weights, &mut pick),
         };
         let limit = s.map_limits[entry];
-        let victory = match choose(&s.victories, &mut pick) {
+        let mut victory = match choose_weighted(&s.victories, &s.victory_weights, &mut pick) {
             VictoryCondition::TimeLimit { .. } => VictoryCondition::TimeLimit { rounds: limit },
             v => v,
         };
-        let fog_of_war = map_fog.unwrap_or_else(|| s.fog_of_war.resolve(&mut pick));
-        let blackmap = map_fog.unwrap_or_else(|| s.blackmap.resolve(&mut pick));
+        let mut fog_of_war =
+            map_fog.unwrap_or_else(|| s.fog_of_war.resolve_prob(s.fog_prob, &mut pick));
+        let mut blackmap = map_fog.unwrap_or_else(|| s.blackmap.resolve(&mut pick));
         // Drawn only when listed, so fixed settings replay as before.
         let (mut options, mut heroes, mut civ_specials) = (s.options, s.heroes, s.civ_specials);
         for name in &s.random_options {
-            let on = pick.pick_one(2) == 1;
+            let prob_bp = match name.as_str() {
+                "heroes" => s.heroes_prob,
+                "specials" => s.specials_prob,
+                _ => None,
+            };
+            let on = match prob_bp {
+                Some(bp) => pick.pick_one(10_000) < bp,
+                None => pick.pick_one(2) == 1,
+            };
             match name.as_str() {
                 "heroes" => heroes = on,
                 "specials" => civ_specials = on,
@@ -974,6 +1566,51 @@ impl Env {
                 _ => options.hero_conversion = on,
             }
         }
+        if let Some(fs) = self.forced_snap.as_ref() {
+            if let Some(a) = fs.age.as_deref() {
+                starting_age = parse_age(a)?;
+            }
+            if let Some(v) = fs.victory.as_deref() {
+                victory = match v {
+                    "conquest" => VictoryCondition::Conquest,
+                    "wonder" => VictoryCondition::Wonder {
+                        rounds_required: 15,
+                    },
+                    "time_limit" => VictoryCondition::TimeLimit { rounds: limit },
+                    other => return Err(format!("replay: unknown victory {other}")),
+                };
+            }
+            if let Some(f) = fs.fog_of_war {
+                fog_of_war = f;
+            }
+            if let Some(bm) = fs.blackmap {
+                blackmap = bm;
+            }
+            if let Some(h) = fs.heroes {
+                heroes = h;
+            }
+            if let Some(cs) = fs.civ_specials {
+                civ_specials = cs;
+            }
+        }
+        self.resolved_age = match starting_age {
+            Age::Dark => "dark",
+            Age::Feudal => "feudal",
+            Age::Castle => "castle",
+            Age::Imperial => "imperial",
+        }
+        .into();
+        self.resolved_victory = match victory {
+            VictoryCondition::Conquest => "conquest",
+            VictoryCondition::Wonder { .. } => "wonder",
+            VictoryCondition::TimeLimit { .. } => "time_limit",
+        }
+        .into();
+        self.resolved_fog = fog_of_war;
+        self.resolved_blackmap = blackmap;
+        self.resolved_heroes = heroes;
+        self.resolved_specials = civ_specials;
+        self.deadlock = DeadlockTracker::default();
         let spec = MatchSpec {
             seed,
             map,
@@ -1047,6 +1684,7 @@ impl Env {
             })
             .collect();
         self.trace.clear();
+        self.started_from_state = false;
         self.state = Some(state);
         Ok(())
     }
@@ -1069,16 +1707,20 @@ impl Env {
                 .cloned()
                 .ok_or_else(|| format!("action {action} of {}", d.commands.len()))?
         };
-        let state = self.state.as_mut().expect("a decision implies a state");
         self.turn_commands += 1;
         self.stats.agent_commands += 1;
-        if apply_command(state, &self.data, &cmd).is_err() {
+        let apply_err = {
+            let state = self.state.as_mut().expect("a decision implies a state");
+            apply_env_command(state, &self.data, &cmd, self.fog_belief_seat).is_err()
+        };
+        if apply_err {
             // Allowed by the seat's view but not by the real state: something unseen was in
             // the way, as for a human. The seat chooses again without it.
             if cmd == Command::EndTurn {
                 return Err("the engine refused EndTurn".into());
             }
             self.stats.hidden_refusals += 1;
+            let state = self.state.as_ref().expect("a decision implies a state");
             if d.expert.as_ref() == Some(&cmd)
                 && let Some(ai) = self.experts[usize::from(d.seat.0)].as_mut()
             {
@@ -1099,7 +1741,19 @@ impl Env {
             {
                 record_round(state, &self.homes, &mut self.trace);
             }
-            if state.outcome.is_some() || state.round_number > self.limit {
+            let is_time_limit = matches!(
+                state.config.victory_condition,
+                VictoryCondition::TimeLimit { .. }
+            );
+            let round_cap = if self.settings.uncapped_modes && !is_time_limit {
+                400
+            } else {
+                self.limit
+            };
+            let deadlocked = self
+                .deadlock
+                .check(state, &self.data, self.settings.deadlock_rounds);
+            if state.outcome.is_some() || state.round_number > round_cap || deadlocked {
                 return Ok(self.finish());
             }
             let seat = state.active_player;
@@ -1123,8 +1777,13 @@ impl Env {
                     }
                     if self.turn_commands >= self.settings.max_commands_per_turn {
                         self.stats.forced_end_turns += 1;
-                        apply_command(state, &self.data, &Command::EndTurn)
-                            .map_err(|e| format!("EndTurn: {e}"))?;
+                        apply_env_command(
+                            state,
+                            &self.data,
+                            &Command::EndTurn,
+                            self.fog_belief_seat,
+                        )
+                        .map_err(|e| format!("EndTurn: {e}"))?;
                         continue;
                     }
                     return Ok(self.decide(seat));
@@ -1185,6 +1844,11 @@ impl Env {
             &mut action_floats,
             version,
         );
+        let territory_phi = if self.settings.territory_obs {
+            crate::territory::territory_phi(state, data, seat)
+        } else {
+            0.0
+        };
         let reward = std::mem::take(&mut self.pending_reward[i]);
         let num_actions = commands.len();
         self.decision = Some(Decision {
@@ -1203,6 +1867,7 @@ impl Env {
             done: false,
             outcome: None,
             critic_planes,
+            territory_phi,
         }
     }
 
@@ -1284,6 +1949,15 @@ impl Env {
                 self.settings.result_scale * end + std::mem::take(&mut self.pending_reward[i])
             })
             .collect();
+        let is_time_limit = matches!(
+            state.config.victory_condition,
+            VictoryCondition::TimeLimit { .. }
+        );
+        let rounds = if self.settings.uncapped_modes && !is_time_limit {
+            state.round_number
+        } else {
+            state.round_number.min(self.limit)
+        };
         self.decision = None;
         Observation {
             seat: 0,
@@ -1297,7 +1971,7 @@ impl Env {
             outcome: Some(Outcome {
                 winner: winner.map(|w| w.0),
                 rewards,
-                rounds: state.round_number.min(self.limit),
+                rounds,
                 scores,
                 stats: self.stats,
                 map: self.map_id.clone(),
@@ -1307,16 +1981,399 @@ impl Env {
                 trace: std::mem::take(&mut self.trace),
             }),
             critic_planes: None,
+            territory_phi: 0.0,
+        }
+    }
+}
+
+/// Territory-coverage deadlock tracker for uncapped Conquest & Wonder matches.
+///
+/// Tracks each player's building-footprint territory tiles (unaffected by units cycling in and
+/// out of chokepoints) plus Age/Tech/Wonder/TC/Castle progress. Declares a deadlock draw if no
+/// alive player can act/produce, or once `round >= 80` and `deadlock_rounds` consecutive rounds
+/// pass without:
+/// - any player claiming a genuinely new building tile not in `seen_tiles` (monotonic union
+///   between major shifts, so rebuilding a destroyed frontline Tower/Farm never resets it),
+/// - any player losing >= 6 building tiles below their baseline or losing/gaining a TC/Castle, or
+/// - any player advancing Age, completing a Tech, or holding an active Wonder.
+#[derive(Clone, Debug, Default)]
+struct DeadlockTracker {
+    last_round: u32,
+    stale_rounds: u32,
+    initialized: bool,
+    seen_tiles: Vec<BTreeSet<TilePos>>,
+    min_tiles: Vec<usize>,
+    key_buildings: Vec<usize>,
+    max_age: Vec<u8>,
+    max_techs: Vec<u32>,
+}
+
+impl DeadlockTracker {
+    fn check(&mut self, state: &GameState, data: &GameData, deadlock_rounds: u32) -> bool {
+        if deadlock_rounds == 0
+            || matches!(
+                state.config.victory_condition,
+                VictoryCondition::TimeLimit { .. }
+            )
+        {
+            return false;
+        }
+        if state.round_number == self.last_round {
+            return false;
+        }
+        self.last_round = state.round_number;
+
+        // 1. Immediate impossibility: no alive player has any unit on the map or a working
+        // production building with resources/income to ever train a unit.
+        let any_can_act = state.players.iter().any(|p| {
+            if p.defeated_round.is_some() {
+                return false;
+            }
+            let has_unit = state
+                .units
+                .values()
+                .any(|u| u.owner == p.id && u.pos.is_some());
+            if has_unit {
+                return true;
+            }
+            let can_produce = (p.food + p.gold >= 100 || p.turn_income > 0)
+                && state.buildings.values().any(|b| {
+                    b.owner == p.id
+                        && b.is_working()
+                        && matches!(
+                            b.kind,
+                            BuildingKind::TownCenter
+                                | BuildingKind::Barracks
+                                | BuildingKind::Stable
+                                | BuildingKind::ArcheryRange
+                                | BuildingKind::Castle
+                                | BuildingKind::SiegeWorkshop
+                                | BuildingKind::Church
+                                | BuildingKind::Port
+                        )
+                });
+            can_produce
+        });
+        if !any_can_act {
+            return true;
+        }
+
+        // 2. Territory-coverage stability check (only once the match is past early/mid-game).
+        if state.round_number < 80 {
+            return false;
+        }
+        let n = state.players.len();
+        let wonder_active = state
+            .buildings
+            .values()
+            .any(|b| b.kind == BuildingKind::Wonder);
+        let mut cur_tiles = vec![BTreeSet::new(); n];
+        let mut key_blds = vec![0usize; n];
+        for b in state.buildings.values() {
+            let idx = b.owner.index();
+            if idx < n {
+                if matches!(b.kind, BuildingKind::TownCenter | BuildingKind::Castle) {
+                    key_blds[idx] += 1;
+                }
+                let fp = data.buildings[&b.kind].footprint;
+                for p in state.map.footprint(b.pos, fp) {
+                    cur_tiles[idx].insert(p);
+                }
+            }
+        }
+        let ages: Vec<u8> = state.players.iter().map(|p| p.age as u8).collect();
+        let techs: Vec<u32> = state
+            .players
+            .iter()
+            .map(|p| p.researched_techs.len() as u32)
+            .collect();
+
+        if !self.initialized || wonder_active || self.seen_tiles.len() != n {
+            self.stale_rounds = 0;
+            self.initialized = true;
+            self.min_tiles = cur_tiles.iter().map(BTreeSet::len).collect();
+            self.seen_tiles = cur_tiles;
+            self.key_buildings = key_blds;
+            self.max_age = ages;
+            self.max_techs = techs;
+            return false;
+        }
+
+        let mut major_shift = false;
+        let mut expanded = false;
+        for i in 0..n {
+            if ages[i] > self.max_age[i]
+                || techs[i] > self.max_techs[i]
+                || key_blds[i] != self.key_buildings[i]
+                || cur_tiles[i].len() + 6 <= self.min_tiles[i]
+            {
+                major_shift = true;
+            }
+            if cur_tiles[i].iter().any(|t| !self.seen_tiles[i].contains(t)) {
+                expanded = true;
+                self.seen_tiles[i].extend(cur_tiles[i].iter().copied());
+            }
+        }
+        if major_shift {
+            self.stale_rounds = 0;
+            self.min_tiles = cur_tiles.iter().map(BTreeSet::len).collect();
+            self.seen_tiles = cur_tiles;
+            self.key_buildings = key_blds;
+            self.max_age = ages;
+            self.max_techs = techs;
+            false
+        } else if expanded {
+            self.stale_rounds = 0;
+            false
+        } else {
+            self.stale_rounds += 1;
+            self.stale_rounds >= deadlock_rounds
         }
     }
 }
 
 /// SplitMix64's finaliser: a non-linear mix of `x`.
-fn splitmix64(x: u64) -> u64 {
+pub(crate) fn splitmix64(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+/// Builds a strictly fog-honest `GameState` for `seat` from `state`:
+/// strips all hidden enemy units & un-scouted enemy buildings (preserving visible ones + `memory`
+/// remembered buildings), reseeds `prng`, restores `taken_unseen` on non-visible tiles, filters
+/// non-visible relics / flags / wonder timers, sanitizes hidden enemy `PlayerState` fields
+/// (resources, techs, `pending_research`, age, history), resets non-friendly visibility maps,
+/// recomputes entity ID counters from visible/remembered IDs, and clears `message_log`/`journal`.
+pub(crate) fn sanitize_belief_state(
+    state: &GameState,
+    data: &GameData,
+    seat: PlayerId,
+    memory: &EnemyMemory,
+    last_seen: &BTreeMap<UnitId, Ghost>,
+    prng: &mut PrngState,
+) -> GameState {
+    let mut b = belief_state(state, data, seat, memory, prng);
+    let my_team = b.team_of(seat);
+    let my_vis = b.visibility[&my_team].clone();
+
+    // Strip hidden passengers on visible enemy units.
+    for u in b.units.values_mut() {
+        if !state.are_friendly(u.owner, seat) {
+            u.transport_passengers.clear();
+            u.embarked_in = None;
+        }
+    }
+
+    // Restore unseen pickups/ruins that `my_team` has not seen gone yet, then clear `taken_unseen`.
+    for (pos, taken) in std::mem::take(&mut b.map.taken_unseen) {
+        if taken.teams.contains(&my_team)
+            && my_vis.get(&state.map, pos) != VisibilityState::Visible
+        {
+            match taken.what {
+                Taken::Pickup(kind) => {
+                    b.map.pickups.entry(pos).or_insert(kind);
+                }
+                Taken::Ruin => {
+                    b.map.ruins.insert(pos);
+                }
+            }
+        }
+    }
+
+    // Relics can be picked up or dropped unseen: keep only currently visible ones.
+    b.map
+        .relics
+        .retain(|p| my_vis.get(&state.map, *p) == VisibilityState::Visible);
+
+    // Filter white/mill flags to explored tiles and buildings present in the belief state.
+    for flags in [&mut b.map.white_flag_tiles, &mut b.map.mill_flag_tiles] {
+        flags.retain(|pos, ids| {
+            if my_vis.get(&state.map, *pos) == VisibilityState::Blackmap {
+                return false;
+            }
+            ids.retain(|id| b.buildings.contains_key(id));
+            !ids.is_empty()
+        });
+    }
+
+    // Keep wonder timers only for buildings present in the belief state (strips hidden Wonders).
+    b.wonder_timers
+        .retain(|_, w| b.buildings.contains_key(&w.building_id));
+
+    // Sanitize hidden enemy `PlayerState` fields; preserve public scoreboard `score`, `civ`,
+    // `is_ai`, and `defeated_round`.
+    let starting_age = b.config.starting_age;
+    let starting_techs: BTreeSet<_> = data
+        .techs
+        .values()
+        .filter(|t| t.min_age < starting_age)
+        .map(|t| t.id)
+        .collect();
+    let enemy_ids: Vec<PlayerId> = b
+        .players
+        .iter()
+        .filter(|q| !b.are_friendly(q.id, seat))
+        .map(|q| q.id)
+        .collect();
+    for eid in enemy_ids {
+        let mut min_age = starting_age;
+        for bld in b.buildings.values().filter(|x| x.owner == eid) {
+            let a = data.buildings[&bld.kind].min_age;
+            if a > min_age {
+                min_age = a;
+            }
+        }
+        for u in b.units.values().filter(|x| x.owner == eid) {
+            if let Some(a) = data.units[&u.kind].ages.iter().min()
+                && a > min_age
+            {
+                min_age = a;
+            }
+        }
+        let q = &mut b.players[eid.index()];
+        q.age = min_age;
+        q.food = 0;
+        q.gold = 0;
+        q.turn_income = 0;
+        q.unit_cap = MIN_UNIT_CAP;
+        q.researched_techs = starting_techs.clone();
+        q.pending_research = None;
+        q.turn_cost_mods.clear();
+        q.omen_pct = 0;
+        q.damage_to_units = 0;
+        q.damage_to_buildings = 0;
+        q.ruins_explored = 0;
+        q.score_history.clear();
+    }
+
+    // Reset non-friendly teams' visibility maps so enemy exploration history cannot leak;
+    // then recompute all teams' sight purely from the entities in `b`.
+    let base_vis = if b.config.blackmap {
+        VisibilityState::Blackmap
+    } else if b.config.fog_of_war {
+        VisibilityState::FogOfWar
+    } else {
+        VisibilityState::Visible
+    };
+    for (&team, vis) in b.visibility.iter_mut() {
+        if team != my_team {
+            *vis = VisibilityMap::all(base_vis, &b.map);
+        }
+    }
+    refresh_visibility(&mut b, data, &mut Vec::new());
+
+    // Recompute entity ID allocators strictly from visible/remembered IDs so hidden spawns
+    // cannot leak through `next_unit_id` / `next_building_id`.
+    let max_u = b
+        .units
+        .keys()
+        .chain(last_seen.keys())
+        .map(|id| id.0)
+        .max()
+        .unwrap_or(0);
+    let max_b = b
+        .buildings
+        .keys()
+        .chain(memory.buildings.keys())
+        .map(|id| id.0)
+        .max()
+        .unwrap_or(0);
+    b.next_unit_id = max_u.saturating_add(1);
+    b.next_building_id = max_b.saturating_add(1);
+    b.message_log.clear();
+    b.journal = Default::default();
+    // The seat rarely sees every enemy Villager and Town Center, so by the real rule a search
+    // here would take any kill for the win.
+    b.config.experiments = b
+        .config
+        .experiments
+        .iter()
+        .filter(|e| *e != aok_engine::data::Experiment::LastTown)
+        .collect();
+    b
+}
+
+/// Applies `cmd` to `state`, protecting alive enemies from false Conquest elimination during
+/// `EndTurn` inside a fog-honest search clone whenever hidden tiles remain on the map.
+fn apply_env_command(
+    state: &mut GameState,
+    data: &GameData,
+    cmd: &Command,
+    fog_belief_seat: Option<PlayerId>,
+) -> Result<Vec<aok_engine::events::GameEvent>, aok_engine::command::CommandError> {
+    let Some(root_seat) = fog_belief_seat.filter(|_| matches!(cmd, Command::EndTurn)) else {
+        return apply_command(state, data, cmd);
+    };
+    let my_team = state.team_of(root_seat);
+    let has_fog = state
+        .visibility
+        .get(&my_team)
+        .is_some_and(|v| v.tiles.iter().any(|&t| t != VisibilityState::Visible));
+    if !has_fog {
+        return apply_command(state, data, cmd);
+    }
+
+    let ending_player = state.active_player;
+    let saved_enemy_score: Option<(usize, Score, usize)> =
+        if !state.are_friendly(ending_player, root_seat) {
+            let p = &state.players[ending_player.index()];
+            Some((ending_player.index(), p.score, p.score_history.len()))
+        } else {
+            None
+        };
+
+    // Insert temporary 0-HP off-map sentinels for alive enemies with no visible units/anchors so
+    // `check_elimination` does not falsely declare victory while fog tiles remain unexplored.
+    let mut sentinels = Vec::new();
+    for i in 0..state.players.len() {
+        let id = PlayerId(i as u8);
+        if state.are_friendly(id, root_seat) || state.players[i].defeated_round.is_some() {
+            continue;
+        }
+        let has_unit = state.units.values().any(|u| u.owner == id);
+        let has_anchor = state.buildings.values().any(|b| {
+            b.owner == id && matches!(b.kind, BuildingKind::TownCenter | BuildingKind::Castle)
+        });
+        if !has_unit && !has_anchor {
+            let sid = UnitId(u32::MAX - u32::from(id.0));
+            if !state.units.contains_key(&sid) {
+                state.units.insert(
+                    sid,
+                    UnitInstance {
+                        id: sid,
+                        kind: UnitKind::Militia,
+                        owner: id,
+                        hp: 0,
+                        pos: None,
+                        age_bits: AgeSet::EMPTY,
+                        battles_entered: 0,
+                        has_moved: true,
+                        has_acted: true,
+                        move_points: 0,
+                        is_newly_trained: false,
+                        carried_relic: false,
+                        transport_passengers: Vec::new(),
+                        embarked_in: None,
+                        stat_mod: None,
+                    },
+                );
+                sentinels.push(sid);
+            }
+        }
+    }
+
+    let res = apply_command(state, data, cmd);
+    for sid in sentinels {
+        state.units.remove(&sid);
+    }
+    if let Some((idx, score, hist_len)) = saved_enemy_score {
+        let p = &mut state.players[idx];
+        p.score = score;
+        p.score_history.truncate(hist_len);
+    }
+    res
 }
 
 /// The starting position whose objects `player` holds at the start of a match: a position's

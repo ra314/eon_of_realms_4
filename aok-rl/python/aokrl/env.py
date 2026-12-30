@@ -77,12 +77,38 @@ class VecEnv:
         """The command behind an action of an environment's current decision."""
         return self._inner.describe(env, action)
 
-    def fork_for_search(self, indices: list[int], k: int, threads: int | None = None) -> "VecEnv":
-        """Fast in-memory clone of `indices` (`k` copies each, all seats Agent) for turn search."""
+    def fork_for_search(
+        self,
+        indices: list[int],
+        k: int,
+        threads: int | None = None,
+        fog_honest: bool = True,
+    ) -> "VecEnv":
+        """Fast in-memory clone of `indices` (`k` copies each, all seats Agent) for turn search.
+        When `fog_honest=True` (default), Fog-of-War environments clone strictly sanitized belief
+        states (`critic_full = False`) so callers cannot accidentally peek."""
         out = VecEnv.__new__(VecEnv)
         out.config = dict(self.config)
-        out._inner = self._inner.fork_for_search([int(i) for i in indices], int(k), threads)
+        out._inner = self._inner.fork_for_search(
+            [int(i) for i in indices], int(k), threads, bool(fog_honest)
+        )
         out.spec = self.spec
+        out.num_envs = out._inner.num_envs
+        return out
+
+    @classmethod
+    def from_search_state(
+        cls,
+        state_bytes: bytes,
+        k: int,
+        threads: int | None = None,
+        fog_honest: bool = True,
+    ) -> "VecEnv":
+        """Build a `k`-branch search `VecEnv` directly from `PolicySeat.export_search_state` bytes."""
+        out = cls.__new__(cls)
+        out.config = {}
+        out._inner = _env.VecEnv.from_search_state(state_bytes, int(k), threads, bool(fog_honest))
+        out.spec = json.loads(out._inner.spec())
         out.num_envs = out._inner.num_envs
         return out
 

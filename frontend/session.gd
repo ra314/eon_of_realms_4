@@ -85,6 +85,7 @@ var replay := {}
 
 func _ready() -> void:
 	Controls.install()
+	add_child(preload("res://frontend/menu_repeat.gd").new())
 	_load_profile()
 	catalog = JSON.parse_string(engine.catalog())
 	for u in catalog.units:
@@ -95,6 +96,10 @@ func _ready() -> void:
 		var m = JSON.parse_string(FileAccess.get_file_as_string(RL_MODELS))
 		if m is Dictionary:
 			rl_models = m.get("models", [])
+	if OS.has_feature("web") and not rl_models.is_empty():
+		var onnx_file := String(rl_models[0].get("onnx", ""))
+		if onnx_file != "":
+			_web_rl_init(onnx_file)
 	if "--autoplay" in OS.get_cmdline_user_args():
 		add_child(preload("res://frontend/dev/autoplay.gd").new())
 	# `-- --replay=PATH`: open a save file straight in the replay viewer.
@@ -211,24 +216,118 @@ func rl_label(i: int) -> String:
 	return "RL %s%s %d" % [name, side, int(m.elo)]
 
 
-## Starts the Python sidecar that plays `rl_seats` (the project's .venv, on the GPU).
+## Starts the RL host for `rl_seats`:
+## - Web: WebGPU (`onnxruntime-web`) via `window.AokRlWeb` + `engine.rl_host_web`.
+## - Desktop (`.v5bin`): pure-Rust embedded `PolicyV5` loaded straight from the `.pck` (zero Python).
+## - Desktop (`.pt`, dev fallback): legacy local `.venv` Python sidecar (`engine.rl_host`).
 ## Returns "" or the error.
 func _host_rl() -> String:
 	if rl_seats.is_empty():
 		return ""
-	var root := ProjectSettings.globalize_path("res://")
 	var specs := []
+	var embedded_file := ""
+	var web_onnx_file := ""
+	var use_python := false
 	for s in rl_seats:
 		var m: Dictionary = rl_models[int(s.model)]
-		specs.append({
+		var file_name := String(m.file)
+		var spec := {
 			"player": int(s.player),
-			"model": ProjectSettings.globalize_path("res://Assets/rl_models/" + String(m.file)),
 			"max_rounds": int(s.get("max_rounds", m.max_rounds)),
 			"option_globals": bool(m.get("option_globals", false)),
-		})
+		}
+		if OS.has_feature("web"):
+			var onnx_name := String(m.get("onnx", ""))
+			if onnx_name == "":
+				return "RL model %s has no web ONNX export" % file_name
+			web_onnx_file = onnx_name
+			spec["model"] = onnx_name
+		elif file_name.ends_with(".v5bin"):
+			embedded_file = file_name
+			spec["model"] = file_name
+		else:
+			use_python = true
+			spec["model"] = ProjectSettings.globalize_path("res://Assets/rl_models/" + file_name)
+		if m.has("search_k"):
+			spec["search_k"] = int(m.search_k)
+		if use_python and m.has("critic"):
+			spec["critic"] = ProjectSettings.globalize_path("res://Assets/rl_models/" + String(m.critic))
+		if m.has("root_explore"):
+			spec["root_explore"] = int(m.root_explore)
+		if m.has("lookahead_rounds"):
+			spec["lookahead_rounds"] = int(m.lookahead_rounds)
+		if m.has("lookahead_rounds_fog"):
+			spec["lookahead_rounds_fog"] = int(m.lookahead_rounds_fog)
+		if m.has("max_replans_per_turn"):
+			spec["max_replans_per_turn"] = int(m.max_replans_per_turn)
+		specs.append(spec)
+
+	if OS.has_feature("web"):
+		_web_rl_init(web_onnx_file)
+		var st := _web_rl_status()
+		if st.get("error") != null:
+			return "Cannot start WebGPU RL: %s" % String(st.error)
+		if st.get("ready", false):
+			var rec_k := int(st.get("recommended_k", 24))
+			for sp in specs:
+				if sp.has("search_k") and int(sp.search_k) > rec_k:
+					sp["search_k"] = rec_k
+		var rw: Dictionary = JSON.parse_string(engine.rl_host_web(JSON.stringify(specs)))
+		return "" if rw.ok else "Cannot start Web RL seats: %s" % rw.error
+
+	if not use_python and embedded_file != "":
+		var path := "res://Assets/rl_models/" + embedded_file
+		if not FileAccess.file_exists(path):
+			return "Bundled RL model not found: %s" % path
+		var bytes := FileAccess.get_file_as_bytes(path)
+		var re: Dictionary = JSON.parse_string(engine.rl_host_embedded(bytes, JSON.stringify(specs)))
+		return "" if re.ok else "Cannot start embedded RL seats: %s" % re.error
+
+	var root := ProjectSettings.globalize_path("res://")
 	var r: Dictionary = JSON.parse_string(engine.rl_host(root.path_join(".venv/bin/python"),
 		root.path_join("aok-rl/python"), JSON.stringify(specs)))
 	return "" if r.ok else "Cannot start the RL seats: %s" % r.error
+
+
+func _web_rl_init(onnx_file: String) -> void:
+	if not OS.has_feature("web"):
+		return
+	var bridge = JavaScriptBridge.get_interface("AokRlWeb")
+	if bridge != null:
+		bridge.init("./" + onnx_file)
+
+
+func _web_rl_status() -> Dictionary:
+	if not OS.has_feature("web"):
+		return {}
+	var bridge = JavaScriptBridge.get_interface("AokRlWeb")
+	if bridge == null:
+		return {"ready": false, "error": "AokRlWeb bridge script not loaded"}
+	var s := String(bridge.statusJson())
+	var parsed = JSON.parse_string(s)
+	return parsed if parsed is Dictionary else {}
+
+
+## Pumps one asynchronous WebGPU inference step between `aok-gdext` and `window.AokRlWeb`.
+func _pump_web_rl() -> void:
+	if not OS.has_feature("web") or rl_seats.is_empty():
+		return
+	var bridge = JavaScriptBridge.get_interface("AokRlWeb")
+	if bridge == null:
+		return
+	var done_s := String(bridge.takeCompletedJson())
+	if done_s != "":
+		var payload = JSON.parse_string(done_s)
+		if payload is Dictionary:
+			var logits := Marshalls.base64_to_raw(String(payload.logitsB64)).to_float32_array()
+			var values := Marshalls.base64_to_raw(String(payload.valuesB64)).to_float32_array()
+			engine.rl_submit_eval_result(int(payload.batchId), logits, values)
+	var st := _web_rl_status()
+	if not st.get("ready", false) or st.get("busy", false):
+		return
+	var batch_bytes: PackedByteArray = engine.rl_poll_eval_batch()
+	if not batch_bytes.is_empty():
+		bridge.evalPackedBatchB64(Marshalls.raw_to_base64(batch_bytes))
 
 
 func is_rl_seat(player: int) -> bool:
@@ -370,9 +469,13 @@ func undo_move() -> bool:
 
 ## Plays one command of the AI whose turn it is: {ok, error, events, ended}.
 func ai_step() -> Dictionary:
+	if OS.has_feature("web") and not rl_seats.is_empty():
+		_pump_web_rl()
 	var player := engine.active_player()
 	var day := engine.round_number()
 	var r: Dictionary = JSON.parse_string(engine.ai_step())
+	if OS.has_feature("web") and not rl_seats.is_empty():
+		_pump_web_rl()
 	_time_ai_step(day, player, r)
 	return r
 

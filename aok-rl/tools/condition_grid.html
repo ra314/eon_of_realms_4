@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AoK-RL Live Condition Grid</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #131a2e;
+    --panel2: #19233d;
+    --border: #263354;
+    --text: #e6ecf8;
+    --muted: #93a3c4;
+    --accent: #60a5fa;
+    --accent2: #a78bfa;
+    --good: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(135deg, #10172b 0%, #171f3b 100%);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  header p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+  .badge-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .badge {
+    padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel2);
+  }
+  .badge.ok { border-color: rgba(34,197,94,.45); color: #86efac; background: rgba(34,197,94,.12); }
+  .badge.warn { border-color: rgba(245,158,11,.5); color: #fcd34d; background: rgba(245,158,11,.12); }
+  .badge.bad { border-color: rgba(239,68,68,.55); color: #fca5a5; background: rgba(239,68,68,.14); }
+  .badge.live { border-color: rgba(96,165,250,.6); color: #93c5fd; background: rgba(59,130,246,.16); }
+
+  main {
+    display: grid;
+    grid-template-columns: 330px 1fr;
+    gap: 18px;
+    padding: 18px 24px 32px;
+    max-width: 1760px;
+    margin: 0 auto;
+  }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+  }
+  .card h2 {
+    margin: 0 0 12px; font-size: 13px; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--accent);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .sidebar { display: flex; flex-direction: column; gap: 14px; }
+  .axis-list { display: flex; flex-direction: column; gap: 7px; }
+  .axis-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; border-radius: 8px; background: var(--panel2);
+    border: 1px solid var(--border); font-size: 13px;
+  }
+  .axis-item label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+  .axis-meta { font-size: 11px; color: var(--muted); }
+  select, button, input[type="text"] {
+    font-family: inherit; font-size: 13px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+    padding: 7px 10px;
+  }
+  button { cursor: pointer; font-weight: 600; transition: background 0.15s, border-color 0.15s; }
+  button:hover { border-color: var(--accent); background: #213055; }
+  button.primary { background: linear-gradient(135deg, #2563eb, #4f46e5); border-color: #6366f1; color: #fff; }
+  button.primary:hover { filter: brightness(1.1); }
+  .control-group { margin-bottom: 11px; }
+  .control-group:last-child { margin-bottom: 0; }
+  .control-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .control-label strong { color: var(--text); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .dropzone {
+    border: 1.5px dashed var(--border); border-radius: 10px; padding: 10px;
+    text-align: center; font-size: 12px; color: var(--muted); background: #0f162a;
+    cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .dropzone:hover, .dropzone.dragover { border-color: var(--accent); background: #162344; color: var(--text); }
+
+  .content { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .top-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
+  .stat-box { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .stat-box .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .stat-box .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .stat-box .s { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .tab-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab-btn.active { background: #2563eb; border-color: #60a5fa; color: #fff; }
+  .legend { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; vertical-align: middle; margin-right: 4px; }
+
+  .grid-scroll {
+    overflow: auto; max-height: 620px; border: 1px solid var(--border);
+    border-radius: 10px; background: #0d1326;
+  }
+  table.heatmap { border-collapse: separate; border-spacing: 3px; width: max-content; min-width: 100%; padding: 6px; }
+  table.heatmap th {
+    font-size: 11px; font-weight: 600; color: var(--muted); padding: 6px 8px;
+    background: #141d35; border-radius: 6px; position: sticky; top: 0; z-index: 2; white-space: nowrap;
+  }
+  table.heatmap th.row-hdr {
+    text-align: left; position: sticky; left: 0; z-index: 3;
+    background: #16203a; color: var(--text); min-width: 165px;
+  }
+  table.heatmap th.corner { left: 0; z-index: 4; text-align: left; }
+  td.cell {
+    min-width: 84px; height: 54px; border-radius: 7px; text-align: center;
+    vertical-align: middle; cursor: pointer; position: relative;
+    transition: transform 0.08s, box-shadow 0.12s;
+    border: 1px solid rgba(255,255,255,0.08); padding: 4px 6px; user-select: none;
+  }
+  td.cell:hover { transform: scale(1.04); box-shadow: 0 0 0 2px #fff; z-index: 5; }
+  td.cell.untested { border-style: dashed; border-color: rgba(148,163,184,0.5); background-image: repeating-linear-gradient(45deg, rgba(15,23,42,0.22) 0, rgba(15,23,42,0.22) 6px, transparent 6px, transparent 12px); }
+  td.cell.sampled-flash { box-shadow: 0 0 0 2px #facc15, 0 0 14px rgba(250,204,21,0.45); }
+  .cell-wr { font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.65); }
+  .cell-prob { font-size: 11px; color: rgba(255,255,255,0.92); font-weight: 600; }
+  .cell-sub { font-size: 10px; color: rgba(255,255,255,0.8); }
+  .cell-batch-pill {
+    position: absolute; top: 2px; right: 3px; background: rgba(15, 23, 42, 0.88);
+    color: #fde047; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px;
+  }
+
+  .marginals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 12px; }
+  .marginal-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .marginal-card h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent2); }
+  .bar-row { margin-bottom: 7px; font-size: 12px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-top { display: flex; justify-content: space-between; margin-bottom: 2px; }
+  .bar-track { height: 8px; background: #0d1428; border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.2s; }
+
+  #tooltip {
+    position: fixed; pointer-events: none; background: rgba(11, 16, 32, 0.96);
+    border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px;
+    font-size: 12px; color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    display: none; z-index: 999; max-width: 290px;
+  }
+  .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>AoK-RL Live Condition Grid</h1>
+    <p id="headerSub">Clean 7-axis eval grid (<strong>Maps × Victory × Fog × Age × Heroes × Specials × Hard AI</strong> — no blackmap, no experimental options).</p>
+  </div>
+  <div class="badge-row">
+    <span id="sourceBadge" class="badge warn">DATA: Unloaded (Empty Priors)</span>
+    <span id="cellCountBadge" class="badge ok">0 cells</span>
+    <span id="sparsityBadge" class="badge ok">Dense</span>
+  </div>
+</header>
+
+<main>
+  <aside class="sidebar">
+    <div class="card">
+      <h2>1. Live Data Source</h2>
+      <div class="dropzone" id="dropzone">
+        <strong>Drop or Click to Load JSON</strong><br/>
+        <span style="font-size:11px">Reads <code>condition_grid_data.json</code> from any training run</span>
+        <input type="file" id="fileInput" accept=".json" style="display:none" />
+      </div>
+      <div class="btn-row">
+        <button id="fetchBtn">Reload JSON</button>
+        <button id="demoBtn">Load Mock Demo</button>
+      </div>
+      <div class="control-group" style="margin-top:10px">
+        <label style="font-size:12px; display:flex; align-items:center; gap:7px; cursor:pointer; color:var(--muted)">
+          <input type="checkbox" id="autoRefreshChk" />
+          Auto-refresh JSON every 10s (when served via HTTP)
+        </label>
+      </div>
+      <p class="hint" id="dataMetaHint">Open via <code>python3 -m http.server</code> in <code>aok-rl/tools/</code> for automatic live polling, or click above to load a JSON file directly.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Active Axes (No Blackmap / Exp. Opts)</h2>
+      <div class="control-group">
+        <div class="control-label"><span>Map Pool</span><strong id="mapCountLbl">8 maps</strong></div>
+        <select id="mapPoolSel" style="width:100%">
+          <option value="json" id="optJsonMaps" style="display:none">From Loaded JSON</option>
+          <option value="8" selected>Selected 8 maps (small → large)</option>
+          <option value="4">Prior 4 maps (high_pass, arch_small, bridges, moats)</option>
+          <option value="11">Compact 11 maps (no oasis)</option>
+          <option value="12">Compact 12 maps (incl. oasis)</option>
+          <option value="24">Full 24 legacy maps</option>
+        </select>
+      </div>
+      <div class="axis-list">
+        <div class="axis-item">
+          <label><input type="checkbox" id="axVictory" checked /> Victory Mode</label>
+          <span class="axis-meta">3 (Conq/Wnd/TL)</span>
+        </div>
+        <div class="axis-item">
+          <label><input type="checkbox" id="axFog" checked /> Fog of War</label>
+          <span class="axis-meta">2 (Off / On)</span>
+        </div>
+        <div class="axis-item">
+          <label><input type="checkbox" id="axAge" checked /> Starting Age</label>
+          <span class="axis-meta">4 (Dark..Imp)</span>
+        </div>
+        <div class="axis-item">
+          <label><input type="checkbox" id="axHeroes" checked /> Heroes</label>
+          <span class="axis-meta">2 (On / Off)</span>
+        </div>
+        <div class="axis-item">
+          <label><input type="checkbox" id="axSpecials" checked /> Civ Specials</label>
+          <span class="axis-meta">2 (On / Off)</span>
+        </div>
+        <div class="axis-item">
+          <label><input type="checkbox" id="axOpp" checked /> Hard AI Opponent</label>
+          <span class="axis-meta">3 (Attila / Ave / Turtle)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. Sampling Formula</h2>
+      <div class="control-group">
+        <div class="control-label"><span>Sampler Architecture</span></div>
+        <select id="samplerTypeSel" style="width:100%">
+          <option value="factorized" selected>Factorized Marginals (Recommended for 6 axes)</option>
+          <option value="full">Full Grid (independent weight per cell)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <div class="control-label"><span>Priority Metric</span></div>
+        <select id="metricSel" style="width:100%">
+          <option value="loss_safe" selected>Draw-Safe Deficit: loss + 0.25·draw</option>
+          <option value="one_minus_wr">Naive 1 − WinRate (Conquest draw-trap)</option>
+          <option value="uncertainty">Deficit + UCB Untested Bonus</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <div class="control-label"><span>Sharpness (β)</span><strong id="betaVal">1.5</strong></div>
+        <input type="range" id="betaSlider" min="0" max="4" step="0.1" value="1.5" />
+      </div>
+      <div class="control-group">
+        <div class="control-label"><span>Uniform Floor (ε)</span><strong id="epsVal">25%</strong></div>
+        <input type="range" id="epsSlider" min="0" max="60" step="5" value="25" />
+      </div>
+      <div class="control-group">
+        <div class="control-label"><span>Max / Min Cap</span><strong id="capVal">5.0×</strong></div>
+        <input type="range" id="capSlider" min="1.5" max="15" step="0.5" value="5" />
+      </div>
+      <div class="control-group">
+        <div class="control-label"><span>Beta Prior Smoothing</span><strong id="priorVal">4</strong></div>
+        <input type="range" id="priorSlider" min="0" max="16" step="1" value="4" />
+      </div>
+      <div class="btn-row">
+        <button class="primary" id="drawBatchBtn">Draw 192 Batch</button>
+        <button id="clearBatchBtn">Clear Batch</button>
+      </div>
+      <p class="hint">Click any cell to test +2 Losses (<code>Shift+Click</code> = +2 Wins).</p>
+    </div>
+  </aside>
+
+  <section class="content">
+    <div class="top-stats">
+      <div class="stat-box">
+        <div class="k">Total Cells</div>
+        <div class="v" id="statCells">—</div>
+        <div class="s" id="statParams">—</div>
+      </div>
+      <div class="stat-box">
+        <div class="k">Observed Games</div>
+        <div class="v" id="statGames">0</div>
+        <div class="s" id="statCovered">0 / 0 cells observed</div>
+      </div>
+      <div class="stat-box">
+        <div class="k">Weight Ratio (Max / Min)</div>
+        <div class="v" id="statRatio">—</div>
+        <div class="s" id="statTopCell">—</div>
+      </div>
+      <div class="stat-box">
+        <div class="k">Observed Mean WR</div>
+        <div class="v" id="statMeanWr">—</div>
+        <div class="s" id="statMeanDef">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <div class="tab-btns">
+          <button class="tab-btn active" data-view="both">WR + Sample %</button>
+          <button class="tab-btn" data-view="prob">Sample Weight</button>
+          <button class="tab-btn" data-view="wr">Win Rate &amp; W-D-L</button>
+        </div>
+        <div class="legend">
+          <span><span class="swatch" style="background:#dc2626"></span>Weak / High Priority</span>
+          <span><span class="swatch" style="background:#d97706"></span>Mid (~55%)</span>
+          <span><span class="swatch" style="background:#16a34a"></span>Strong / Low Priority</span>
+          <span><span class="swatch" style="background:#334155; border:1px dashed #94a3b8"></span>Untested (n=0)</span>
+        </div>
+      </div>
+
+      <div id="sliceBar" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; align-items:center;"></div>
+
+      <div class="grid-scroll">
+        <table class="heatmap" id="heatmapTable"></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Marginal Allocation Breakdown (Per-Axis Share of 192 Envs)</h2>
+      <div class="marginals-grid" id="marginalsGrid"></div>
+    </div>
+  </section>
+</main>
+
+<div id="tooltip"></div>
+
+<script>
+const MAPS_8 = [
+  "archipelago_small", "high_pass", "bridge",
+  "germania", "black_forest",
+  "arabia", "bridges_large", "asia_major"
+];
+const MAPS_4 = ["high_pass", "archipelago_small", "bridges", "moats"];
+const MAPS_11 = [...MAPS_4, "bridge", "castles", "scar", "crossroads", "ring", "twin_peaks", "archipelago"];
+const MAPS_12 = [...MAPS_11, "oasis"];
+const MAPS_24 = [
+  ...MAPS_12,
+  "desertstrife", "germania", "mongol_steppes", "black_forest", "riverlands",
+  "brittania", "arabia", "corner_kingdoms", "archipelago_large", "bridges_large",
+  "asia_major", "nippon"
+];
+const MAP_SIZES = {
+  oasis: "16×20", archipelago_small: "18×18", high_pass: "18×18",
+  bridge: "20×20", moats: "20×20", castles: "22×22", scar: "22×22",
+  bridges: "23×25", crossroads: "24×24", ring: "24×24", twin_peaks: "26×23",
+  archipelago: "26×26", desertstrife: "29×25", germania: "28×29",
+  mongol_steppes: "29×29", black_forest: "30×32", riverlands: "32×32",
+  brittania: "36×30", arabia: "34×32", corner_kingdoms: "34×34",
+  archipelago_large: "36×36", bridges_large: "39×35", asia_major: "32×44",
+  nippon: "38×38",
+};
+
+const AXES = {
+  victory: ["conquest", "wonder", "time_limit"],
+  fog: ["off", "on"],
+  age: ["dark", "feudal", "castle", "imperial"],
+  heroes: ["on", "off"],
+  specials: ["on", "off"],
+  opp: ["attila:hard", "ave:hard", "turtle:hard"],
+};
+
+const LABELS = {
+  conquest: "Conq", wonder: "Wnd", time_limit: "TL",
+  off: "Off", on: "On",
+  dark: "Dark", feudal: "Feud", castle: "Cstl", imperial: "Imp",
+  "attila:hard": "Attila", "ave:hard": "Ave", "turtle:hard": "Turtle",
+};
+
+let state = {
+  sourceKind: "empty", // "live" | "demo" | "empty"
+  meta: null,
+  jsonMaps: [],
+  cells: {},           // key -> {map, victory, fog, age, heroes, specials, opp, w, d, l}
+  viewMode: "both",
+  batchCounts: {},
+  sliceHeroes: "on",
+  sliceSpecials: "on",
+  sliceOpp: "ALL",
+  autoTimer: null,
+};
+
+function cellKey(m, v, f, a, h, s, o) {
+  return `${m}|${v}|${f}|${a}|${h}|${s}|${o}`;
+}
+
+function getConfig() {
+  const mp = document.getElementById("mapPoolSel").value;
+  let maps;
+  if (mp === "json" && state.jsonMaps.length) maps = state.jsonMaps;
+  else if (mp === "8") maps = MAPS_8;
+  else if (mp === "11") maps = MAPS_11;
+  else if (mp === "12") maps = MAPS_12;
+  else if (mp === "24") maps = MAPS_24;
+  else maps = MAPS_4;
+
+  return {
+    maps,
+    victories: document.getElementById("axVictory").checked ? AXES.victory : ["time_limit"],
+    fogs: document.getElementById("axFog").checked ? AXES.fog : ["off"],
+    ages: document.getElementById("axAge").checked ? AXES.age : ["dark"],
+    heroes: document.getElementById("axHeroes").checked ? AXES.heroes : ["on"],
+    specials: document.getElementById("axSpecials").checked ? AXES.specials : ["on"],
+    opps: document.getElementById("axOpp").checked ? AXES.opp : ["ave:hard"],
+    samplerType: document.getElementById("samplerTypeSel").value,
+    metric: document.getElementById("metricSel").value,
+    beta: parseFloat(document.getElementById("betaSlider").value),
+    eps: parseFloat(document.getElementById("epsSlider").value) / 100.0,
+    cap: parseFloat(document.getElementById("capSlider").value),
+    prior: parseFloat(document.getElementById("priorSlider").value),
+  };
+}
+
+function ensureCells(cfg) {
+  const list = [];
+  for (const m of cfg.maps)
+    for (const v of cfg.victories)
+      for (const f of cfg.fogs)
+        for (const a of cfg.ages)
+          for (const h of cfg.heroes)
+            for (const s of cfg.specials)
+              for (const o of cfg.opps) {
+                const k = cellKey(m, v, f, a, h, s, o);
+                if (!state.cells[k]) {
+                  state.cells[k] = { key: k, map: m, victory: v, fog: f, age: a, heroes: h, specials: s, opp: o, w: 0, d: 0, l: 0 };
+                }
+                list.push(state.cells[k]);
+              }
+  return list;
+}
+
+function loadPayload(data, label = "LIVE JSON") {
+  state.cells = {};
+  state.meta = data.meta || {};
+  state.sourceKind = data.meta && data.meta.is_mock ? "demo" : "live";
+  const mapsSet = new Set(data.maps || []);
+  for (const row of (data.cells || [])) {
+    const m = row.map;
+    const v = row.victory || "conquest";
+    const f = row.fog === true || row.fog === "on" ? "on" : "off";
+    const a = row.age || "dark";
+    const h = row.heroes === false || row.heroes === "off" ? "off" : "on";
+    const s = row.specials === false || row.specials === "off" ? "off" : "on";
+    const rawOpp = (row.opp || row.opponent || "ave:hard").replace(/^ai:/, "");
+    const o = AXES.opp.includes(rawOpp) ? rawOpp : "ave:hard";
+    mapsSet.add(m);
+    const k = cellKey(m, v, f, a, h, s, o);
+    state.cells[k] = {
+      key: k, map: m, victory: v, fog: f, age: a, heroes: h, specials: s, opp: o,
+      w: Number(row.w || 0), d: Number(row.d || 0), l: Number(row.l || 0),
+    };
+  }
+  state.jsonMaps = Array.from(mapsSet);
+  const opt = document.getElementById("optJsonMaps");
+  if (state.jsonMaps.length) {
+    opt.style.display = "block";
+    opt.textContent = `From Loaded JSON (${state.jsonMaps.length} maps)`;
+    document.getElementById("mapPoolSel").value = "json";
+  }
+  const sb = document.getElementById("sourceBadge");
+  if (state.sourceKind === "live") {
+    sb.className = "badge live";
+    sb.textContent = `LIVE: ${state.meta.run || label}${state.meta.update != null ? " · u" + state.meta.update : ""}`;
+  } else {
+    sb.className = "badge warn";
+    sb.textContent = `MOCK DEMO (Not Real Logs)`;
+  }
+  const sub = document.getElementById("headerSub");
+  sub.innerHTML = state.meta.description || "Clean 6-axis grid (<strong>Maps × Victory × Fog × Age × Heroes × Specials</strong> — no blackmap, no experimental options).";
+  state.batchCounts = {};
+  render();
+}
+
+function loadMockDemo() {
+  const cfg = getConfig();
+  const cells = [];
+  for (const m of cfg.maps)
+    for (const v of AXES.victory)
+      for (const f of AXES.fog)
+        for (const a of AXES.age)
+          for (const h of AXES.heroes)
+            for (const s of AXES.specials)
+              for (const o of AXES.opp) {
+                const trained = MAPS_4.includes(m) && h === "on" && s === "on";
+                if (!trained) continue;
+                let wr = v === "time_limit" ? (f === "off" ? 0.90 : 0.78) : v === "wonder" ? 0.58 : 0.48;
+                if (o === "attila:hard" && v === "wonder") wr -= 0.14;
+                if (o === "turtle:hard" && v === "time_limit") wr += 0.08;
+                let dr = v === "conquest" ? (m === "bridges" || m === "bridges_large" ? 0.70 : 0.18) : 0.0;
+                if (v === "wonder" && m === "high_pass") wr = 0.30;
+                wr = Math.max(0.05, Math.min(0.95, wr));
+                const n = 4;
+                const w = Math.round(wr * n), d = Math.round(dr * n), l = Math.max(0, n - w - d);
+                cells.push({ map: m, victory: v, fog: f, age: a, heroes: h, specials: s, opp: o, w, d, l });
+              }
+  loadPayload({
+    maps: cfg.maps,
+    meta: { is_mock: true, description: "<strong>MOCK DEMO</strong> — illustrative synthetic numbers across Attila / Ave / Turtle (Hard). Load JSON for real logs." },
+    cells,
+  });
+}
+
+function cellMetrics(c, cfg) {
+  const n = c.w + c.d + c.l;
+  const p = cfg.prior;
+  const wr = (c.w + p * 0.50) / (n + p || 1);
+  const dr = (c.d + p * 0.05) / (n + p || 1);
+  const lr = (c.l + p * 0.45) / (n + p || 1);
+  let deficit;
+  if (cfg.metric === "one_minus_wr") deficit = 1.0 - wr;
+  else if (cfg.metric === "uncertainty") deficit = Math.min(1.2, (lr + 0.25 * dr) + 0.45 / Math.sqrt(n + 1));
+  else deficit = lr + 0.25 * dr;
+  return { n, wr, dr, lr, deficit: Math.max(0.02, deficit) };
+}
+
+function computeWeights(cells, cfg) {
+  const rawW = new Map();
+  if (cfg.samplerType === "full") {
+    for (const c of cells) rawW.set(c.key, Math.pow(cellMetrics(c, cfg).deficit, cfg.beta));
+  } else {
+    const axisKeys = ["map", "victory", "fog", "age", "heroes", "specials", "opp"];
+    const sums = {}, cnts = {};
+    for (const ax of axisKeys) { sums[ax] = {}; cnts[ax] = {}; }
+    for (const c of cells) {
+      const d = cellMetrics(c, cfg).deficit;
+      for (const ax of axisKeys) {
+        sums[ax][c[ax]] = (sums[ax][c[ax]] || 0) + d;
+        cnts[ax][c[ax]] = (cnts[ax][c[ax]] || 0) + 1;
+      }
+    }
+    const axisW = {};
+    for (const ax of axisKeys) {
+      axisW[ax] = {};
+      const vals = Object.keys(sums[ax]);
+      const meanD = vals.reduce((a, v) => a + sums[ax][v] / cnts[ax][v], 0) / (vals.length || 1);
+      for (const v of vals) axisW[ax][v] = Math.pow(Math.max(0.1, (sums[ax][v] / cnts[ax][v]) / (meanD || 1)), cfg.beta);
+    }
+    for (const c of cells) {
+      let prod = 1.0;
+      for (const ax of axisKeys) prod *= axisW[ax][c[ax]];
+      rawW.set(c.key, prod);
+    }
+  }
+  const vals = Array.from(rawW.values());
+  const minW = Math.min(...vals);
+  const maxAllowed = minW * cfg.cap;
+  let sumC = 0;
+  const capped = new Map();
+  for (const [k, w] of rawW.entries()) { const cw = Math.min(w, maxAllowed); capped.set(k, cw); sumC += cw; }
+  const N = cells.length;
+  const probs = new Map();
+  for (const c of cells) probs.set(c.key, (1 - cfg.eps) * (capped.get(c.key) / (sumC || 1)) + cfg.eps / N);
+  return probs;
+}
+
+function colorForWr(wr, untested) {
+  if (untested) return "#27344f";
+  const t = Math.max(0, Math.min(1, (wr - 0.2) / 0.7));
+  let r, g, b;
+  if (t < 0.5) {
+    const u = t / 0.5;
+    r = Math.round(210 + 7 * u); g = Math.round(45 + 90 * u); b = Math.round(45 - 30 * u);
+  } else {
+    const u = (t - 0.5) / 0.5;
+    r = Math.round(217 - 195 * u); g = Math.round(135 + 28 * u); b = Math.round(15 + 59 * u);
+  }
+  return `rgb(${r},${g},${b})`;
+}
+
+function colorForBoost(boost) {
+  const t = Math.max(0, Math.min(1, (boost - 0.4) / 2.2));
+  const r = Math.round(35 + 195 * t);
+  const g = Math.round(65 + (t < 0.5 ? 70 * (t * 2) : 70 * (1 - (t - 0.5) * 2)));
+  const b = Math.round(140 * (1 - t) + 30);
+  return `rgb(${r},${g},${b})`;
+}
+
+function render() {
+  const cfg = getConfig();
+  document.getElementById("mapCountLbl").textContent = `${cfg.maps.length} maps`;
+  document.getElementById("betaVal").textContent = cfg.beta.toFixed(1);
+  document.getElementById("epsVal").textContent = `${Math.round(cfg.eps * 100)}%`;
+  document.getElementById("capVal").textContent = `${cfg.cap.toFixed(1)}×`;
+  document.getElementById("priorVal").textContent = `${cfg.prior}`;
+
+  const cells = ensureCells(cfg);
+  const probs = computeWeights(cells, cfg);
+  const N = cells.length;
+
+  const cBadge = document.getElementById("cellCountBadge");
+  cBadge.textContent = `${N.toLocaleString()} cells`;
+  cBadge.className = "badge " + (N <= 96 ? "ok" : N <= 400 ? "warn" : "bad");
+
+  const paramCount = cfg.maps.length + cfg.victories.length + cfg.fogs.length + cfg.ages.length + cfg.heroes.length + cfg.specials.length + cfg.opps.length;
+  const sBadge = document.getElementById("sparsityBadge");
+  if (cfg.samplerType === "factorized") {
+    sBadge.textContent = `Factorized (${paramCount} weights)`;
+    sBadge.className = "badge ok";
+  } else {
+    const gpc = 15000 / N;
+    sBadge.textContent = `${gpc >= 100 ? "Dense" : gpc >= 25 ? "Moderate" : "Sparse"} (${gpc.toFixed(0)} g/cell/100u)`;
+    sBadge.className = "badge " + (gpc >= 100 ? "ok" : gpc >= 25 ? "warn" : "bad");
+  }
+
+  let totGames = 0, covered = 0, obsW = 0, obsN = 0;
+  for (const c of cells) {
+    const n = c.w + c.d + c.l;
+    totGames += n;
+    if (n > 0) { covered++; obsW += c.w; obsN += n; }
+  }
+  const pArr = cells.map(c => probs.get(c.key));
+  const minP = Math.min(...pArr), maxP = Math.max(...pArr);
+  const topCell = cells.reduce((a, b) => probs.get(b.key) > probs.get(a.key) ? b : a, cells[0]);
+
+  document.getElementById("statCells").textContent = N.toLocaleString();
+  document.getElementById("statParams").textContent = cfg.samplerType === "factorized" ? `${paramCount} marginal weights` : `${N} independent cells`;
+  document.getElementById("statGames").textContent = totGames.toLocaleString();
+  document.getElementById("statCovered").textContent = `${covered} / ${N} cells observed`;
+  document.getElementById("statRatio").textContent = `${(maxP / (minP || 1e-9)).toFixed(2)}×`;
+  document.getElementById("statTopCell").textContent = `Top: ${topCell.map} · ${LABELS[topCell.victory]} · Fog:${LABELS[topCell.fog]}`;
+  document.getElementById("statMeanWr").textContent = obsN > 0 ? `${(obsW / obsN * 100).toFixed(1)}%` : "—";
+  document.getElementById("statMeanDef").textContent = obsN > 0 ? `Across ${obsN} observed games` : "No observed games yet";
+
+  // Slice controls for Heroes, Specials, Opponent
+  const sliceBar = document.getElementById("sliceBar");
+  sliceBar.innerHTML = "";
+  if (cfg.heroes.length > 1) {
+    sliceBar.appendChild(makeSliceSelect("Heroes:", ["ALL", "on", "off"], state.sliceHeroes, v => { state.sliceHeroes = v; render(); }));
+  }
+  if (cfg.specials.length > 1) {
+    sliceBar.appendChild(makeSliceSelect("Specials:", ["ALL", "on", "off"], state.sliceSpecials, v => { state.sliceSpecials = v; render(); }));
+  }
+  if (cfg.opps.length > 1) {
+    sliceBar.appendChild(makeSliceSelect("Hard AI:", ["ALL", ...AXES.opp], state.sliceOpp, v => { state.sliceOpp = v; render(); }));
+  }
+
+  const visH = cfg.heroes.length > 1 ? (state.sliceHeroes === "ALL" ? cfg.heroes : [state.sliceHeroes]) : cfg.heroes;
+  const visS = cfg.specials.length > 1 ? (state.sliceSpecials === "ALL" ? cfg.specials : [state.sliceSpecials]) : cfg.specials;
+  const visO = cfg.opps.length > 1 ? (state.sliceOpp === "ALL" ? cfg.opps : [state.sliceOpp]) : cfg.opps;
+
+  const cols = [];
+  for (const v of cfg.victories)
+    for (const f of cfg.fogs)
+      for (const h of visH)
+        for (const s of visS)
+          for (const o of visO)
+            cols.push({ v, f, h, s, o });
+
+  const rows = [];
+  for (const m of cfg.maps)
+    for (const a of cfg.ages)
+      rows.push({ m, a });
+
+  const tbl = document.getElementById("heatmapTable");
+  tbl.innerHTML = "";
+  const thead = document.createElement("thead");
+  const trH = document.createElement("tr");
+  const thC = document.createElement("th");
+  thC.className = "corner";
+  thC.textContent = cfg.ages.length > 1 ? "Map · Age" : "Map";
+  trH.appendChild(thC);
+
+  for (const ct of cols) {
+    const th = document.createElement("th");
+    const parts = [LABELS[ct.v], `Fog:${LABELS[ct.f]}`];
+    if (cfg.heroes.length > 1) parts.push(`H:${LABELS[ct.h]}`);
+    if (cfg.specials.length > 1) parts.push(`S:${LABELS[ct.s]}`);
+    if (cfg.opps.length > 1) parts.push(LABELS[ct.o]);
+    th.innerHTML = parts.join("<br/>");
+    trH.appendChild(th);
+  }
+  thead.appendChild(trH);
+  tbl.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  const unifP = 1 / N;
+  for (const rt of rows) {
+    const tr = document.createElement("tr");
+    const th = document.createElement("th");
+    th.className = "row-hdr";
+    const sz = MAP_SIZES[rt.m] ? ` (${MAP_SIZES[rt.m]})` : "";
+    th.textContent = cfg.ages.length > 1 ? `${rt.m}${sz} · ${LABELS[rt.a]}` : `${rt.m}${sz}`;
+    tr.appendChild(th);
+
+    for (const ct of cols) {
+      const k = cellKey(rt.m, ct.v, ct.f, rt.a, ct.h, ct.s, ct.o);
+      const c = state.cells[k];
+      const m = cellMetrics(c, cfg);
+      const p = probs.get(k);
+      const boost = p / unifP;
+      const untested = m.n === 0;
+
+      const td = document.createElement("td");
+      td.className = "cell" + (untested ? " untested" : "") + (state.batchCounts[k] ? " sampled-flash" : "");
+      td.style.background = state.viewMode === "prob" ? colorForBoost(boost) : colorForWr(m.wr, untested);
+
+      let html = "";
+      if (state.viewMode === "both") {
+        html = `<div class="cell-wr">${untested ? "—" : (m.wr * 100).toFixed(0) + "%"}</div>` +
+               `<div class="cell-prob">${(p * 100).toFixed(2)}% (${boost.toFixed(1)}×)</div>`;
+      } else if (state.viewMode === "prob") {
+        html = `<div class="cell-wr">${boost.toFixed(2)}×</div>` +
+               `<div class="cell-prob">${(p * 100).toFixed(2)}%</div>`;
+      } else {
+        html = `<div class="cell-wr">${untested ? "—" : (m.wr * 100).toFixed(0) + "%"}</div>` +
+               `<div class="cell-sub">${untested ? "n=0" : `${c.w}-${c.d}-${c.l}`}</div>`;
+      }
+      if (state.batchCounts[k]) html += `<span class="cell-batch-pill">+${state.batchCounts[k]}</span>`;
+      td.innerHTML = html;
+
+      td.addEventListener("mouseenter", ev => showTip(ev, c, m, p, boost));
+      td.addEventListener("mousemove", moveTip);
+      td.addEventListener("mouseleave", hideTip);
+      td.addEventListener("click", ev => {
+        if (ev.shiftKey) c.w += 2; else c.l += 2;
+        render();
+      });
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  tbl.appendChild(tbody);
+  renderMarginals(cells, probs, cfg);
+}
+
+function makeSliceSelect(labelTxt, opts, cur, onChange) {
+  const wrap = document.createElement("label");
+  wrap.style.cssText = "font-size:12px;color:#93a3c4;display:flex;align-items:center;gap:6px;";
+  wrap.textContent = labelTxt;
+  const sel = document.createElement("select");
+  for (const o of opts) {
+    const opt = document.createElement("option");
+    opt.value = o; opt.textContent = o === "ALL" ? "All" : LABELS[o];
+    if (o === cur) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  sel.addEventListener("change", () => onChange(sel.value));
+  wrap.appendChild(sel);
+  return wrap;
+}
+
+function renderMarginals(cells, probs, cfg) {
+  const container = document.getElementById("marginalsGrid");
+  container.innerHTML = "";
+  const specs = [
+    ["Maps (top 8)", "map", cfg.maps],
+    ["Victory Mode", "victory", cfg.victories],
+    ["Fog of War", "fog", cfg.fogs],
+    ["Starting Age", "age", cfg.ages],
+    ["Heroes", "heroes", cfg.heroes],
+    ["Civ Specials", "specials", cfg.specials],
+    ["Hard AI Opponent", "opp", cfg.opps],
+  ];
+  for (const [title, field, vals] of specs) {
+    if (vals.length <= 1) continue;
+    const shareMap = {}, wSum = {}, nSum = {};
+    for (const v of vals) { shareMap[v] = 0; wSum[v] = 0; nSum[v] = 0; }
+    for (const c of cells) {
+      shareMap[c[field]] += probs.get(c.key);
+      wSum[c[field]] += c.w;
+      nSum[c[field]] += c.w + c.d + c.l;
+    }
+    const sorted = [...vals].sort((a, b) => shareMap[b] - shareMap[a]).slice(0, 8);
+    const maxS = Math.max(...sorted.map(v => shareMap[v]), 0.01);
+    const card = document.createElement("div");
+    card.className = "marginal-card";
+    card.innerHTML = `<h3>${title}</h3>`;
+    for (const v of sorted) {
+      const sh = shareMap[v];
+      const obsWr = nSum[v] > 0 ? wSum[v] / nSum[v] : null;
+      const row = document.createElement("div");
+      row.className = "bar-row";
+      row.innerHTML = `
+        <div class="bar-top">
+          <span><strong>${LABELS[v] || v}</strong> <span style="color:#93a3c4">(${obsWr != null ? "WR " + (obsWr*100).toFixed(0) + "%" : "untested"})</span></span>
+          <span>${(sh*100).toFixed(1)}% · ${Math.round(sh*192)}/192</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${(sh/maxS*100).toFixed(1)}%; background:${colorForWr(obsWr ?? 0.5, obsWr == null)}"></div>
+        </div>`;
+      card.appendChild(row);
+    }
+    container.appendChild(card);
+  }
+}
+
+const tip = document.getElementById("tooltip");
+function showTip(ev, c, m, p, boost) {
+  tip.style.display = "block";
+  tip.innerHTML = `
+    <strong style="color:#60a5fa">${c.map} · ${LABELS[c.victory]} · Fog:${LABELS[c.fog]}</strong><br/>
+    Age: <strong>${LABELS[c.age]}</strong> | Heroes: <strong>${LABELS[c.heroes]}</strong> | Specials: <strong>${LABELS[c.specials]}</strong><br/>
+    Opponent: <strong>${LABELS[c.opp]} (Hard)</strong>
+    <hr style="border:0;border-top:1px solid #263354;margin:6px 0"/>
+    Observed W-D-L: <strong>${c.w}-${c.d}-${c.l}</strong> (n=${m.n})<br/>
+    Smoothed WR / Draw / Loss: <strong>${(m.wr*100).toFixed(1)}%</strong> / ${(m.dr*100).toFixed(1)}% / ${(m.lr*100).toFixed(1)}%<br/>
+    Sample Prob: <strong>${(p*100).toFixed(3)}%</strong> (<strong>${boost.toFixed(2)}×</strong> vs uniform)<br/>
+    Expected in 192 envs: <strong>${(p*192).toFixed(2)}</strong>
+  `;
+  moveTip(ev);
+}
+function moveTip(ev) {
+  const pad = 14;
+  let x = ev.clientX + pad, y = ev.clientY + pad;
+  if (x + 295 > window.innerWidth) x = ev.clientX - 300;
+  if (y + 185 > window.innerHeight) y = ev.clientY - 190;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+function drawBatch(nGames = 192) {
+  const cfg = getConfig();
+  const cells = ensureCells(cfg);
+  const probs = computeWeights(cells, cfg);
+  const cdf = [];
+  let acc = 0;
+  for (const c of cells) { acc += probs.get(c.key); cdf.push([acc, c.key]); }
+  state.batchCounts = {};
+  for (let i = 0; i < nGames; i++) {
+    const r = Math.random() * acc;
+    let lo = 0, hi = cdf.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cdf[mid][0] < r) lo = mid + 1; else hi = mid; }
+    state.batchCounts[cdf[lo][1]] = (state.batchCounts[cdf[lo][1]] || 0) + 1;
+  }
+  render();
+}
+
+async function tryFetchLive() {
+  try {
+    const resp = await fetch("./condition_grid_data.json?t=" + Date.now(), { cache: "no-store" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const data = await resp.json();
+    loadPayload(data, "condition_grid_data.json");
+  } catch (e) {
+    // Silent fallback when opened via file:// or JSON not generated yet
+    render();
+  }
+}
+
+// File picker & drag-drop
+const dz = document.getElementById("dropzone");
+const fi = document.getElementById("fileInput");
+dz.addEventListener("click", () => fi.click());
+fi.addEventListener("change", () => { if (fi.files[0]) readFile(fi.files[0]); });
+dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("dragover"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+dz.addEventListener("drop", e => {
+  e.preventDefault(); dz.classList.remove("dragover");
+  if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]);
+});
+function readFile(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    try { loadPayload(JSON.parse(r.result), file.name); }
+    catch (err) { alert("Invalid JSON: " + err.message); }
+  };
+  r.readAsText(file);
+}
+
+for (const id of ["mapPoolSel","axVictory","axFog","axAge","axHeroes","axSpecials","axOpp","samplerTypeSel","metricSel","betaSlider","epsSlider","capSlider","priorSlider"]) {
+  document.getElementById(id).addEventListener("input", () => { state.batchCounts = {}; render(); });
+}
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.viewMode = btn.dataset.view;
+    render();
+  });
+});
+document.getElementById("drawBatchBtn").addEventListener("click", () => drawBatch(192));
+document.getElementById("clearBatchBtn").addEventListener("click", () => { state.batchCounts = {}; render(); });
+document.getElementById("fetchBtn").addEventListener("click", tryFetchLive);
+document.getElementById("demoBtn").addEventListener("click", loadMockDemo);
+document.getElementById("autoRefreshChk").addEventListener("change", ev => {
+  if (state.autoTimer) clearInterval(state.autoTimer);
+  state.autoTimer = ev.target.checked ? setInterval(tryFetchLive, 10000) : null;
+});
+
+tryFetchLive();
+</script>
+</body>
+</html>

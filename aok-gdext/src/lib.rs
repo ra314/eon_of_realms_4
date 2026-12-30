@@ -8,7 +8,6 @@ pub mod frontend;
 #[cfg(not(target_family = "wasm"))]
 pub mod online;
 pub mod replay;
-#[cfg(not(target_family = "wasm"))]
 pub mod rl;
 
 use aok_engine::data::map::MapFile;
@@ -373,10 +372,82 @@ impl GameEngine {
         gstr(json!({"events": [], "said": [], "log": [], "connected": []}))
     }
 
-    /// Starts the RL sidecar for the RL seats (ARCHITECTURE.md §14.14): `python` (the project's
-    /// .venv interpreter) runs `-m aokrl.serve` in `package_dir` (aok-rl/python). `seats_json`:
-    /// `[{"player", "model" (absolute path), "max_rounds", "obs_version", "score_globals",
-    /// "mode_globals"}]`. Returns `{"ok": bool, "error": String}`.
+    /// Starts pure-Rust zero-Python RL seats from `.v5bin` bytes loaded from Godot's `.pck`.
+    #[func]
+    fn rl_host_embedded(&mut self, model_bytes: PackedByteArray, seats_json: GString) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let specs: Vec<rl::RlSeatSpec> = match serde_json::from_str(&seats_json.to_string()) {
+                Ok(s) => s,
+                Err(e) => return err_json(&format!("RL seats: {e}")),
+            };
+            match f.host_rl_embedded(model_bytes.as_slice(), &specs) {
+                Ok(()) => gstr(json!({"ok": true, "error": null})),
+                Err(e) => err_json(&e),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (f, model_bytes, seats_json);
+            err_json("use rl_host_web on Web builds")
+        }
+    }
+
+    /// Starts pull-based external-eval RL seats (driven asynchronously by WebGPU `onnxruntime-web`).
+    #[func]
+    fn rl_host_web(&mut self, seats_json: GString) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        let specs: Vec<rl::RlSeatSpec> = match serde_json::from_str(&seats_json.to_string()) {
+            Ok(s) => s,
+            Err(e) => return err_json(&format!("RL seats: {e}")),
+        };
+        match f.host_rl_web(&specs) {
+            Ok(()) => gstr(json!({"ok": true, "error": null})),
+            Err(e) => err_json(&e),
+        }
+    }
+
+    /// Returns a packed binary batch needing WebGPU evaluation, or an empty `PackedByteArray`.
+    #[func]
+    fn rl_poll_eval_batch(&mut self) -> PackedByteArray {
+        let Some(f) = self.inner.as_mut() else {
+            return PackedByteArray::new();
+        };
+        let Some(rl) = f.rl.as_mut() else {
+            return PackedByteArray::new();
+        };
+        match rl.poll_external_batch_bytes() {
+            Some(bytes) => PackedByteArray::from(&bytes[..]),
+            None => PackedByteArray::new(),
+        }
+    }
+
+    /// Feeds WebGPU `(logits, values)` for `batch_id` back into the active RL search session.
+    #[func]
+    fn rl_submit_eval_result(
+        &mut self,
+        batch_id: i64,
+        logits: PackedFloat32Array,
+        values: PackedFloat32Array,
+    ) -> GString {
+        let Some(f) = self.inner.as_mut() else {
+            return err_json("no match");
+        };
+        let Some(rl) = f.rl.as_mut() else {
+            return err_json("no RL link");
+        };
+        match rl.submit_external_eval(batch_id as u64, logits.as_slice(), values.as_slice()) {
+            Ok(()) => gstr(json!({"ok": true, "error": null})),
+            Err(e) => err_json(&e),
+        }
+    }
+
+    /// Starts the legacy Python RL sidecar (`python -m aokrl.serve`) for `.pt` dev checkpoints.
     #[func]
     fn rl_host(&mut self, python: GString, package_dir: GString, seats_json: GString) -> GString {
         let Some(f) = self.inner.as_mut() else {
@@ -396,14 +467,13 @@ impl GameEngine {
         #[cfg(target_family = "wasm")]
         {
             let _ = (f, python, package_dir, seats_json);
-            err_json("RL seats need the desktop build")
+            err_json("RL Python sidecar needs the desktop build")
         }
     }
 
-    /// Stops the RL sidecar (leaving the match screen).
+    /// Stops the RL host (leaving the match screen).
     #[func]
     fn rl_stop(&mut self) {
-        #[cfg(not(target_family = "wasm"))]
         if let Some(f) = self.inner.as_mut() {
             f.rl = None;
         }

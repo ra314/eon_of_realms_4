@@ -76,6 +76,7 @@ fn step_dict(py: Python<'_>, step: Step, version: u8) -> PyResult<PyObject> {
     )?;
     d.set_item("reward", o.reward)?;
     d.set_item("expert", o.expert)?;
+    d.set_item("territory_phi", o.territory_phi)?;
     // `critic_full`: the true state for a critic that sees everything (never the policy).
     if let Some(cp) = o.critic_planes {
         let (h, w) = (cp.height, cp.width);
@@ -207,25 +208,51 @@ impl VecEnv {
     }
 
     /// Fast in-memory fork of `indices`, each cloned `k` times, with every seat set to Agent
-    /// for batched play-time turn search.
-    #[pyo3(signature = (indices, k, threads = None))]
+    /// for batched play-time turn search. Defaults to `fog_honest = true` so callers cannot
+    /// accidentally peek under Fog of War.
+    #[pyo3(signature = (indices, k, threads = None, fog_honest = true))]
     fn fork_for_search(
         &self,
         py: Python<'_>,
         indices: Vec<usize>,
         k: usize,
         threads: Option<usize>,
+        fog_honest: bool,
     ) -> PyResult<Self> {
         let threads =
             threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
         let inner = py
-            .allow_threads(|| self.inner.fork_for_search(&indices, k, threads))
+            .allow_threads(|| self.inner.fork_for_search(&indices, k, threads, fog_honest))
             .map_err(err)?;
         Ok(Self {
             inner,
             size: self.size,
             extras: self.extras,
             version: self.version,
+        })
+    }
+
+    /// Builds a `k`-branch search `VecEnv` from a `PolicySeat::export_search_state` bytes payload.
+    #[staticmethod]
+    #[pyo3(signature = (state_bytes, k, threads = None, fog_honest = true))]
+    fn from_search_state(
+        py: Python<'_>,
+        state_bytes: &[u8],
+        k: usize,
+        threads: Option<usize>,
+        fog_honest: bool,
+    ) -> PyResult<Self> {
+        let threads =
+            threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        let inner = py
+            .allow_threads(|| Inner::from_search_state_bytes(state_bytes, k, threads, fog_honest))
+            .map_err(err)?;
+        let e0 = inner.env(0).expect("at least one environment");
+        Ok(Self {
+            size: e0.obs_size(),
+            extras: e0.extras(),
+            version: e0.obs_version(),
+            inner,
         })
     }
 

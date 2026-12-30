@@ -112,6 +112,14 @@ fn main() -> Result<(), String> {
         score_globals: true,
         mode_globals: true,
         option_globals: entry["option_globals"].as_bool().unwrap_or(false),
+        search_k: entry["search_k"].as_u64().unwrap_or(0) as u32,
+        critic: entry["critic"]
+            .as_str()
+            .map(|c| root.join("Assets/rl_models").join(c).display().to_string()),
+        root_explore: entry["root_explore"].as_u64().map(|n| n as u32),
+        lookahead_rounds: entry["lookahead_rounds"].as_u64().map(|n| n as u32),
+        lookahead_rounds_fog: entry["lookahead_rounds_fog"].as_u64().map(|n| n as u32),
+        max_replans_per_turn: entry["max_replans_per_turn"].as_i64().map(|n| n as i32),
     };
     let python = root.join(".venv/bin/python").display().to_string();
     let package = root.join("aok-rl/python").display().to_string();

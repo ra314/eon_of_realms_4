@@ -789,6 +789,264 @@ class PolicyV3(nn.Module):
         return self.value(self.trunk(batch)[1]).squeeze(-1).float()
 
 
+class CausalMemoryBlock(nn.Module):
+    """Pre-Norm causal Transformer block for turn-level episodic memory (ROCm MATH SDPA safe)."""
+
+    def __init__(self, d: int = 256, heads: int = 4, ff: int = 512):
+        super().__init__()
+        self.heads = heads
+        self.d_head = d // heads
+        self.norm1 = nn.LayerNorm(d)
+        self.qkv = nn.Linear(d, 3 * d)
+        self.proj = nn.Linear(d, d)
+        self.norm2 = nn.LayerNorm(d)
+        self.ff = nn.Sequential(nn.Linear(d, ff), nn.GELU(), nn.Linear(ff, d))
+
+    def forward(self, x: torch.Tensor, allow: torch.Tensor) -> torch.Tensor:
+        # x: [B, S, D], allow: [B, 1, S, S] bool (True = attend)
+        B, S, D = x.shape
+        u = self.norm1(x)
+        qkv = self.qkv(u).view(B, S, 3, self.heads, self.d_head)
+        q, k, v = qkv[:, :, 0].transpose(1, 2), qkv[:, :, 1].transpose(1, 2), qkv[:, :, 2].transpose(1, 2)
+        with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
+            attn = F.scaled_dot_product_attention(q, k, v, attn_mask=allow)
+        attn = attn.transpose(1, 2).reshape(B, S, D)
+        x = x + self.proj(attn)
+        x = x + self.ff(self.norm2(x))
+        return x
+
+
+class PolicyV4(nn.Module):
+    """Wider multi-scale U-Net pyramid + global spatial Transformer + 2-layer Turn-Level Causal
+    Memory Transformer + hierarchical action-type pointer head (~4.08M params, scratch7).
+
+    - Spatial CNN pyramid (`channels=96`) + quarter-res spatial Transformer (`d=192, 3L, 6H`)
+      + state/action heads (`hidden=384, action_hidden=192`).
+    - Turn-Level Memory (`2L, 4H, d=256, M=32` turns): every decision attends causally over
+      the last `M=32` fog-honest turn summaries (`batch["mem_hist"]`, `batch["mem_len"]`) and
+      fuses the readout residually into `state`.
+    - Supports actively training its own fog-honest `value` head alongside a separate omniscient
+      critic (`--critic-full --critic-replay 4`) for calibrated Fog-On K=8 search.
+    """
+
+    def __init__(
+        self,
+        spec: dict[str, Any],
+        channels: int = 96,
+        enc0_blocks: int = 1,
+        d_coarse: int = 192,
+        coarse_layers: int = 3,
+        heads: int = 6,
+        hidden: int = 384,
+        action_hidden: int = 192,
+        mem_dim: int = 256,
+        mem_layers: int = 2,
+        mem_heads: int = 4,
+        mem_len: int = 32,
+        mem_in_dim: int = 256,
+    ):
+        super().__init__()
+        self.spec = spec
+        self.hparams = dict(
+            arch="v4",
+            channels=channels,
+            enc0_blocks=enc0_blocks,
+            d_coarse=d_coarse,
+            coarse_layers=coarse_layers,
+            heads=heads,
+            hidden=hidden,
+            action_hidden=action_hidden,
+            mem_dim=mem_dim,
+            mem_layers=mem_layers,
+            mem_heads=mem_heads,
+            mem_len=mem_len,
+            mem_in_dim=mem_in_dim,
+        )
+        self.mem_dim = mem_dim
+        self.mem_len = mem_len
+        self.mem_in_dim = mem_in_dim
+
+        vocab = dict(spec["cat_planes"])
+        table = torch.tensor(spec["unit_table"], dtype=torch.float32)
+        self.register_buffer("unit_table", table, persistent=False)
+        self.terrain = nn.Embedding(vocab["terrain"], 8)
+        self.unit_kind = nn.Embedding(vocab["unit_kind"], 16)
+        self.unit_proj = nn.Linear(table.shape[1], 16)
+        self.building_kind = nn.Embedding(vocab["building_kind"], 8)
+        self.map_object = nn.Embedding(vocab["map_object"], 4)
+        in_ch = 8 + 16 + 8 + 4 + len(spec["num_planes"]) + 2
+        c = channels
+        self.tile = nn.Sequential(nn.Linear(in_ch, 2 * c), nn.SiLU(), nn.Linear(2 * c, c))
+        g = spec["globals"]
+        self.glob = nn.Sequential(nn.Linear(g, hidden), nn.SiLU(), nn.Linear(hidden, hidden), nn.SiLU())
+        self.glob_bias = nn.Linear(hidden, c)
+
+        # Pyramid encoder: 1× -> 1/2× -> 1/4×
+        self.enc0 = nn.ModuleList(PyramidBlock(c) for _ in range(enc0_blocks))
+        self.down1 = nn.Conv2d(c, c, 3, stride=2, padding=1)
+        self.enc1 = PyramidBlock(c)
+        self.down2 = nn.Conv2d(c, c, 3, stride=2, padding=1)
+
+        # Quarter-res global spatial Transformer
+        self.to_coarse = nn.Linear(c, d_coarse)
+        self.glob_token = nn.Linear(hidden, d_coarse)
+        self.pos_proj = nn.Linear(16, d_coarse)
+        layer = nn.TransformerEncoderLayer(
+            d_coarse, heads, 2 * d_coarse, dropout=0.0, activation="gelu",
+            batch_first=True, norm_first=True,
+        )
+        self.coarse_tf = nn.TransformerEncoder(
+            layer, coarse_layers, norm=nn.LayerNorm(d_coarse), enable_nested_tensor=False,
+        )
+        self.from_coarse = nn.Linear(d_coarse, c)
+
+        # Pyramid decoder: 1/4× -> 1/2× -> 1×
+        self.dec1 = PyramidBlock(c)
+        self.dec0 = PyramidBlock(c)
+        self.final_norm = TileRMSNorm(c)
+
+        # Base state + Turn-Level Causal Memory Transformer
+        self.state = nn.Sequential(nn.Linear(3 * c + d_coarse + hidden, hidden), nn.SiLU())
+        self.mem_in = nn.Sequential(nn.Linear(mem_in_dim, mem_dim), nn.LayerNorm(mem_dim))
+        self.mem_cur = nn.Sequential(nn.Linear(hidden, mem_dim), nn.LayerNorm(mem_dim))
+        self.mem_pos = nn.Parameter(torch.randn(mem_len + 1, mem_dim) * 0.02)
+        self.mem_blocks = nn.ModuleList(
+            CausalMemoryBlock(mem_dim, mem_heads, 2 * mem_dim) for _ in range(mem_layers)
+        )
+        self.mem_norm = nn.LayerNorm(mem_dim)
+        self.mem_fuse = nn.Linear(mem_dim, hidden)
+        nn.init.normal_(self.mem_fuse.weight, std=0.02)
+        nn.init.zeros_(self.mem_fuse.bias)
+        self.register_buffer(
+            "_mem_causal",
+            torch.tril(torch.ones(mem_len + 1, mem_len + 1, dtype=torch.bool)),
+            persistent=False,
+        )
+        self.register_buffer(
+            "_mem_eye",
+            torch.eye(mem_len + 1, dtype=torch.bool).unsqueeze(0),
+            persistent=False,
+        )
+
+        # Fog-honest value head
+        self.value = nn.Sequential(nn.Linear(hidden, hidden), nn.SiLU(), nn.Linear(hidden, 1))
+
+        # Hierarchical action scorer with bilinear actor-target gating
+        h = action_hidden
+        self.n_types = spec["action_types"]
+        self.actor_tile = nn.Linear(c, h)
+        self.target_tile = nn.Linear(c, h)
+        self.pair_proj = nn.Linear(h, h)
+        self.no_actor = nn.Parameter(torch.zeros(h))
+        self.no_target = nn.Parameter(torch.zeros(h))
+        self.type_embed = nn.Embedding(self.n_types, h)
+        self.item_embed = nn.Embedding(spec["action_items"], h)
+        self.item_unit = nn.Linear(16, h)
+        self.action_floats = nn.Linear(spec["action_floats"] + 3, h)
+        self.action_state = nn.Linear(hidden, h)
+        self.act = nn.Sequential(nn.SiLU(), nn.Linear(h, h), nn.SiLU(), nn.Linear(h, 2))
+        self.state_type = nn.Linear(hidden, self.n_types)
+        self._balanced_ent: torch.Tensor | None = None
+        self._item_ent: torch.Tensor | None = None
+        self._item_ent_mask: torch.Tensor | None = None
+        self._item_ent_by_type: dict[int, tuple[torch.Tensor, torch.Tensor]] | None = None
+
+    kind_vectors = PolicyV2.kind_vectors
+    _score = PolicyV3._score
+
+    def _attend_memory(self, s_base: torch.Tensor, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        B = s_base.shape[0]
+        dev = s_base.device
+        M = self.mem_len
+        mem_hist = batch.get("mem_hist")
+        mem_len = batch.get("mem_len")
+        if mem_hist is None or mem_len is None:
+            hist_tok = torch.zeros(B, M, self.mem_dim, device=dev, dtype=s_base.dtype)
+            hist_valid = torch.zeros(B, M, device=dev, dtype=torch.bool)
+        else:
+            mh = mem_hist.to(device=dev, dtype=s_base.dtype)
+            if mh.shape[1] != M:
+                if mh.shape[1] > M:
+                    mh = mh[:, -M:, :]
+                else:
+                    pad = torch.zeros(B, M - mh.shape[1], mh.shape[2], device=dev, dtype=s_base.dtype)
+                    mh = torch.cat([pad, mh], dim=1)
+            hist_tok = self.mem_in(mh)
+            ml = mem_len.to(device=dev).long().clamp(0, M)
+            idx = torch.arange(M, device=dev)[None, :]
+            hist_valid = idx >= (M - ml[:, None])
+        cur_tok = self.mem_cur(s_base).unsqueeze(1)  # [B, 1, mem_dim]
+        tok = torch.cat([hist_tok, cur_tok], dim=1) + self.mem_pos.to(s_base.dtype).unsqueeze(0)
+        valid = torch.cat([hist_valid, torch.ones(B, 1, device=dev, dtype=torch.bool)], dim=1)  # [B, M+1]
+        allow = (self._mem_causal.unsqueeze(0) & valid.unsqueeze(1)) | ((~valid).unsqueeze(2) & self._mem_eye)
+        allow_4d = allow.unsqueeze(1)  # [B, 1, S, S]
+        for blk in self.mem_blocks:
+            tok = blk(tok, allow_4d)
+        readout = self.mem_norm(tok[:, -1])
+        return s_base + self.mem_fuse(readout).to(s_base.dtype)
+
+    def trunk(self, batch: dict[str, torch.Tensor]):
+        cat, num = batch["cat"].long(), batch["num"].float() / 255.0
+        B, _, H, W = num.shape
+        dev = num.device
+        mask0 = num[:, :1]  # on_map
+        area0 = mask0.sum((1, 2, 3)).clamp(min=1.0)
+        hw = batch["hw"].float()
+        ys = (torch.arange(H, device=dev).float() + 0.5)[None, :, None] / hw[:, 0, None, None]
+        xs = (torch.arange(W, device=dev).float() + 0.5)[None, None, :] / hw[:, 1, None, None]
+        kinds = self.kind_vectors()
+        x = torch.cat([
+            self.terrain(cat[:, 0]), F.embedding(cat[:, 1], kinds), self.building_kind(cat[:, 2]),
+            self.map_object(cat[:, 3]), num.permute(0, 2, 3, 1),
+            ys.expand(B, H, W)[..., None], xs.expand(B, H, W)[..., None],
+        ], dim=-1)
+        g = self.glob(symlog(batch["globals"]))
+        x0 = (self.tile(x) + self.glob_bias(g)[:, None, None, :]).permute(0, 3, 1, 2) * mask0
+        for blk in self.enc0:
+            x0 = blk(x0, mask0)
+
+        mask1 = F.max_pool2d(mask0, 2, ceil_mode=True)
+        x1 = self.enc1(self.down1(x0) * mask1, mask1)
+
+        mask2 = F.max_pool2d(mask1, 2, ceil_mode=True)
+        x2 = self.down2(x1) * mask2
+        _, C, H2, W2 = x2.shape
+        yi = torch.arange(H2, device=dev).float()[None, :, None].expand(B, H2, W2)
+        xi = torch.arange(W2, device=dev).float()[None, None, :].expand(B, H2, W2)
+        freqs = (2 ** torch.arange(4, device=dev).float()) * (2 * math.pi / 16.0)
+        ang = torch.cat([yi[..., None] * freqs, xi[..., None] * freqs], dim=-1)
+        pos = torch.cat([torch.sin(ang), torch.cos(ang)], dim=-1).reshape(B, H2 * W2, 16)
+
+        tok = self.to_coarse(x2.permute(0, 2, 3, 1).reshape(B, H2 * W2, C)) + self.pos_proj(pos)
+        gtok = self.glob_token(g)[:, None, :].to(tok.dtype)
+        tokens = torch.cat([gtok, tok], dim=1)
+        valid = torch.cat([torch.ones(B, 1, dtype=torch.bool, device=dev), mask2.flatten(1) > 0], dim=1)
+        with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
+            y = self.coarse_tf(tokens, src_key_padding_mask=~valid)
+        y_glob = y[:, 0]
+        y_map = self.from_coarse(y[:, 1:]).transpose(1, 2).reshape(B, C, H2, W2) * mask2
+
+        u1 = F.interpolate(y_map, size=x1.shape[-2:], mode="bilinear", align_corners=False)
+        d1 = self.dec1((x1 + u1) * mask1, mask1)
+        u0 = F.interpolate(d1, size=(H, W), mode="bilinear", align_corners=False)
+        d0 = self.dec0((x0 + u0) * mask0, mask0)
+        h = F.silu(self.final_norm(d0, mask0))
+
+        pooled = masked_pool(h, mask0, area0).to(g.dtype)
+        s_base = self.state(torch.cat([pooled, y_glob.to(g.dtype), g], dim=1))
+        s = self._attend_memory(s_base, batch)
+        return h, s, kinds, B, H, W
+
+    def forward(self, batch: dict[str, torch.Tensor]):
+        """Returns (logits [B, A] float32 with -inf past each observation's actions, value [B])."""
+        h, s, kinds, B, H, W = self.trunk(batch)
+        value = self.value(s).squeeze(-1).float()
+        return self._score(batch, h.float(), s.float(), kinds.float(), B, H, W), value
+
+    def state_value(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        return self.value(self.trunk(batch)[1]).squeeze(-1).float()
+
+
 def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
     """Stacks observation dicts into a batch; the actions of all observations go in one list.
     Boards of different sizes (version 2) are padded to the largest, with zeros (off the map)."""
@@ -807,7 +1065,7 @@ def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
             h, w = o["cat"].shape[1:]
             cat[k, :, :h, :w] = o["cat"]
             num[k, :, :h, :w] = o["num"]
-    return {
+    out = {
         "cat": t(cat),
         "num": t(num),
         "hw": t(hw),
@@ -818,12 +1076,65 @@ def collate(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
         "action_slot": t(slot),
         "max_actions": max(counts),
     }
+    if any("mem_hist" in o for o in obs):
+        ref = next(o["mem_hist"] for o in obs if "mem_hist" in o)
+        m_shape = ref.shape
+        mh = np.zeros((len(obs), *m_shape), dtype=np.float16)
+        ml = np.zeros(len(obs), dtype=np.int64)
+        for k, o in enumerate(obs):
+            if "mem_hist" in o:
+                mh[k] = o["mem_hist"]
+                ml[k] = int(o.get("mem_len", 0))
+        out["mem_hist"] = t(mh)
+        out["mem_len"] = t(ml)
+    return out
+
+
+def collate_state(obs: list[dict[str, Any]], device) -> dict[str, torch.Tensor]:
+    """Like `collate`, but omits action tensors (for `state_value` / critic replay)."""
+    t = lambda x: torch.from_numpy(np.ascontiguousarray(x)).to(device, non_blocking=True)
+    hw = np.array([o["cat"].shape[1:] for o in obs], np.int64)
+    H, W = hw.max(0)
+    if (hw == (H, W)).all():
+        cat, num = np.stack([o["cat"] for o in obs]), np.stack([o["num"] for o in obs])
+    else:
+        cat = np.zeros((len(obs), obs[0]["cat"].shape[0], H, W), np.uint8)
+        num = np.zeros((len(obs), obs[0]["num"].shape[0], H, W), np.uint8)
+        for k, o in enumerate(obs):
+            h, w = o["cat"].shape[1:]
+            cat[k, :, :h, :w] = o["cat"]
+            num[k, :, :h, :w] = o["num"]
+    out = {
+        "cat": t(cat),
+        "num": t(num),
+        "hw": t(hw),
+        "globals": t(np.stack([o["globals"] for o in obs])),
+    }
+    if any("mem_hist" in o for o in obs):
+        ref = next(o["mem_hist"] for o in obs if "mem_hist" in o)
+        m_shape = ref.shape
+        mh = np.zeros((len(obs), *m_shape), dtype=np.float16)
+        ml = np.zeros(len(obs), dtype=np.int64)
+        for k, o in enumerate(obs):
+            if "mem_hist" in o:
+                mh[k] = o["mem_hist"]
+                ml[k] = int(o.get("mem_len", 0))
+        out["mem_hist"] = t(mh)
+        out["mem_len"] = t(ml)
+    return out
 
 
 def build(spec: dict[str, Any], **hparams) -> nn.Module:
     """The network for `spec`'s observation version: `PolicyV2` for version 2, else `Policy`;
-    `arch="et"` the entity transformer `PolicyET`; `arch="v3"` the pyramid transformer `PolicyV3`."""
+    `arch="et"` the entity transformer `PolicyET`; `arch="v3"` the pyramid transformer `PolicyV3`;
+    `arch="v4"` the wider + turn-memory pyramid transformer `PolicyV4`;
+    `arch="v5"` the lean residual CNN + hierarchical head `PolicyV5`."""
     arch = hparams.pop("arch", "v2" if spec.get("version", 1) >= 2 else "v1")
+    if arch == "v5":
+        from .policy_v5 import PolicyV5
+        return PolicyV5(spec, **hparams)
+    if arch == "v4":
+        return PolicyV4(spec, **hparams)
     if arch == "v3":
         return PolicyV3(spec, **hparams)
     if arch == "et":
@@ -894,11 +1205,15 @@ def autocast(device) -> torch.autocast:
 
 
 @torch.no_grad()
-def act(model: nn.Module, obs: list[dict[str, Any]], device, greedy: bool = False):
+def act(model: nn.Module, obs: list[dict[str, Any]], device, greedy: bool = False,
+        item_prior_floor: float = 0.0):
     """Samples (or takes the best) action for each observation; returns actions, log-probs,
-    values (numpy)."""
+    values (numpy). When `item_prior_floor > 0` and not greedy, mixes that fraction of uniform
+    probability over distinct legal items *within* Build(5), Train(9), and Research(12) while
+    preserving P(type) exactly so no building/unit/tech prior collapses to 0 during rollouts."""
+    batch = collate(obs, device)
     with autocast(device):
-        logits, value = model(collate(obs, device))
+        logits, value = model(batch)
     logits, value = logits.float(), value.float()
     # A row whose fp16 trunk overflowed (NaN scores; scratch1 u2690, a no-norm trunk whose
     # activations reached 65,504) is recomputed in float32.
@@ -909,5 +1224,35 @@ def act(model: nn.Module, obs: list[dict[str, Any]], device, greedy: bool = Fals
         logits[bad, :l32.shape[1]], value[bad] = l32.float(), v32.float()
         act.fp32_rows = getattr(act, "fp32_rows", 0) + len(bad)
     dist = torch.distributions.Categorical(logits=logits)
-    action = logits.argmax(-1) if greedy else dist.sample()
+    if item_prior_floor > 0.0 and not greedy:
+        probs = torch.softmax(logits, dim=-1)
+        ai = batch["action_ints"].long()
+        owner, slot = batch["action_owner"], batch["action_slot"]
+        atype, item = ai[:, 0], ai[:, 1]
+        B = probs.shape[0]
+        I = model.spec["action_items"]
+        p_flat = probs[owner, slot]
+        q_flat = p_flat.clone()
+        for t in (5, 9, 12):  # BuildBuilding, TrainUnit, StartResearch
+            m = atype == t
+            if not m.any():
+                continue
+            ow, it, pf = owner[m], item[m], p_flat[m]
+            p_type = torch.zeros(B, device=logits.device).scatter_add_(0, ow, pf)
+            key = ow * I + it
+            cnt_item = torch.zeros(B * I, device=logits.device).scatter_add_(0, key, torch.ones_like(pf))
+            p_item = torch.zeros(B * I, device=logits.device).scatter_add_(0, key, pf)
+            n_items = (cnt_item.view(B, I) > 0).sum(dim=-1).float()
+            p_it_val = p_item[key]
+            c_it_val = cnt_item[key].clamp(min=1.0)
+            within = torch.where(p_it_val > 1e-12, pf / p_it_val.clamp(min=1e-12), 1.0 / c_it_val)
+            u_act = (p_type[ow] / n_items[ow].clamp(min=1.0)) * within
+            has_multi = n_items[ow] > 1.5
+            q_flat[m] = torch.where(has_multi, (1.0 - item_prior_floor) * pf + item_prior_floor * u_act, pf)
+        q_probs = torch.zeros_like(probs)
+        q_probs[owner, slot] = q_flat.clamp(min=0.0)
+        q_probs = q_probs / q_probs.sum(dim=-1, keepdim=True).clamp(min=1e-12)
+        action = torch.multinomial(q_probs, 1).squeeze(-1)
+    else:
+        action = logits.argmax(-1) if greedy else dist.sample()
     return (action.cpu().numpy(), dist.log_prob(action).cpu().numpy(), value.cpu().numpy())

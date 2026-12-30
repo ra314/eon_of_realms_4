@@ -315,8 +315,12 @@ jobs:
           touch build/.gdignore
           ~/godot/godot --headless --path . --import
           ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          cp frontend/web/rl_webgpu.js build/web/rl_webgpu.js
+          cp Assets/rl_models/archipelago_v5.onnx build/web/archipelago_v5.onnx
           test -f build/web/index.pck
           test -f build/web/aok_gdext.wasm
+          test -f build/web/rl_webgpu.js
+          test -f build/web/archipelago_v5.onnx
           cd build/web
           zip -qr ../Eon-of-Realms-web.zip .
 

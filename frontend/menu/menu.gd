@@ -575,7 +575,7 @@ func _add_rl_models(controller: OptionButton, seat: int) -> void:
 		var rated := "this map's benchmark" if Session.rl_models[m].has("map") \
 			else "full 1v1 games on the original maps"
 		controller.set_item_tooltip(k, LibraryView.wrap_text(
-			"A trained network plays this seat. Its Elo is on %s against the scripted AIs (Ave on AI Hard is 1500). Needs the project's Python environment (.venv) and plays on the GPU." % rated))
+			"A bundled neural network plays this seat (native multi-threaded Rust on desktop, WebGPU in the browser). Its Elo is on %s against the scripted AIs (Ave on AI Hard is 1500)." % rated))
 
 
 ## Whether controller item `k` is the scripted AI (not a person, Claude or a checkpoint).

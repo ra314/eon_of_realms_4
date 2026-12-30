@@ -893,3 +893,357 @@ fn a_queued_start_replays_a_position_after_the_episode_ends() {
     );
     assert_eq!(v.env(0).unwrap().state().unwrap().round_number, round);
 }
+
+/// Wait commands are filtered out of RL observations (`EndTurn` already ends idle units' turns).
+#[test]
+fn wait_is_never_offered_as_an_action() {
+    let c = config(&["agent", "agent"], 6);
+    let mut e = env(&c);
+    let mut o = e.reset(19).unwrap();
+    for _ in 0..30 {
+        for k in 0..o.num_actions {
+            assert_ne!(
+                o.action_ints[k * ACTION_INTS],
+                19,
+                "Command::Wait must not appear in legal actions"
+            );
+            assert!(!matches!(e.command(k), Some(Command::Wait { .. })));
+        }
+        let end_turn = (o.num_actions - 1) as i64;
+        o = e.step(end_turn).unwrap();
+        if o.done {
+            break;
+        }
+    }
+}
+
+/// A snapshot replays identically even after adaptive marginal sampling weights change.
+#[test]
+fn snapshot_replays_across_changed_marginal_weights() {
+    let mut c1 = config(&["agent", "agent"], 40);
+    c1.maps = vec!["high_pass".into(), "archipelago_small".into()];
+    c1.map_weights = vec![0.8, 0.2];
+    c1.age = "dark,feudal,castle,imperial".into();
+    c1.age_weights = vec![0.7, 0.1, 0.1, 0.1];
+    c1.victory = "conquest,wonder,time_limit".into();
+    c1.victory_weights = vec![0.7, 0.2, 0.1];
+    c1.fog_of_war = "random".into();
+    c1.fog_prob = Some(0.9);
+    c1.blackmap = "off".into();
+    c1.random_options = "heroes,specials".into();
+    c1.heroes_prob = Some(0.9);
+    c1.specials_prob = Some(0.1);
+
+    let mut e1 = env(&c1);
+    let mut o = e1.reset(77).unwrap();
+    for _ in 0..10 {
+        let a = (o.num_actions - 1) as i64;
+        o = e1.step(a).unwrap();
+    }
+    let snap = e1.snapshot().expect("episode in progress");
+
+    // Flip every single marginal weight aggressively and replay the snapshot.
+    let mut c2 = c1.clone();
+    c2.map_weights = vec![0.1, 0.9];
+    c2.age_weights = vec![0.05, 0.05, 0.1, 0.8];
+    c2.victory_weights = vec![0.05, 0.15, 0.8];
+    c2.fog_prob = Some(0.05);
+    c2.heroes_prob = Some(0.05);
+    c2.specials_prob = Some(0.95);
+    let mut e2 = env(&c2);
+    let o2 = e2.replay(&snap).expect("replay must succeed despite weight change");
+    assert_eq!(o2.seat, o.seat);
+    assert_eq!(e2.snapshot().unwrap().check, snap.check);
+}
+
+/// Uncapped Conquest plays past `max_rounds` and ends via territory-coverage deadlock when fixed.
+#[test]
+fn uncapped_conquest_triggers_territory_deadlock_past_max_rounds() {
+    let mut c = config(&["agent", "agent"], 40);
+    c.maps = vec!["high_pass".into()];
+    c.victory = "conquest".into();
+    c.uncapped_modes = true;
+    c.deadlock_rounds = 15;
+    c.expert = None;
+    let mut e = env(&c);
+    let mut o = e.reset(123).unwrap();
+    while !o.done {
+        // Both sides immediately EndTurn: territory stays fixed -> deadlock at round 80 + 15 = 95!
+        let end_turn = (o.num_actions - 1) as i64;
+        o = e.step(end_turn).unwrap();
+    }
+    let out = o.outcome.unwrap();
+    assert_eq!(out.winner, None, "deadlock must end as a draw");
+    assert!(
+        out.rounds > 40 && out.rounds <= 100,
+        "expected uncapped deadlock around round 95, got {}",
+        out.rounds
+    );
+}
+
+/// Fog-honest search cloning strips all hidden enemy state (units, buildings, resources, techs,
+/// pending research, age, wonder timers, enemy visibility, PRNG) and disables `critic_full`:
+/// mutating hidden enemy state in Fog yields a bit-for-bit identical search clone and rollout
+/// observations, and round rollover does not falsely eliminate enemies hidden in fog.
+#[test]
+fn fog_honest_search_clone_has_zero_leakage() {
+    use aok_engine::data::building::BuildingKind;
+    use aok_engine::data::{AgeSet, ResourceCost, TechId, UnitKind};
+    use aok_engine::state::{
+        BuildingInstance, PendingKind, PendingResearch, UnitInstance, WonderTimer,
+    };
+
+    let mut c = config(&["agent", "ai:ave:hard"], 60);
+    c.maps = vec!["arabia".into()];
+    c.fog_of_war = "on".into();
+    c.blackmap = "on".into();
+    c.obs_version = 2;
+    c.critic_full = true;
+    c.score_globals = true;
+    c.mode_globals = true;
+    c.option_globals = true;
+    c.shuffle_seats = false;
+    c.expert = None;
+
+    let mut e = env(&c);
+    let o0 = e.reset(42).unwrap();
+    let me = PlayerId(o0.seat);
+    let enemy = PlayerId(1 - o0.seat);
+
+    let mut c1 = e.clone_for_search(true).unwrap();
+    assert!(!c1.critic_full(), "fog-honest clone must disable critic_full");
+    assert_ne!(
+        c1.state().unwrap().prng,
+        e.state().unwrap().prng,
+        "fog-honest clone must reseed PRNG"
+    );
+    // On arabia turn 1, enemy is completely in fog -> zero enemy units/buildings in belief clone.
+    assert!(
+        c1.state().unwrap().units.values().all(|u| u.owner == me),
+        "hidden enemy units must be stripped"
+    );
+    assert!(
+        c1.state()
+            .unwrap()
+            .buildings
+            .values()
+            .all(|b| b.owner == me),
+        "un-scouted enemy buildings must be stripped"
+    );
+    assert_eq!(c1.state().unwrap().player(enemy).food, 0);
+    assert_eq!(c1.state().unwrap().player(enemy).gold, 0);
+    assert!(c1.state().unwrap().player(enemy).pending_research.is_none());
+    assert!(c1.state().unwrap().wonder_timers.is_empty());
+
+    // Heavily mutate hidden enemy state in the real environment (units, buildings, wonder timer,
+    // resources, age, techs including Spies, pending research, enemy visibility, PRNG).
+    {
+        let st = e.state_mut().unwrap();
+        let my_team = st.team_of(me);
+        let enemy_team = st.team_of(enemy);
+        let my_vis = st.visibility[&my_team].clone();
+        // Find a hidden tile (not visible to `me`) without a unit or building.
+        let hidden_tile = (0..st.map.height)
+            .flat_map(|y| (0..st.map.width).map(move |x| aok_engine::data::map::TilePos::new(x, y)))
+            .find(|&p| {
+                my_vis.get(&st.map, p) != VisibilityState::Visible
+                    && !st.map.units.contains_key(&p)
+                    && !st.map.buildings.contains_key(&p)
+            })
+            .expect("a hidden tile on arabia");
+
+        // Spawn a hidden enemy Knight and a hidden enemy Wonder + WonderTimer.
+        let uid = st.alloc_unit_id();
+        st.units.insert(
+            uid,
+            UnitInstance {
+                id: uid,
+                kind: UnitKind::Knights,
+                owner: enemy,
+                hp: 100,
+                pos: Some(hidden_tile),
+                age_bits: AgeSet::EMPTY,
+                battles_entered: 0,
+                has_moved: false,
+                has_acted: false,
+                move_points: 8,
+                is_newly_trained: false,
+                carried_relic: false,
+                transport_passengers: Vec::new(),
+                embarked_in: None,
+                stat_mod: None,
+            },
+        );
+        st.map.units.insert(hidden_tile, uid);
+
+        let bid = st.alloc_building_id();
+        st.buildings.insert(
+            bid,
+            BuildingInstance {
+                id: bid,
+                kind: BuildingKind::Wonder,
+                owner: enemy,
+                pos: hidden_tile,
+                hp: 100,
+                is_complete: true,
+                is_active: true,
+                anchor_id: None,
+                wall_level: 0,
+                has_relic: false,
+                has_fired: false,
+                placed_this_turn: false,
+                market_offer: None,
+                idle: false,
+            },
+        );
+        st.map.buildings.insert(hidden_tile, bid);
+        st.wonder_timers.insert(
+            enemy,
+            WonderTimer {
+                owner: enemy,
+                building_id: bid,
+                rounds_required: 15,
+                rounds_elapsed: 10,
+            },
+        );
+
+        let q = &mut st.players[enemy.index()];
+        q.food = 99_999;
+        q.gold = 88_888;
+        q.age = Age::Imperial;
+        q.researched_techs.insert(TechId::Spies);
+        q.researched_techs.insert(TechId::Loom);
+        q.pending_research = Some(PendingResearch {
+            kind: PendingKind::AgeAdvance,
+            ready_after: st.round_number,
+            paid: ResourceCost {
+                food: 500,
+                gold: 500,
+            },
+        });
+        q.damage_to_units = 777;
+        q.ruins_explored = 4;
+
+        // Mutate enemy team's visibility map and game PRNG.
+        if let Some(ev) = st.visibility.get_mut(&enemy_team) {
+            for t in ev.tiles.iter_mut().take(16) {
+                *t = VisibilityState::Visible;
+            }
+        }
+        st.prng = PrngState::from_seed(0xDEAD_BEEF_CAFE_BABE);
+    }
+
+    let mut c2 = e.clone_for_search(true).unwrap();
+    assert_eq!(
+        c1.state(),
+        c2.state(),
+        "mutating hidden enemy state in fog must not change the fog-honest search clone"
+    );
+
+    // Step both clones through EndTurn + opponent reply EndTurn back to our next turn:
+    // verify no false Conquest elimination, no `critic_planes` (`full_cat`), and identical obs.
+    let end_turn = (o0.num_actions - 1) as i64;
+    let r1 = c1.step(end_turn).unwrap();
+    let r2 = c2.step(end_turn).unwrap();
+    assert!(!r1.done && !r2.done, "must not falsely eliminate enemy in fog");
+    assert_eq!(r1.seat, enemy.0);
+    assert!(r1.critic_planes.is_none() && r2.critic_planes.is_none());
+
+    let reply_end = (r1.num_actions - 1) as i64;
+    let n1 = c1.step(reply_end).unwrap();
+    let n2 = c2.step(reply_end).unwrap();
+    assert!(!n1.done && !n2.done, "must survive round rollover with enemy in fog");
+    assert_eq!(n1.seat, me.0);
+    assert!(n1.critic_planes.is_none() && n2.critic_planes.is_none());
+    let (p1, p2) = (n1.planes.unwrap(), n2.planes.unwrap());
+    assert_eq!(p1.cat, p2.cat);
+    assert_eq!(p1.num, p2.num);
+    assert_eq!(p1.globals, p2.globals);
+    assert_eq!(n1.action_ints, n2.action_ints);
+    assert_eq!(n1.action_floats, n2.action_floats);
+}
+
+/// Even with Fog Off, `clone_for_search` reseeds `state.prng` so lookahead never peeks at real
+/// combat RNG rolls, while keeping `critic_full = true`.
+#[test]
+fn clear_fog_search_clone_reseeds_prng_and_keeps_critic_full() {
+    let mut c = config(&["agent", "ai:ave:hard"], 30);
+    c.maps = vec!["agincourt@castle".into()];
+    c.fog_of_war = "off".into();
+    c.blackmap = "off".into();
+    c.obs_version = 2;
+    c.shuffle_seats = false;
+    c.expert = None;
+
+    let mut e = env(&c);
+    let o0 = e.reset(7).unwrap();
+    let mut clone = e.clone_for_search(true).unwrap();
+    assert!(clone.critic_full());
+    assert_ne!(
+        clone.state().unwrap().prng,
+        e.state().unwrap().prng,
+        "Clear-Fog clone must still reseed PRNG"
+    );
+    let next = clone.step((o0.num_actions - 1) as i64).unwrap();
+    assert!(!next.done);
+    assert!(next.critic_planes.is_some());
+}
+
+/// `PolicySeat::export_search_state` produces a fog-honest JSON payload that `VecEnv::from_search_state_json`
+/// turns into multi-branch search clones with distinct fresh PRNGs and zero hidden enemy entities.
+#[test]
+fn policy_seat_export_search_state_roundtrips_fog_honestly() {
+    let mut c = config(&["agent", "ai:ave:hard"], 40);
+    c.maps = vec!["arabia".into()];
+    c.fog_of_war = "on".into();
+    c.blackmap = "on".into();
+    c.obs_version = 2;
+    c.score_globals = true;
+    c.mode_globals = true;
+    c.option_globals = true;
+    c.shuffle_seats = false;
+    c.expert = None;
+
+    let mut e = env(&c);
+    let o0 = e.reset(15).unwrap();
+    let settings = SeatSettings {
+        obs_version: c.obs_version,
+        obs_size: c.obs_size,
+        max_rounds: c.max_rounds,
+        max_commands_per_turn: c.max_commands_per_turn,
+        extras: e.extras(),
+    };
+    let mut seat = PolicySeat::new(PlayerId(o0.seat), settings, 15);
+    let d = seat.decide(e.state().unwrap(), e.data()).unwrap();
+    assert_eq!(d.num_actions, o0.num_actions);
+
+    let payload = seat.export_search_state(e.state().unwrap(), e.data());
+    let mut senv = VecEnv::from_search_state_bytes(&payload, 4, 2, true).unwrap();
+    assert_eq!(senv.len(), 4);
+    let real_prng = e.state().unwrap().prng;
+    for i in 0..4 {
+        let env_i = senv.env(i).unwrap();
+        assert!(!env_i.critic_full());
+        assert_ne!(env_i.state().unwrap().prng, real_prng);
+        assert!(
+            env_i
+                .state()
+                .unwrap()
+                .units
+                .values()
+                .all(|u| u.owner == PlayerId(o0.seat))
+        );
+    }
+    assert_ne!(
+        senv.env(0).unwrap().state().unwrap().prng,
+        senv.env(1).unwrap().state().unwrap().prng,
+        "each search branch should get its own fresh PRNG"
+    );
+    let end_turn = Some((o0.num_actions - 1) as i64);
+    let stepped = senv.step_active(&[end_turn; 4]).unwrap();
+    for s in stepped {
+        let st = s.unwrap();
+        assert!(!st.obs.done);
+        assert!(st.obs.critic_planes.is_none());
+    }
+}

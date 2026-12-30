@@ -23,7 +23,7 @@ use aok_engine::state::{
     AttackTarget, GameState, PendingKind, PlayerId, UnitInstance, VictoryCondition, VisibilityState,
 };
 use aok_engine::systems::movement::effective_speed;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Building kinds, in declaration order (`BuildingKind` is not a `name_enum`).
 pub const BUILDING_KINDS: usize = BuildingKind::Wonder as usize + 1;
@@ -108,7 +108,7 @@ pub fn globals_len(extras: Extras) -> usize {
 }
 
 /// Which optional features an observation has.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Extras {
     pub score_globals: bool,
     pub mode_globals: bool,
@@ -586,7 +586,7 @@ pub fn unit_table(data: &GameData) -> Vec<Vec<f32>> {
 }
 
 /// A unit's stats after techs, civilization, ribbons, hero powers and its tile.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct UnitStats {
     pub atk: u32,
     pub def: u32,
@@ -608,7 +608,7 @@ pub fn unit_stats(state: &GameState, data: &GameData, unit: &UnitInstance) -> Un
 }
 
 /// An enemy unit out of sight, where its seat last saw it (aok-rl/NETWORK.md, "Enemy memory").
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ghost {
     pub pos: TilePos,
     pub kind: UnitKind,

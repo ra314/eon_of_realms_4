@@ -335,3 +335,29 @@ Design and state: ARCHITECTURE.md §14; requirements: REQUIREMENTS.md §13.3.
       off and on a wrapping map. Also check what the fix shows now: the vision
       outline is drawn only for the viewer's own team, so an enemy's vision
       range may not show at all, though the player wants to check it.
+
+
+6. Making the repository public
+-------------------------------
+
+  [ ] Make the GitHub repository (ra314/eon_of_realms_4) public. Before that:
+      - Audit the assets for anything taken from the original NDS game and
+        replace it with original art (as bce66b6 did for the 143 unit
+        portraits): check Assets/Units/Animations (the Game_* sheets),
+        Assets/Buildings, Assets/Tiles, Assets/Textures (Menu_Panorama), UI
+        and icons. Ripped music (section 5) cannot go in a public repo.
+      - Git history keeps every old file: the DS-grabbed portraits replaced in
+        bce66b6 are still in earlier commits. Either rewrite history to drop
+        them (git filter-repo; changes every commit hash) or publish a fresh
+        repository from a clean snapshot.
+      - ROM-derived material: decide what may be published from the decompiled
+        ROM work (the CSV dumps under Design Docs/, notes quoting it); facts
+        and stats are generally fine, copied code or binary data are not.
+      - Secrets and personal data: scan the whole history for keys, tokens,
+        email addresses and local paths (e.g. gitleaks or trufflehog).
+      - Size: check no large binaries are tracked (rl_models under Assets,
+        checkpoints); runs/ is already ignored.
+      - Add a LICENSE (there is none yet) and a README section on what the
+        project is, that it is an unofficial fan remake, and how to build it.
+      - Naming: avoid presenting it as the official game (the name "Age of
+        Empires" and its logos are trademarks).

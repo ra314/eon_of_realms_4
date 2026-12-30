@@ -5,7 +5,7 @@
 
 use crate::action::encode_actions;
 use crate::encode::{Extras, Ghost, Planes, encode, encode_v2};
-use crate::env::remember;
+use crate::env::{remember, sanitize_belief_state, splitmix64};
 use aok_engine::ai::{EnemyMemory, belief_state};
 use aok_engine::command::Command;
 use aok_engine::data::GameData;
@@ -13,11 +13,12 @@ use aok_engine::mutation::apply_command;
 use aok_engine::mutation::world::refresh_visibility;
 use aok_engine::prng::PrngState;
 use aok_engine::query::legal_commands;
-use aok_engine::state::{GameState, PlayerId, UnitId};
+use aok_engine::state::{BuildingId, BuildingInstance, GameState, PlayerId, UnitId};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// How a checkpoint sees the match: what it was trained with.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct SeatSettings {
     pub obs_version: u8,
     /// Version 1's grid size; version 2 uses the map's own size.
@@ -46,7 +47,7 @@ pub(crate) fn view(
     let mut belief = belief_state(state, data, seat, memory, prng);
     refresh_visibility(&mut belief, data, &mut Vec::new());
     let mut commands = legal_commands(&belief, data);
-    commands.retain(|c| !refused.contains(c));
+    commands.retain(|c| !matches!(c, Command::Wait { .. }) && !refused.contains(c));
     let planes = if settings.obs_version >= 2 {
         let ghosts = remember(last_seen, &belief, data, seat);
         encode_v2(
@@ -79,9 +80,23 @@ pub struct Decision {
     pub num_actions: usize,
 }
 
+/// Fog-honest search state exported by `PolicySeat` for live play-time turn search (`serve.py`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SearchState {
+    pub state: GameState,
+    pub seat: PlayerId,
+    pub settings: SeatSettings,
+    pub memory_buildings: BTreeMap<BuildingId, BuildingInstance>,
+    pub last_seen: BTreeMap<UnitId, Ghost>,
+    pub refused: Vec<Command>,
+    pub turn_commands: u32,
+    pub seed: u64,
+}
+
 pub struct PolicySeat {
     seat: PlayerId,
     settings: SeatSettings,
+    seed: u64,
     memory: EnemyMemory,
     last_seen: BTreeMap<UnitId, Ghost>,
     prng: PrngState,
@@ -98,6 +113,7 @@ impl PolicySeat {
         Self {
             seat,
             settings,
+            seed,
             memory: EnemyMemory::default(),
             last_seen: BTreeMap::new(),
             prng: PrngState::from_seed(seed ^ 0xBE11_EF00),
@@ -110,6 +126,62 @@ impl PolicySeat {
 
     pub fn seat(&self) -> PlayerId {
         self.seat
+    }
+
+    /// Builds a strictly fog-honest belief `GameState` for this seat (stripping hidden enemy
+    /// entities/resources/techs/visibility under Fog of War and always reseeding `prng`).
+    pub fn belief_state(&mut self, state: &GameState, data: &GameData) -> GameState {
+        self.memory.observe(state, data, self.seat);
+        let mix = splitmix64(
+            self.seed
+                ^ (u64::from(state.round_number) << 32)
+                ^ (u64::from(self.seat.0) << 16)
+                ^ u64::from(self.turn_commands)
+                ^ 0x5EA1_C4E5,
+        );
+        let mut fresh = PrngState::from_seed(mix);
+        if state.config.fog_of_war {
+            sanitize_belief_state(
+                state,
+                data,
+                self.seat,
+                &self.memory,
+                &self.last_seen,
+                &mut fresh,
+            )
+        } else {
+            let mut b = state.clone();
+            b.prng = PrngState::from_seed(fresh.next_u64());
+            b.message_log.clear();
+            b.journal = Default::default();
+            b
+        }
+    }
+
+    /// Exports this seat's strictly fog-honest search state as versioned bincode bytes
+    /// (`aok_engine::serial::encode`), so an external sidecar (`aokrl.serve`) can run play-time
+    /// turn lookahead without ever seeing hidden state.
+    pub fn export_search_state(&mut self, state: &GameState, data: &GameData) -> Vec<u8> {
+        let mut belief = self.belief_state(state, data);
+        // The search plays without this rule (`determinize_belief`), and a Python package built
+        // before it existed would refuse the state.
+        belief.config.experiments = belief
+            .config
+            .experiments
+            .iter()
+            .filter(|e| *e != aok_engine::data::Experiment::LastTown)
+            .collect();
+        let ss = SearchState {
+            state: belief,
+            seat: self.seat,
+            settings: self.settings,
+            memory_buildings: self.memory.buildings.clone(),
+            last_seen: self.last_seen.clone(),
+            refused: self.refused.clone(),
+            turn_commands: self.turn_commands,
+            seed: self.seed,
+        };
+        aok_engine::serial::encode(&ss)
     }
 
     /// The next decision of the seat's turn, or `None` when the turn has used its commands (the

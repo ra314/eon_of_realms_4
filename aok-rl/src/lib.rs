@@ -7,7 +7,10 @@
 pub mod action;
 pub mod encode;
 pub mod env;
+pub mod policy_v5;
+pub mod search;
 pub mod seat;
+pub mod territory;
 pub mod vec_env;
 
 #[cfg(feature = "python")]
@@ -15,5 +18,7 @@ mod python;
 
 pub use encode::Spec;
 pub use env::{Env, EnvConfig, Observation, Outcome, Stats};
-pub use seat::{Decision, PolicySeat, SeatSettings};
+pub use policy_v5::{EvalObs, EvalResult, PolicyV5Model};
+pub use search::{PlanReport, PlanStep, SearchConfig, SearchPoll, SeatPlanner, TurnSearchSession};
+pub use seat::{Decision, PolicySeat, SearchState, SeatSettings};
 pub use vec_env::{Step, VecEnv};

@@ -79,12 +79,12 @@ struct TensorEntry {
     nbytes: usize,
 }
 
-struct Linear {
-    out_dim: usize,
-    in_dim: usize,
+pub(crate) struct Linear {
+    pub(crate) out_dim: usize,
+    pub(crate) in_dim: usize,
     /// Row-major `[out_dim, in_dim]`.
-    w: Vec<f32>,
-    b: Vec<f32>,
+    pub(crate) w: Vec<f32>,
+    pub(crate) b: Vec<f32>,
 }
 
 impl Linear {
@@ -118,61 +118,61 @@ impl Linear {
     }
 }
 
-struct ResBlock {
-    na_w: Vec<f32>,
+pub(crate) struct ResBlock {
+    pub(crate) na_w: Vec<f32>,
     /// Pre-transposed to `[9 * in_c, out_c]` (`[kh*3 + kw, ic, oc]`) so inner `oc` loop is
     /// contiguous for auto-SIMD FMA (`out[m, oc] += col[m, k] * w[k, oc]`).
-    a_w: Vec<f32>,
-    a_b: Vec<f32>,
-    nb_w: Vec<f32>,
-    b_w: Vec<f32>,
-    b_b: Vec<f32>,
-    gp: Option<Linear>,
+    pub(crate) a_w: Vec<f32>,
+    pub(crate) a_b: Vec<f32>,
+    pub(crate) nb_w: Vec<f32>,
+    pub(crate) b_w: Vec<f32>,
+    pub(crate) b_b: Vec<f32>,
+    pub(crate) gp: Option<Linear>,
 }
 
-/// Loaded `PolicyV5` network ready for concurrent multi-threaded evaluation.
+/// Loaded `PolicyV5` network ready for concurrent multi-threaded CPU or `wgpu` GPU evaluation.
 pub struct PolicyV5Model {
-    c: usize,
-    hidden: usize,
-    action_hidden: usize,
-    cat_offs: [usize; 4],
-    cat_total: usize,
-    num_planes: usize,
-    globals_dim: usize,
-    n_types: usize,
-    n_items: usize,
-    action_ints_dim: usize,
-    action_floats_dim: usize,
+    pub(crate) c: usize,
+    pub(crate) hidden: usize,
+    pub(crate) action_hidden: usize,
+    pub(crate) cat_offs: [usize; 4],
+    pub(crate) cat_total: usize,
+    pub(crate) num_planes: usize,
+    pub(crate) globals_dim: usize,
+    pub(crate) n_types: usize,
+    pub(crate) n_items: usize,
+    pub(crate) action_ints_dim: usize,
+    pub(crate) action_floats_dim: usize,
 
-    folded_cat: Vec<f32>, // [cat_total, 2c]
-    tile0_w_num: Vec<f32>, // [2c, num_planes]
-    tile0_w_y: Vec<f32>,   // [2c]
-    tile0_w_x: Vec<f32>,   // [2c]
-    tile0_b: Vec<f32>,     // [2c]
-    tile2: Linear,         // 2c -> c
+    pub(crate) folded_cat: Vec<f32>, // [cat_total, 2c]
+    pub(crate) tile0_w_num: Vec<f32>, // [2c, num_planes]
+    pub(crate) tile0_w_y: Vec<f32>,   // [2c]
+    pub(crate) tile0_w_x: Vec<f32>,   // [2c]
+    pub(crate) tile0_b: Vec<f32>,     // [2c]
+    pub(crate) tile2: Linear,         // 2c -> c
 
-    glob0: Linear,         // globals -> hidden
-    glob2: Linear,         // hidden -> hidden
-    glob_bias: Linear,     // hidden -> c
+    pub(crate) glob0: Linear,         // globals -> hidden
+    pub(crate) glob2: Linear,         // hidden -> hidden
+    pub(crate) glob_bias: Linear,     // hidden -> c
 
-    blocks: Vec<ResBlock>,
-    final_norm_w: Vec<f32>, // [c]
-    state0: Linear,         // 3c + hidden -> hidden
-    value0: Linear,         // hidden -> hidden
-    value2: Linear,         // hidden -> 1
+    pub(crate) blocks: Vec<ResBlock>,
+    pub(crate) final_norm_w: Vec<f32>, // [c]
+    pub(crate) state0: Linear,         // 3c + hidden -> hidden
+    pub(crate) value0: Linear,         // hidden -> hidden
+    pub(crate) value2: Linear,         // hidden -> 1
 
-    actor_tile: Linear,     // c -> h
-    target_tile: Linear,    // c -> h
-    pair_proj: Linear,      // h -> h
-    no_actor: Vec<f32>,     // [h]
-    no_target: Vec<f32>,    // [h]
-    type_embed: Vec<f32>,   // [n_types, h]
-    folded_item: Vec<f32>,  // [n_items, h]
-    action_floats: Linear,  // (action_floats + 3) -> h
-    action_state: Linear,   // hidden -> h
-    act1: Linear,           // h -> h
-    act3: Linear,           // h -> 2
-    state_type: Linear,     // hidden -> n_types
+    pub(crate) actor_tile: Linear,     // c -> h
+    pub(crate) target_tile: Linear,    // c -> h
+    pub(crate) pair_proj: Linear,      // h -> h
+    pub(crate) no_actor: Vec<f32>,     // [h]
+    pub(crate) no_target: Vec<f32>,    // [h]
+    pub(crate) type_embed: Vec<f32>,   // [n_types, h]
+    pub(crate) folded_item: Vec<f32>,  // [n_items, h]
+    pub(crate) action_floats: Linear,  // (action_floats + 3) -> h
+    pub(crate) action_state: Linear,   // hidden -> h
+    pub(crate) act1: Linear,           // h -> h
+    pub(crate) act3: Linear,           // h -> 2
+    pub(crate) state_type: Linear,     // hidden -> n_types
 }
 
 impl PolicyV5Model {
@@ -473,7 +473,21 @@ impl PolicyV5Model {
         self.value2.forward_vec(&v0, &mut val_out);
         let value = val_out[0];
 
-        // 6. Hierarchical action scorer (`PolicyV3._score`: log P(type) + log P(a | type))
+        self.score_actions_from_trunk(obs, &h_feat, &s, value)
+    }
+
+    /// Scores `obs`'s legal actions given trunk tile features `h_feat [H*W*C]` (NHWC),
+    /// state vector `s [hidden]`, and scalar `value`. Shared by both CPU and `wgpu` GPU paths.
+    pub(crate) fn score_actions_from_trunk(
+        &self,
+        obs: &EvalObs,
+        h_feat: &[f32],
+        s: &[f32],
+        value: f32,
+    ) -> EvalResult {
+        let w_dim = obs.width;
+        let hw = obs.height * w_dim;
+        let c = self.c;
         let n_act = obs.num_actions;
         if n_act == 0 {
             return EvalResult {

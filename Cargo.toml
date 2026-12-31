@@ -11,3 +11,7 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 float_arithmetic = "warn"
+
+# Keep neural-net inference and RL search fast even when launching locally from the Godot editor.
+[profile.dev.package.aok-rl]
+opt-level = 3

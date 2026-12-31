@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_family = "wasm"))]
+use aok_rl::PolicyV5Engine;
+#[cfg(all(test, not(target_family = "wasm")))]
 use aok_rl::PolicyV5Model;
 #[cfg(not(target_family = "wasm"))]
 use std::io::{ErrorKind, Read, Write};
@@ -149,7 +151,7 @@ fn build_embedded_seats(specs: &[RlSeatSpec], seed: u64) -> BTreeMap<PlayerId, E
         .collect()
 }
 
-fn plan_report_json(report: &PlanReport, secs: f64) -> serde_json::Value {
+fn plan_report_json(report: &PlanReport, secs: f64, backend: &str) -> serde_json::Value {
     serde_json::json!({
         "reason": report.reason,
         "k": report.k,
@@ -157,6 +159,7 @@ fn plan_report_json(report: &PlanReport, secs: f64) -> serde_json::Value {
         "steps_planned": report.steps_planned,
         "val_gain": report.val_gain,
         "seconds": secs,
+        "backend": backend,
     })
 }
 
@@ -180,7 +183,7 @@ impl RlLink {
         if specs.is_empty() {
             return Err("no RL seats".into());
         }
-        let model = Arc::new(PolicyV5Model::from_bytes(model_bytes)?);
+        let model = Arc::new(PolicyV5Engine::from_bytes(model_bytes)?);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(16));
         Ok(Self::EmbeddedDesktop(EmbeddedDesktopLink {
             model,
@@ -345,7 +348,7 @@ struct ActiveDesktopJob {
 
 #[cfg(not(target_family = "wasm"))]
 pub struct EmbeddedDesktopLink {
-    model: Arc<PolicyV5Model>,
+    model: Arc<PolicyV5Engine>,
     threads: usize,
     seats: BTreeMap<PlayerId, EmbeddedSeat>,
     active: Option<ActiveDesktopJob>,
@@ -368,7 +371,11 @@ impl EmbeddedDesktopLink {
                     self.active = None;
                     self.computed = done.elapsed;
                     let (plan_steps, report) = done.plan?;
-                    self.plan = Some(plan_report_json(&report, done.elapsed.as_secs_f64()));
+                    self.plan = Some(plan_report_json(
+                        &report,
+                        done.elapsed.as_secs_f64(),
+                        self.model.backend_label(),
+                    ));
                     let seat = self.seats.get_mut(&done.player).ok_or("not an RL seat")?;
                     let dec = seat
                         .pending_decision
@@ -559,7 +566,7 @@ impl ExternalWebLink {
             SearchPoll::Ready { plan, report } => {
                 let elapsed = job.started.elapsed();
                 self.computed = elapsed;
-                self.plan = Some(plan_report_json(&report, elapsed.as_secs_f64()));
+                self.plan = Some(plan_report_json(&report, elapsed.as_secs_f64(), "WebGPU"));
                 let seat = self.seats.get_mut(&job.player).ok_or("not an RL seat")?;
                 let dec = seat
                     .pending_decision

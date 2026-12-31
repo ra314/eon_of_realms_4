@@ -49,6 +49,8 @@ var rl_models: Array = []
 ## The seats RL checkpoints play: [{player, model, max_rounds}] (`model` indexes `rl_models`;
 ## `max_rounds` is the model's round limit on this match's map). A save keeps them beside it.
 var rl_seats: Array = []
+## Active RL runtime summary for the HUD: {k: int, is_gpu: bool, accel: String, detail: String}.
+var rl_runtime := {}
 ## Seats played otherwise than the match began, chosen when loading a save: [{player,
 ## personality, difficulty}], `personality` null for no AI (a person, Claude, a checkpoint or an
 ## online player), else the scripted AI that now plays it. The rules keep the match's own seats
@@ -222,6 +224,7 @@ func rl_label(i: int) -> String:
 ## - Desktop (`.pt`, dev fallback): legacy local `.venv` Python sidecar (`engine.rl_host`).
 ## Returns "" or the error.
 func _host_rl() -> String:
+	rl_runtime = {}
 	if rl_seats.is_empty():
 		return ""
 	var specs := []
@@ -273,7 +276,11 @@ func _host_rl() -> String:
 				if sp.has("search_k") and int(sp.search_k) > rec_k:
 					sp["search_k"] = rec_k
 		var rw: Dictionary = JSON.parse_string(engine.rl_host_web(JSON.stringify(specs)))
-		return "" if rw.ok else "Cannot start Web RL seats: %s" % rw.error
+		if not rw.ok:
+			return "Cannot start Web RL seats: %s" % rw.error
+		var active_k := int(specs[0].get("search_k", 1))
+		_update_web_rl_runtime(active_k, st)
+		return ""
 
 	if not use_python and embedded_file != "":
 		var path := "res://Assets/rl_models/" + embedded_file
@@ -281,12 +288,64 @@ func _host_rl() -> String:
 			return "Bundled RL model not found: %s" % path
 		var bytes := FileAccess.get_file_as_bytes(path)
 		var re: Dictionary = JSON.parse_string(engine.rl_host_embedded(bytes, JSON.stringify(specs)))
-		return "" if re.ok else "Cannot start embedded RL seats: %s" % re.error
+		if not re.ok:
+			return "Cannot start embedded RL seats: %s" % re.error
+		var is_gpu := bool(re.get("is_gpu", false))
+		var backend := String(re.get("backend", "GPU" if is_gpu else "CPU"))
+		rl_runtime = {
+			"k": int(specs[0].get("search_k", 1)),
+			"is_gpu": is_gpu,
+			"accel": "GPU" if is_gpu else "CPU",
+			"detail": backend,
+		}
+		return ""
 
 	var root := ProjectSettings.globalize_path("res://")
 	var r: Dictionary = JSON.parse_string(engine.rl_host(root.path_join(".venv/bin/python"),
 		root.path_join("aok-rl/python"), JSON.stringify(specs)))
-	return "" if r.ok else "Cannot start the RL seats: %s" % r.error
+	if not r.ok:
+		return "Cannot start the RL seats: %s" % r.error
+	rl_runtime = {
+		"k": int(specs[0].get("search_k", 1)),
+		"is_gpu": false,
+		"accel": "Python",
+		"detail": "Local Python sidecar",
+	}
+	return ""
+
+
+func _update_web_rl_runtime(k: int, st: Dictionary) -> void:
+	if not st.get("ready", false):
+		rl_runtime = {
+			"k": k,
+			"is_gpu": false,
+			"accel": "Loading...",
+			"detail": "Initializing WebGPU / WASM inference...",
+		}
+		return
+	var provider := String(st.get("provider", "wasm"))
+	var is_gpu := provider == "webgpu"
+	rl_runtime = {
+		"k": k,
+		"is_gpu": is_gpu,
+		"accel": "GPU" if is_gpu else "CPU",
+		"detail": "WebGPU (onnxruntime-web)" if is_gpu else "WASM CPU fallback (enable WebGPU in your browser for K=24 GPU)",
+	}
+
+
+## Short HUD badge describing the active RL seat's search width K and acceleration backend.
+func rl_badge() -> Dictionary:
+	if rl_seats.is_empty() or rl_runtime.is_empty():
+		return {}
+	var k := int(rl_runtime.get("k", 1))
+	var accel := String(rl_runtime.get("accel", "CPU"))
+	var detail := String(rl_runtime.get("detail", accel))
+	return {
+		"text": "RL K=%d · %s" % [k, accel],
+		"progress_text": "Looking ahead · K=%d · %s" % [k, accel],
+		"tooltip": "RL bot lookahead K=%d\nBackend: %s" % [k, detail],
+		"is_gpu": bool(rl_runtime.get("is_gpu", false)),
+	}
 
 
 func _web_rl_init(onnx_file: String) -> void:
@@ -323,6 +382,8 @@ func _pump_web_rl() -> void:
 			var values := Marshalls.base64_to_raw(String(payload.valuesB64)).to_float32_array()
 			engine.rl_submit_eval_result(int(payload.batchId), logits, values)
 	var st := _web_rl_status()
+	if not rl_runtime.is_empty() and st.get("ready", false) and rl_runtime.get("accel", "") == "Loading...":
+		_update_web_rl_runtime(int(rl_runtime.get("k", 1)), st)
 	if not st.get("ready", false) or st.get("busy", false):
 		return
 	var batch_bytes: PackedByteArray = engine.rl_poll_eval_batch()
@@ -355,6 +416,7 @@ func start_lesson(id: String, advisor := true) -> String:
 	map_id = found.map
 	claude_seats = []
 	rl_seats = []
+	rl_runtime = {}
 	seat_control = []
 	_clear_online()
 	player_names = []
@@ -1028,6 +1090,7 @@ func goto_menu() -> void:
 	engine.net_stop()
 	claude_seats = []
 	rl_seats = []
+	rl_runtime = {}
 	seat_control = []
 	_clear_online()
 	player_names = []
@@ -1075,6 +1138,7 @@ func join_online(address: String, name := "") -> String:
 	map_id = ""
 	claude_seats = []
 	rl_seats = []
+	rl_runtime = {}
 	seat_control = []
 	_clear_online()
 	net_player = int(r.player)

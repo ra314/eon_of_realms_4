@@ -241,6 +241,17 @@ impl RlLink {
         }
     }
 
+    /// Returns `(is_gpu, human_label)` describing the active RL inference backend.
+    pub fn backend_info(&self) -> (bool, String) {
+        match self {
+            #[cfg(not(target_family = "wasm"))]
+            Self::EmbeddedDesktop(d) => (d.model.is_gpu(), d.model.backend_label().to_string()),
+            Self::ExternalWeb(_) => (false, "Web".into()),
+            #[cfg(not(target_family = "wasm"))]
+            Self::PythonSidecar(_) => (false, "Python sidecar".into()),
+        }
+    }
+
     pub fn progress(&self) -> Option<f32> {
         match self {
             #[cfg(not(target_family = "wasm"))]

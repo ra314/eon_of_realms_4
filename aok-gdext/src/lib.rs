@@ -385,7 +385,18 @@ impl GameEngine {
                 Err(e) => return err_json(&format!("RL seats: {e}")),
             };
             match f.host_rl_embedded(model_bytes.as_slice(), &specs) {
-                Ok(()) => gstr(json!({"ok": true, "error": null})),
+                Ok(()) => {
+                    let (is_gpu, backend) = f
+                        .rl
+                        .as_ref()
+                        .map_or((false, "CPU".to_string()), rl::RlLink::backend_info);
+                    gstr(json!({
+                        "ok": true,
+                        "error": null,
+                        "is_gpu": is_gpu,
+                        "backend": backend,
+                    }))
+                }
                 Err(e) => err_json(&e),
             }
         }

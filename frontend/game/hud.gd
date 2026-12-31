@@ -16,6 +16,7 @@ var top_food: Label
 var top_gold: Label
 var top_units: Label
 var top_research: Label
+var top_rl_badge: Label
 var cancel_button: Button
 var age_button: Button
 var trade_button: MenuButton
@@ -57,6 +58,7 @@ var ai_next_button: Button
 var ai_finish_button: Button
 ## How far an AI that looks ahead has got with it.
 var ai_progress: HBoxContainer
+var ai_progress_label: Label
 var ai_progress_bar: ProgressBar
 
 
@@ -105,7 +107,8 @@ func _build_ai_bar() -> void:
 	ai_progress.add_theme_constant_override("separation", 10)
 	ai_progress.visible = false
 	v.add_child(ai_progress)
-	ai_progress.add_child(Ui.label("Looking ahead", 16))
+	ai_progress_label = Ui.label("Looking ahead", 16)
+	ai_progress.add_child(ai_progress_label)
 	ai_progress_bar = ProgressBar.new()
 	ai_progress_bar.custom_minimum_size = Vector2(180, 22)
 	ai_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -130,9 +133,28 @@ func _build_ai_bar() -> void:
 
 ## `progress`: how far (0 to 1) the AI has got with looking ahead, or null while it is not.
 func set_ai_progress(progress) -> void:
+	update_rl_badge()
 	ai_progress.visible = progress != null
 	if progress != null:
+		var badge := Session.rl_badge()
+		ai_progress_label.text = String(badge.get("progress_text", "Looking ahead"))
 		ai_progress_bar.value = float(progress) * 100.0
+
+
+## Refreshes the compact RL backend badge in the top bar ("RL K=24 · GPU" / "RL K=4 · CPU").
+func update_rl_badge() -> void:
+	if top_rl_badge == null:
+		return
+	var badge := Session.rl_badge()
+	top_rl_badge.visible = not badge.is_empty()
+	if badge.is_empty():
+		return
+	top_rl_badge.text = String(badge.text)
+	top_rl_badge.tooltip_text = String(badge.tooltip)
+	top_rl_badge.add_theme_color_override(
+		"font_color",
+		Color("7ee787") if bool(badge.is_gpu) else Color("ffd27f")
+	)
 
 
 ## Shows the AI bar (or hides it, `on` false); `waiting`: Step mode is waiting for Next.
@@ -226,6 +248,10 @@ func _build_top_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(spacer)
+	top_rl_badge = Ui.label("", 15)
+	top_rl_badge.mouse_filter = Control.MOUSE_FILTER_PASS
+	top_rl_badge.visible = false
+	h.add_child(top_rl_badge)
 	var research := Ui.button("Research")
 	research.tooltip_text = "Every technology your buildings offer (R / X)"
 	research.pressed.connect(show_research)
@@ -298,6 +324,7 @@ func update_top(view: Dictionary, actions: Dictionary) -> void:
 	top_gold.text = "%d  (+%d)" % [int(me.gold), int(inc.gold)]
 	top_units.text = "Units %d / %d" % [int(me.unit_count), int(me.unit_cap)]
 	top_research.text = ("Researching: " + me.pending.name) if me.pending else ""
+	update_rl_badge()
 	cancel_button.visible = actions.cancel.error == null
 	var my_turn := int(view.active_player) == int(view.viewer) and view.outcome == null
 	end_turn_button.disabled = not my_turn

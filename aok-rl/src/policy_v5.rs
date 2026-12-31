@@ -497,9 +497,7 @@ impl PolicyV5Model {
         }
         let ah = self.action_hidden;
         let mut s_act = vec![0.0f32; ah];
-        self.action_state.forward_vec(&s, &mut s_act);
-        let mut state_type_bias = vec![0.0f32; self.n_types];
-        self.state_type.forward_vec(&s, &mut state_type_bias);
+        self.action_state.forward_vec(s, &mut s_act);
 
         let mut af = vec![0.0f32; ah];
         let mut tf = vec![0.0f32; ah];
@@ -581,6 +579,29 @@ impl PolicyV5Model {
             within_s[a] = act_out[0];
             type_q[a] = act_out[1];
         }
+
+        self.finalize_action_logits(&atypes, &within_s, &type_q, s, value)
+    }
+
+    /// Computes final hierarchical `log_p_type + log_p_within` logits from per-action
+    /// `(within_s, type_q)` scores and global state vector `s`.
+    pub(crate) fn finalize_action_logits(
+        &self,
+        atypes: &[usize],
+        within_s: &[f32],
+        type_q: &[f32],
+        s: &[f32],
+        value: f32,
+    ) -> EvalResult {
+        let n_act = atypes.len();
+        if n_act == 0 {
+            return EvalResult {
+                logits: Vec::new(),
+                value,
+            };
+        }
+        let mut state_type_bias = vec![0.0f32; self.n_types];
+        self.state_type.forward_vec(s, &mut state_type_bias);
 
         // Grouped log-softmax per action type
         let mut gmax = vec![f32::NEG_INFINITY; self.n_types];
